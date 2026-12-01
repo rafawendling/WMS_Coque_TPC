@@ -233,3 +233,9 @@ details.painel summary::-webkit-details-marker { color: var(--blue-2728); }
 .itens-add2 .campo { flex: 1 1 140px; }
 .itens-add2 .campo.mat { flex: 3 1 260px; }
 .itens-add2 select { max-width: 100%; }
+.modal.assin { max-width: 680px; }
+.assin-box { position: relative; border: 1px dashed #8a96ad; background: #fbfcff; }
+.assin-box canvas { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; }
+.assin-linha { position: absolute; left: 6%; right: 6%; bottom: 18px; border-top: 1px solid #b9c4d8; font-size: 11px; color: var(--gray-500); padding-top: 2px; pointer-events: none; }
+.assin-img { height: 38px; width: auto; display: block; }
+.ficha-epi h2 { margin: 0; }

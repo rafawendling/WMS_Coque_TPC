@@ -6,19 +6,20 @@
   const pad = n => String(n).padStart(2, '0');
   const ds = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const addD = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ds(d); };
-  const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+  const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0, 'Entrega histórica': 0 };
+  const ehEPI = f => /^EPI\b/i.test(String(f || ''));
   const TIPOS = Object.keys(SINAL);
   const arr = n => Math.round(n * 1000) / 1000;
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
   const PERFIS = {
-    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'ajuste', 'estornar', 'inventario', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
-    'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'pessoas'],
-    'Inventário': ['consultar', 'inventario', 'ajuste', 'transferir'],
+    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
+    'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'pessoas'],
+    'Inventário': ['consultar', 'inventario', 'ajuste', 'transferir', 'descartar'],
     'Consulta': ['consultar']
   };
-  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir' };
+  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir', 'Descarte': 'descartar', 'Devolução p/ descarte': 'devolucao', 'Entrega histórica': 'historico' };
   const sessoes = {};
 
   function estado() {
@@ -52,13 +53,25 @@
       if (!TIPOS.includes(g.tipo)) { err('Tipo inválido.'); return; }
       if (eu.permissoes && !eu.permissoes.includes(PERM_TIPO[g.tipo])) err('Seu perfil não lança ' + g.tipo + '.');
       if (!g.data) err('Informe a data.');
+      const temEPI = (g.itens || []).some(it => { const m = DB.materiais.find(x => x['Código'] === it.codigo); return m && ehEPI(m['Família']); });
+      if (temEPI && g.tipo === 'Saída' && !g.destino) g.destino = 'Uso individual (EPI)';
       if (g.tipo === 'Saída' && (!g.pessoa || !g.destino)) err('Saída exige "entregue a" e destino.');
+      if (g.tipo === 'Saída' && temEPI && !g.assinatura && !g.aceite) err('Entrega de EPI exige a assinatura do funcionário.');
+      if (g.tipo === 'Saída' && temEPI && !g.motivo) err('Informe o motivo da entrega do EPI.');
+      if (g.tipo === 'Descarte' && !String(g.justificativa || '').trim()) err('Descarte exige o motivo.');
       if (g.tipo === 'Devolução' && !g.pessoa) err('Informe quem devolveu.');
       if (g.tipo.startsWith('Ajuste') && !String(g.justificativa || '').trim()) err('Ajuste exige justificativa.');
       const transf = g.tipo === 'Transferência';
       (g.itens || []).forEach(it => {
         const mat = DB.materiais.find(m => m['Código'] === it.codigo);
         if (!mat) { err('Material não encontrado: ' + it.codigo); return; }
+        if (ehEPI(mat['Família']) && ['Entrada', 'Saída', 'Entrega histórica'].includes(g.tipo)) {
+          it.ca = it.ca || mat['CA padrão'];
+          const c = DB.cas.find(x => x['CA'] === it.ca);
+          if (!c) err('CA ' + (it.ca || '?') + ' não cadastrado.');
+          else if (g.tipo === 'Saída' && c['Validade do CA'] && c['Validade do CA'] < g.data) err('CA ' + it.ca + ' vencido.');
+        }
+        if (g.tipo === 'Entrega histórica' || g.tipo === 'Devolução p/ descarte') return;
         const sl = saldo[it.codigo] = saldo[it.codigo] || {};
         let loc = String(it.local || '').toUpperCase();
         if (!loc) {
@@ -89,10 +102,13 @@
   function gravar(grupos, eu) {
     const est = estado();
     const ids = [];
+    grupos.forEach(d => { if (d.assinatura) { d._aceite = 'A' + String(DB.assinaturas.length + 1).padStart(6, '0'); DB.assinaturas.push({ ID: d._aceite, data: new Date().toISOString().slice(0, 19), pessoa: d.pessoa, imagem: d.assinatura, declaracao: d.declaracao, registradoPor: eu.nome }); } });
     grupos.forEach(d => (d.itens || []).forEach(i => {
       const mat = DB.materiais.find(m => m['Código'] === i.codigo);
       const e = est[i.codigo] = est[i.codigo] || { saldo: 0, cm: 0 };
-      const vu = d.tipo === 'Entrada' ? Number(i.valorUnitario || 0) : e.cm;
+      let cm = e.cm;
+      if (!cm && i.ca) { const c = DB.cas.find(x => x['CA'] === i.ca); if (c) cm = c['Preço de referência']; }
+      const vu = d.tipo === 'Entrada' ? Number(i.valorUnitario || 0) : cm;
       if (d.tipo === 'Entrada') { const b = Math.max(e.saldo, 0); e.cm = (b * e.cm + i.quantidade * vu) / (b + i.quantidade || 1); }
       e.saldo += SINAL[d.tipo] * i.quantidade;
       const id = 'M' + String(++seqMov).padStart(6, '0');
@@ -104,7 +120,7 @@
         'Responsável': eu.nome, 'Entregue a / Devolvido por': d.pessoa || '', 'Destino': d.destino || '', 'NF': d.nf || '',
         'Fornecedor': d.fornecedor || '', 'Requisição / Pedido': d.requisicao || '', 'Lote': i.lote || '', 'Validade': i.validade || '',
         'Justificativa': d.justificativa || '', 'Observação': d.observacao || '', 'Status': 'Ativo', 'Inventário': d.inventario || '',
-        'Local': i.local, 'Local destino': i.localDestino || ''
+        'Local': i.local || '', 'Local destino': i.localDestino || '', 'CA': i.ca || '', 'Motivo': d.motivo || '', 'Aceite': d._aceite || d.aceite || ''
       });
       if (d.tipo === 'Transferência' && i.atualizarPadrao) mat['Local'] = i.localDestino;
     }));
@@ -166,6 +182,14 @@
       DB.materiais.push(Object.assign({ 'Código': codigo }, val));
       return { ok: true, codigo };
     },
+    salvarCA(d) {
+      const atual = DB.cas.find(c => c['CA'] === d.ca);
+      if (d.novo && atual) erro('O CA ' + d.ca + ' já está cadastrado.');
+      const reg = { 'CA': d.ca, 'Tipo de EPI': d.tipo, 'Fabricante': d.fabricante, 'Descrição': d.descricao, 'Validade do CA': d.validade || '', 'Preço de referência': Number(d.preco) || 0, 'Base do preço': d.base, 'Ativo': d.ativo === false ? 'Não' : 'Sim' };
+      if (atual) Object.assign(atual, reg); else DB.cas.push(reg);
+      return { ok: true, ca: d.ca };
+    },
+    assinaturas(d) { const out = {}; DB.assinaturas.filter(a => (d.ids || []).includes(a.ID)).forEach(a => { out[a.ID] = a; }); return { ok: true, assinaturas: out }; },
     salvarLocal(d, eu) {
       const cod = String(d.codigo || '').trim().toUpperCase();
       if (!cod) erro('Informe o código.');
@@ -239,7 +263,7 @@
         .map(p => ({ 'Nome': p[0], 'Matrícula': p[1], 'Função': p[2], 'Ativo': 'Sim' })),
       destinos: [['Pá carregadeira SEM 656D — 01', 'Equipamento'], ['Pá carregadeira SEM 656D — 02', 'Equipamento'], ['Escavadeira CAT 320GC', 'Equipamento'], ['Ponte rolante', 'Equipamento'], ['Descoque', 'Atividade'], ['Limpeza de equipamentos de carregamento', 'Atividade'], ['Balança rodoviária', 'Área'], ['Pátio de coque', 'Área'], ['Administrativo', 'Área']]
         .map(d => ({ 'Destino': d[0], 'Tipo': d[1], 'Ativo': 'Sim' })),
-      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: []
+      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: [], cas: [], assinaturas: []
     };
     // [código, descrição, família, UN, local, mín, máx, validade, custo, prob. saída/dia, qtd máx saída, destinos, repõe]
     const M = [
@@ -309,6 +333,28 @@
         }
       });
     }
+    // EPI de exemplo: tipos, CAs, materiais e entregas históricas (fichas em papel) com durabilidade diferente por CA
+    const EPIF = [['EPI - Luva de vaqueta', 'LVA', 'LUVA DE VAQUETA', 'PAR', [['25387', 'Valcan EPI', 46.72, 21], ['39773', 'Frassini EPIs', 17, 9]]],
+      ['EPI - Respirador PFF', 'PFF', 'RESPIRADOR PFF2', 'UN', [['38955', 'SBPR (Air Safety)', 3.88, 4]]],
+      ['EPI - Óculos de segurança', 'OCU', 'ÓCULOS DE SEGURANÇA', 'UN', [['11268', 'Kalipso', 4.52, 25], ['39190', '3M do Brasil', 56.55, 60]]],
+      ['EPI - Botina', 'BOT', 'BOTINA TAM 41', 'PAR', [['47225', 'Marluvas', 142.35, 120]]]];
+    EPIF.forEach(([fam, pre, desc, un, cas]) => {
+      DB.familias.push({ 'Família': fam, 'Prefixo': pre, 'Ativo': 'Sim' });
+      cas.forEach(c => DB.cas.push({ 'CA': c[0], 'Tipo de EPI': fam, 'Fabricante': c[1], 'Descrição': desc, 'Validade do CA': c[0] === '39773' ? addD(hoje, 20) : '', 'Preço de referência': c[2], 'Base do preço': 'Pesquisa online', 'Ativo': 'Sim' }));
+      DB.materiais.push({ 'Código': pre + '-0001', 'Descrição': desc, 'Família': fam, 'Unidade': un, 'Local': 'E-02', 'Estoque mínimo': 5, 'Estoque máximo': 30, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': cas[0][0] });
+    });
+    const funcEPI = ['Rafael Souza', 'Diego Martins', 'Lucas Pereira', 'Bruno Costa', 'Paulo Henrique'];
+    EPIF.forEach(([fam, pre, desc, un, cas]) => funcEPI.forEach((p, pi) => {
+      const c = cas[pi % cas.length];
+      let d = addD(ini, pi);
+      let k = 0;
+      while (d < hoje) {
+        movimentar({ tipo: 'Entrega histórica', data: d, pessoa: p, destino: 'Uso individual (EPI)', motivo: k === 0 ? 'Kit de admissão' : 'Troca por desgaste', aceite: 'Ficha física RE0492', itens: [{ codigo: pre + '-0001', quantidade: 1, ca: c[0] }] }, { nome: 'Carga histórica' });
+        k++;
+        d = addD(d, Math.max(2, Math.round(c[3] * (0.6 + rnd() * 0.9) * (pi === 0 ? 0.6 : 1))));
+      }
+    }));
+    EPIF.forEach(([fam, pre, desc, un, cas]) => movimentar({ tipo: 'Entrada', data: addD(hoje, -5), nf: '20111', fornecedor: 'Distribuidora EPI Sul', itens: [{ codigo: pre + '-0001', quantidade: 20, valorUnitario: cas[0][2], ca: cas[0][0], local: 'E-02' }] }, resp[0]));
     // transferências de exemplo: parte da graxa e da estopa vai para o armário da oficina; um galão de desengraxante para o container
     const dT = addD(hoje, -20);
     movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Estoque de uso rápido na oficina', itens: [
@@ -326,7 +372,7 @@
     DB.movimentacoes.forEach(m => { if (m['Data'] > dInv && m['Inventário']) m['Data'] = dInv; });
   }
 
-  const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
+  const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config', dados: 'consultar' };
 
   function salvarSessoes() { try { sessionStorage.setItem('almox_demo_sess', JSON.stringify(sessoes)); } catch (e) { /* sem armazenamento */ } }
@@ -358,6 +404,7 @@
           c.perfis = Object.keys(PERFIS).map(p => ({ perfil: p, permissoes: PERFIS[p] }));
           c.usuarios = eu.permissoes.includes('usuarios') ? DB.usuarios.map(x => ({ usuario: x['Usuário'], nome: x['Nome'], email: x['E-mail'], perfil: x['Perfil'], ativo: x['Ativo'] === 'Sim', trocarSenha: x['Trocar senha'] === 'Sim', ultimoAcesso: x['Último acesso'] })) : [];
           c.destinatarios = eu.permissoes.includes('alertas') ? c.destinatarios : [];
+          delete c.assinaturas;
           return c;
         }
         if (!API[acao]) return { ok: false, erro: 'Ação desconhecida.' };

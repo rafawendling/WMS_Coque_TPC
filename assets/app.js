@@ -61,8 +61,14 @@
   function selPreset(id, atual) { return '<select id="' + id + '">' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === atual ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>'; }
   function pode(p) { return !!(C && C.eu && C.eu.permissoes.includes(p)); }
   const podeLancar = () => ['entrada', 'saida', 'devolucao', 'ajuste', 'transferir'].some(pode);
-  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir' };
-  const TIPOS_LANC = ['Entrada', 'Saída', 'Devolução', 'Transferência', 'Ajuste +', 'Ajuste -'];
+  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir',
+    'Descarte': 'descartar', 'Devolução p/ descarte': 'devolucao', 'Entrega histórica': 'historico' };
+  const TIPOS_LANC = ['Entrada', 'Saída', 'Devolução', 'Devolução p/ descarte', 'Transferência', 'Descarte', 'Ajuste +', 'Ajuste -'];
+  const MOTIVOS_EPI = ['Kit de admissão', 'Troca por desgaste', 'Perda', 'Dano', 'Outro'];
+  const DESTINO_EPI = 'Uso individual (EPI)';
+  const ehEPI = fam => /^EPI\b/i.test(String(fam || '').trim());
+  // tipos de EPI com kit de rodízio no início (não contam como durabilidade nos 30 primeiros dias)
+  const RODIZIO = /macac|jaqueta/i;
 
   function toast(msg, tipo) {
     const d = document.createElement('div');
@@ -73,7 +79,8 @@
   }
 
   function tipoClasse(t) {
-    return { 'Entrada': 't-entrada', 'Saída': 't-saida', 'Devolução': 't-devolucao', 'Ajuste +': 't-ajuste', 'Ajuste -': 't-ajuste', 'Transferência': 't-transf' }[t] || '';
+    return { 'Entrada': 't-entrada', 'Saída': 't-saida', 'Devolução': 't-devolucao', 'Ajuste +': 't-ajuste', 'Ajuste -': 't-ajuste', 'Transferência': 't-transf',
+      'Descarte': 't-ajuste', 'Devolução p/ descarte': 't-devolucao', 'Entrega histórica': 't-saida' }[t] || '';
   }
   function seloSit(s) {
     const cls = { 'OK': 'ok', 'Repor': 'repor', 'Abaixo do mínimo': 'minimo', 'Zerado': 'zerado', 'Acima do máximo': 'maximo', 'Inativo': 'inativo', 'Parado': 'parado', 'Vencido': 'vencido', 'Vencendo': 'repor' }[s] || '';
@@ -213,6 +220,7 @@
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
+      caPadrao: String(m['CA padrão'] || '').trim(), epi: ehEPI(m['Família']),
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
@@ -228,6 +236,7 @@
       dest: m['Destino'], nf: m['NF'], forn: m['Fornecedor'], req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
+      ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
       sinal: SINAL[m['Tipo']] || 0
     }));
     movs.forEach(m => { m.ativo = m.status !== 'Estornado'; });
@@ -263,8 +272,8 @@
         it.locs[m.loc] = Math.round(((it.locs[m.loc] || 0) + m.sinal * m.q) * 1000) / 1000;
       }
       if (m.data > it.ultMov) it.ultMov = m.data;
-      if (m.tipo === 'Saída' && m.data > it.ultSaida) it.ultSaida = m.data;
-      if (m.data >= iniJanela) { if (m.tipo === 'Saída') it.consJan += m.q; if (m.tipo === 'Devolução') it.consJan -= m.q; }
+      if ((m.tipo === 'Saída' || m.tipo === 'Entrega histórica') && m.data > it.ultSaida) it.ultSaida = m.data;
+      if (m.data >= iniJanela) it.consJan += consumoMov(m) * m.q;
     });
 
     const lotesAlerta = [];
@@ -304,11 +313,16 @@
     const invItens = (DB.inventarioItens || []);
 
     const usuarios = DB.usuarios || [];
+    const cas = (DB.cas || []).map(c => ({ ca: String(c['CA']).trim(), tipo: c['Tipo de EPI'], fab: c['Fabricante'] || '', desc: c['Descrição'] || '',
+      validade: dataStr(c['Validade do CA']), preco: num(c['Preço de referência']), base: c['Base do preço'] || '', ativo: sim(c['Ativo']) }))
+      .sort((a, b) => String(a.tipo).localeCompare(String(b.tipo)) || a.ca.localeCompare(b.ca, 'pt-BR', { numeric: true }));
+    const mapaCA = {}; cas.forEach(c => { mapaCA[c.ca] = c; });
     const destinatarios = (DB.destinatarios || []).map(d => ({ nome: d['Nome'], email: d['E-mail'], imediato: sim(d['Alerta imediato']), resumo: sim(d['Resumo diário']), ativo: sim(d['Ativo']) }));
-    C = { locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    C = { cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
-  function consumoMov(m) { return m.tipo === 'Saída' ? 1 : m.tipo === 'Devolução' ? -1 : 0; }
+  // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
+  function consumoMov(m) { return m.tipo === 'Saída' || m.tipo === 'Entrega histórica' ? 1 : m.tipo === 'Devolução' ? -1 : 0; }
 
   // ------------------------------------------------------------------ tabelas genéricas
   function tabela(id, cols, linhas, opc) {
@@ -373,7 +387,15 @@
   }
 
   // ------------------------------------------------------------------ PAINEL
+  function modoPainel() {
+    const temEPI = C.mats.some(m => m.epi);
+    return temEPI ? '<div class="sub-abas" style="margin-top:0"><button type="button" data-modo="geral" class="' + (UI.painelModo !== 'epi' ? 'ativa' : '') + '">Visão geral</button>' +
+      '<button type="button" data-modo="epi" class="' + (UI.painelModo === 'epi' ? 'ativa' : '') + '">EPI · durabilidade e consumo por pessoa</button></div>' : '';
+  }
+  function ligarModo(el) { $$('[data-modo]', el).forEach(b => b.onclick = () => { UI.painelModo = b.dataset.modo; renderPainel(); }); }
+
   function renderPainel() {
+    if (UI.painelModo === 'epi') return renderPainelEPI();
     const el = $('#aba-painel');
     const fam = UI.famPainel;
     const P = UI.painel;
@@ -432,7 +454,7 @@
       { t: 'Dias sem saída', num: 1, k: r => r.diasSemSaida, h: r => qtd(r.diasSemSaida) }
     ], parados, { clique: abrirKardex, limite: 30, ordem: { c: 2, d: -1 } });
 
-    el.innerHTML =
+    el.innerHTML = modoPainel() +
       '<div class="filtros">' +
       '<div class="campo"><label>Consumo de</label>' + selPreset('pPreset', P.preset) + '</div>' +
       (P.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="pDe" value="' + esc(P.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="pAte" value="' + esc(P.ate) + '"></div>' : '') +
@@ -464,6 +486,7 @@
       '<div><h2 class="secao">Itens parados</h2><p class="nota">Itens com saldo e sem saída há mais de ' + C.diasParado + ' dias.</p><div id="tParados">' + tParados.html + '</div></div>' +
       '</div>';
 
+    ligarModo(el);
     $('#pPreset').onchange = e => { P.preset = e.target.value; if (P.preset === 'pers' && !P.de) { const x = intervalo('30'); P.de = x.de; P.ate = x.ate; } renderPainel(); };
     if ($('#pDe')) { $('#pDe').onchange = e => { P.de = e.target.value; renderPainel(); }; $('#pAte').onchange = e => { P.ate = e.target.value; renderPainel(); }; }
     $('#pFam').onchange = e => { UI.famPainel = e.target.value; renderPainel(); };
@@ -475,6 +498,201 @@
       irPara(aba);
     });
   }
+  // ------------------------------------------------------------------ PAINEL · EPI
+  function mediana(v) { if (!v.length) return null; const a = v.slice().sort((x, y) => x - y); const k = Math.floor(a.length / 2); return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2; }
+  function media(v) { return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; }
+  const d1 = v => v == null ? '—' : qtd(Math.round(v * 10) / 10);
+
+  /** Análise de EPI: mesma regra da análise das fichas (intervalo entre entregas do mesmo tipo para a mesma pessoa ÷ quantidade). */
+  function analiseEPI() {
+    const funcaoDe = {}; C.pessoas.forEach(p => { funcaoDe[String(p.nome).trim().toLowerCase()] = p.funcao || '(sem função)'; });
+    const ents = C.movs.filter(m => m.ativo && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica') && m.pessoa && ehEPI(m.fam));
+    const primeira = {};
+    ents.forEach(m => { const k = m.pessoa; if (!primeira[k] || m.data < primeira[k]) primeira[k] = m.data; });
+    ents.forEach(m => {
+      m.funcao = funcaoDe[String(m.pessoa).trim().toLowerCase()] || '(sem função)';
+      m.kit = m.motivo === 'Kit de admissão' || (!m.motivo && dias(primeira[m.pessoa], m.data) <= 15);
+      const c = C.mapaCA[m.ca];
+      m.custo = m.vt || (c ? c.preco * m.q : 0);
+    });
+    // intervalos por pessoa × tipo (família); entregas no mesmo dia viram uma só
+    const grupos = {};
+    ents.forEach(m => { const k = m.pessoa + '|' + m.fam; (grupos[k] = grupos[k] || []).push(m); });
+    const intervalos = [], ultimas = [];
+    Object.keys(grupos).forEach(k => {
+      const porDia = {};
+      grupos[k].forEach(m => { const g = porDia[m.data] = porDia[m.data] || { data: m.data, q: 0, cas: new Set(), pessoa: m.pessoa, fam: m.fam, funcao: m.funcao }; g.q += m.q; if (m.ca) g.cas.add(m.ca); });
+      const seq = Object.values(porDia).sort((a, b) => a.data.localeCompare(b.data));
+      for (let i = 0; i < seq.length - 1; i++) {
+        const a = seq[i], b = seq[i + 1];
+        const dd = dias(a.data, b.data);
+        const rodizio = RODIZIO.test(a.fam) && dias(primeira[a.pessoa], a.data) <= 30;
+        intervalos.push({ pessoa: a.pessoa, funcao: a.funcao, fam: a.fam, ca: a.cas.size === 1 ? Array.from(a.cas)[0] : '', de: a.data, ate: b.data, q: a.q, dias: dd, porUnid: dd / a.q, valido: !rodizio && a.q > 0 && dd > 0 });
+      }
+      const u = seq[seq.length - 1];
+      ultimas.push({ pessoa: u.pessoa, funcao: u.funcao, fam: u.fam, data: u.data, q: u.q, ca: Array.from(u.cas).join(', ') });
+    });
+    return { ents, intervalos, ultimas, primeira };
+  }
+
+  function renderPainelEPI() {
+    const el = $('#aba-painel');
+    const F = UI.epi = UI.epi || { preset: 'tudo', de: '', ate: '', fam: '', funcao: '', aberto: {} };
+    const iv = intervalo(F.preset, F.de, F.ate);
+    const dentro = d => (!iv.de || d >= iv.de) && (!iv.ate || d <= iv.ate);
+    const A = analiseEPI();
+    const filtroF = x => (!F.fam || x.fam === F.fam) && (!F.funcao || x.funcao === F.funcao);
+    const ents = A.ents.filter(m => dentro(m.data) && filtroF(m));
+    const ints = A.intervalos.filter(i => i.valido && dentro(i.de) && filtroF(i));
+    const fams = Array.from(new Set(A.ents.map(m => m.fam))).sort();
+    const funcoes = Array.from(new Set(C.pessoas.map(p => p.funcao).filter(Boolean))).sort();
+    const unid = ents.reduce((s, m) => s + m.q, 0), custo = ents.reduce((s, m) => s + m.custo, 0);
+    const repo = ents.filter(m => !m.kit);
+    const pessoasN = new Set(ents.map(m => m.pessoa)).size;
+
+    // durabilidade por tipo (e por CA dentro do tipo)
+    const porFam = {};
+    ints.forEach(i => { (porFam[i.fam] = porFam[i.fam] || []).push(i); });
+    const linhasFam = Object.keys(porFam).sort().map(f => {
+      const v = porFam[f].map(i => i.porUnid);
+      const porCA = {};
+      porFam[f].forEach(i => { if (i.ca) (porCA[i.ca] = porCA[i.ca] || []).push(i.porUnid); });
+      const ue = ents.filter(m => m.fam === f);
+      return { fam: f, n: v.length, med: mediana(v), avg: media(v), min: Math.min.apply(null, v), max: Math.max.apply(null, v), unid: ue.reduce((s, m) => s + m.q, 0), pessoas: new Set(ue.map(m => m.pessoa)).size,
+        cas: Object.keys(porCA).map(ca => { const c = C.mapaCA[ca] || {}; const md = mediana(porCA[ca]); return { ca, fab: c.fab || '', preco: c.preco || 0, n: porCA[ca].length, med: md, avg: media(porCA[ca]), cdia: md ? (c.preco || 0) / md : null }; })
+          .sort((a, b) => (a.cdia == null) - (b.cdia == null) || a.cdia - b.cdia) };
+    });
+    // tipos sem intervalo ainda
+    fams.filter(f => (!F.fam || f === F.fam) && !porFam[f]).forEach(f => linhasFam.push({ fam: f, n: 0, med: null, avg: null, unid: ents.filter(m => m.fam === f).reduce((s, m) => s + m.q, 0), pessoas: new Set(ents.filter(m => m.fam === f).map(m => m.pessoa)).size, cas: [] }));
+    const medFam = {}; linhasFam.forEach(l => { medFam[l.fam] = l.med; });
+
+    // por função
+    const porFun = {};
+    ents.forEach(m => { const f = porFun[m.funcao] = porFun[m.funcao] || { funcao: m.funcao, pessoas: new Set(), unid: 0, custo: 0, repo: 0, ints: [] }; f.pessoas.add(m.pessoa); f.unid += m.q; f.custo += m.custo; if (!m.kit) f.repo += m.custo; });
+    ints.forEach(i => { if (porFun[i.funcao]) porFun[i.funcao].ints.push(i.porUnid); });
+
+    // por pessoa (custo de reposição por 30 dias no período)
+    const porPes = {};
+    ents.forEach(m => { const p = porPes[m.pessoa] = porPes[m.pessoa] || { pessoa: m.pessoa, funcao: m.funcao, unid: 0, custo: 0, repo: 0, repoU: 0, entregas: 0, ultima: '' }; p.unid += m.q; p.custo += m.custo; p.entregas++; if (!m.kit) { p.repo += m.custo; p.repoU += m.q; } if (m.data > p.ultima) p.ultima = m.data; });
+    const fimP = iv.ate || C.hoje;
+    Object.values(porPes).forEach(p => {
+      const ini = [iv.de, A.primeira[p.pessoa]].filter(Boolean).sort().pop();
+      p.dias = Math.max(dias(ini, fimP) + 1, 1);
+      p.repo30 = p.repo / p.dias * 30;
+      const meus = ints.filter(i => i.pessoa === p.pessoa).map(i => i.porUnid);
+      p.dur = mediana(meus);
+    });
+    const mediaFun = {};
+    Object.values(porPes).forEach(p => { (mediaFun[p.funcao] = mediaFun[p.funcao] || []).push(p.repo30); });
+    Object.keys(mediaFun).forEach(k => { mediaFun[k] = media(mediaFun[k]); });
+
+    // troca prevista (próximos 15 dias) pela mediana do tipo
+    const ativos = new Set(C.pessoas.filter(p => p.ativo).map(p => p.nome));
+    const prev = A.ultimas.filter(u => ativos.has(u.pessoa) && filtroF(u) && medFam[u.fam]).map(u => Object.assign({ prevista: somaDias(u.data, Math.round(medFam[u.fam] * u.q)) }, u))
+      .filter(u => u.prevista <= somaDias(C.hoje, 15)).sort((a, b) => a.prevista.localeCompare(b.prevista));
+    const casAlerta = C.cas.filter(c => c.ativo && c.validade && dias(C.hoje, c.validade) <= C.alertaVal);
+    const casSemVal = C.cas.filter(c => c.ativo && !c.validade).length;
+
+    const tFam = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Tipo de EPI</th><th class="sem-ordem num">Unid. entregues</th><th class="sem-ordem num">Pessoas</th><th class="sem-ordem num">Intervalos</th><th class="sem-ordem num">Durabilidade mediana</th><th class="sem-ordem num">Média</th><th class="sem-ordem num">Mín.–máx.</th><th class="sem-ordem">CAs</th></tr></thead><tbody>' +
+      linhasFam.map(l => '<tr class="clicavel" data-fam="' + esc(l.fam) + '"><td><strong>' + esc(l.fam.replace(/^EPI\s*-\s*/i, '')) + '</strong></td><td class="num">' + qtd(l.unid) + '</td><td class="num">' + qtd(l.pessoas) + '</td><td class="num">' + qtd(l.n) + (l.n && l.n < 5 ? ' <span class="nota">indicativo</span>' : '') + '</td>' +
+        '<td class="num"><strong>' + (l.med == null ? '—' : d1(l.med) + ' dias') + '</strong></td><td class="num">' + (l.avg == null ? '—' : d1(l.avg)) + '</td><td class="num">' + (l.n ? d1(l.min) + '–' + d1(l.max) : '—') + '</td>' +
+        '<td>' + (l.cas.length ? (F.aberto[l.fam] ? '▲ ' : '▼ ') + l.cas.length + ' CA(s)' : '<span class="nota">sem intervalo ainda</span>') + '</td></tr>' +
+        (F.aberto[l.fam] ? l.cas.map(c => '<tr style="background:#f7f9fd"><td style="padding-left:28px">CA <strong>' + esc(c.ca) + '</strong> · ' + esc(c.fab) + '</td><td class="num" colspan="2">preço ref. ' + brl(c.preco) + '</td><td class="num">' + c.n + '</td><td class="num">' + d1(c.med) + ' dias</td><td class="num">' + d1(c.avg) + '</td><td class="num" colspan="2"><strong>' + (c.cdia == null ? '—' : brl(c.cdia) + '/dia') + '</strong> <span class="nota">custo por dia de uso</span></td></tr>').join('') : '')
+      ).join('') + '</tbody></table></div>';
+
+    const tFun = tabela('epiFun', [
+      { t: 'Função', k: r => r.funcao, h: r => esc(r.funcao) },
+      { t: 'Pessoas', num: 1, k: r => r.pessoas.size, h: r => qtd(r.pessoas.size) },
+      { t: 'Unid. entregues', num: 1, k: r => r.unid, h: r => qtd(r.unid) },
+      { t: 'Custo total', num: 1, k: r => r.custo, h: r => brl(r.custo) },
+      { t: 'Custo reposição', num: 1, k: r => r.repo, h: r => brl(r.repo) },
+      { t: 'Durabilidade mediana (todos os EPIs)', num: 1, k: r => mediana(r.ints) || 0, h: r => r.ints.length ? d1(mediana(r.ints)) + ' dias' : '—' }
+    ], Object.values(porFun), { ordem: { c: 4, d: -1 } });
+
+    const tPes = tabela('epiPes', [
+      { t: 'Pessoa', k: r => r.pessoa, h: r => '<strong>' + esc(r.pessoa) + '</strong>' },
+      { t: 'Função', k: r => r.funcao, h: r => esc(r.funcao) },
+      { t: 'Entregas', num: 1, k: r => r.entregas, h: r => qtd(r.entregas) },
+      { t: 'Unid.', num: 1, k: r => r.unid, h: r => qtd(r.unid) },
+      { t: 'Custo total', num: 1, k: r => r.custo, h: r => brl(r.custo) },
+      { t: 'Custo reposição / 30 dias', num: 1, k: r => r.repo30, h: r => '<strong>' + brl(r.repo30) + '</strong>' + (mediaFun[r.funcao] && r.repo30 > 1.5 * mediaFun[r.funcao] && r.repo30 > 0 ? ' <span class="selo repor" title="Mais de 1,5× a média da função">acima da função</span>' : '') },
+      { t: 'Durabilidade mediana', num: 1, k: r => r.dur || 0, h: r => r.dur == null ? '—' : d1(r.dur) + ' dias' },
+      { t: 'Última entrega', k: r => r.ultima, h: r => fmtD(r.ultima) },
+      { t: '', h: r => '<button class="btn peq" type="button" data-ficha="' + esc(r.pessoa) + '">Ficha de EPI</button>' }
+    ], Object.values(porPes), { ordem: { c: 5, d: -1 }, limite: 300 });
+
+    const tPrev = tabela('epiPrev', [
+      { t: 'Troca prevista', k: r => r.prevista, h: r => (r.prevista < C.hoje ? '<span class="selo repor">' + fmtD(r.prevista) + '</span>' : fmtD(r.prevista)) },
+      { t: 'Pessoa', k: r => r.pessoa, h: r => esc(r.pessoa) },
+      { t: 'Tipo de EPI', k: r => r.fam, h: r => esc(r.fam.replace(/^EPI\s*-\s*/i, '')) },
+      { t: 'Última entrega', k: r => r.data, h: r => fmtD(r.data) + ' · ' + qtd(r.q) + ' unid.' + (r.ca ? ' · CA ' + esc(r.ca) : '') }
+    ], prev, { limite: 100 });
+
+    const famOpts = '<option value="">Todos os tipos</option>' + fams.map(f => '<option value="' + esc(f) + '"' + (f === F.fam ? ' selected' : '') + '>' + esc(f.replace(/^EPI\s*-\s*/i, '')) + '</option>').join('');
+    const funOpts = '<option value="">Todas as funções</option>' + funcoes.map(f => '<option' + (f === F.funcao ? ' selected' : '') + '>' + esc(f) + '</option>').join('');
+    el.innerHTML = modoPainel() +
+      '<div class="filtros">' +
+      '<div class="campo"><label>Período</label>' + selPreset('ePreset', F.preset) + '</div>' +
+      (F.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="eDe" value="' + esc(F.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="eAte" value="' + esc(F.ate) + '"></div>' : '') +
+      '<div class="campo"><label>Tipo de EPI</label><select id="eFamE">' + famOpts + '</select></div>' +
+      '<div class="campo"><label>Função</label><select id="eFun">' + funOpts + '</select></div>' +
+      '<span class="nota" style="padding-bottom:10px">' + esc(rotIntervalo(iv)) + ' · inclui as entregas históricas das fichas</span></div>' +
+      '<div class="kpis">' +
+      kpi('Entregas de EPI', qtd(ents.length), qtd(unid) + ' unidades', '') +
+      kpi('Pessoas atendidas', qtd(pessoasN), 'no período', '') +
+      kpi('Custo total', brlCurto(custo), 'preço de referência do CA ou custo médio', '') +
+      kpi('Custo de reposição', brlCurto(repo.reduce((s, m) => s + m.custo, 0)), 'sem o kit de admissão', '') +
+      kpi('Trocas previstas', qtd(prev.length), 'nos próximos 15 dias', prev.length ? 'atencao' : '') +
+      kpi('CAs vencendo', qtd(casAlerta.length), casSemVal ? casSemVal + ' CA(s) sem validade cadastrada' : 'em ' + C.alertaVal + ' dias', casAlerta.length ? 'alerta' : '') +
+      '</div>' +
+      '<h2 class="secao">Durabilidade por tipo de EPI</h2><p class="nota">Dias de uso por unidade = intervalo entre duas entregas do mesmo tipo para a mesma pessoa ÷ quantidade entregue. A última entrega de cada pessoa ainda está em uso e não entra na conta. Macacão e jaqueta dos 30 primeiros dias (kit de rodízio) não contam. Clique num tipo para ver por CA e o custo por dia.</p>' +
+      tFam +
+      '<div class="grade g2" style="margin-top:24px">' +
+      '<div><h2 class="secao">Por função</h2><div id="tEpiFun">' + tFun.html + '</div></div>' +
+      '<div><h2 class="secao">Troca prevista · próximos 15 dias</h2><p class="nota">Última entrega + durabilidade mediana do tipo. Ajuda a separar o material com antecedência.</p><div id="tEpiPrev">' + tPrev.html + '</div></div>' +
+      '</div>' +
+      '<h2 class="secao" style="margin-top:28px">Consumo por pessoa</h2><p class="nota">Custo de reposição = entregas fora do kit de admissão, por 30 dias de contrato no período. "Acima da função" = mais de 1,5× a média da mesma função.</p><div id="tEpiPes">' + tPes.html + '</div>' +
+      (casAlerta.length ? '<h2 class="secao" style="margin-top:28px">CAs vencidos ou vencendo</h2>' + '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">CA</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Fabricante</th><th class="sem-ordem">Validade</th></tr></thead><tbody>' + casAlerta.map(c => '<tr><td><strong>' + esc(c.ca) + '</strong></td><td>' + esc(c.tipo) + '</td><td>' + esc(c.fab) + '</td><td>' + seloSit(c.validade < C.hoje ? 'Vencido' : 'Vencendo') + ' ' + fmtD(c.validade) + '</td></tr>').join('') + '</tbody></table></div>' : '');
+
+    ligarModo(el);
+    $('#ePreset').onchange = e => { F.preset = e.target.value; if (F.preset === 'pers' && !F.de) { const x = intervalo('90'); F.de = x.de; F.ate = x.ate; } renderPainelEPI(); };
+    if ($('#eDe')) { $('#eDe').onchange = e => { F.de = e.target.value; renderPainelEPI(); }; $('#eAte').onchange = e => { F.ate = e.target.value; renderPainelEPI(); }; }
+    $('#eFamE').onchange = e => { F.fam = e.target.value; renderPainelEPI(); };
+    $('#eFun').onchange = e => { F.funcao = e.target.value; renderPainelEPI(); };
+    $$('[data-fam]', el).forEach(tr => tr.onclick = () => { F.aberto[tr.dataset.fam] = !F.aberto[tr.dataset.fam]; renderPainelEPI(); });
+    ligarTabela($('#tEpiFun'), tFun); ligarTabela($('#tEpiPrev'), tPrev); ligarTabela($('#tEpiPes'), tPes);
+    $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+  }
+
+  // ------------------------------------------------------------------ FICHA DE EPI (NR-6) por pessoa
+  async function abrirFichaEPI(pessoa) {
+    const p = C.pessoas.find(x => x.nome === pessoa) || { nome: pessoa };
+    const movs = C.movs.filter(m => m.ativo && m.pessoa === pessoa && ehEPI(m.fam) && ['Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte'].includes(m.tipo))
+      .sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
+    const ids = Array.from(new Set(movs.map(m => m.aceite).filter(a => /^A\d+$/.test(a))));
+    let ass = {};
+    if (ids.length) { const r = await enviar('assinaturas', { ids }); if (r.ok) ass = r.assinaturas || {}; }
+    const linhas = movs.map(m => {
+      const a = ass[m.aceite];
+      const aceite = a ? '<img class="assin-img" src="' + a.imagem + '" alt="assinatura"><span class="nota">' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + '</span>'
+        : m.aceite ? esc(m.aceite) : (m.tipo.startsWith('Devolução') ? '<span class="nota">—</span>' : '<span class="nota">sem aceite</span>');
+      return '<tr><td>' + fmtD(m.data) + '</td><td>' + esc(m.tipo === 'Entrega histórica' ? 'Entrega' : m.tipo) + '</td><td>' + esc(m.desc) + '</td><td>' + esc(m.ca || '—') + '</td><td class="num">' + qtd(m.q) + ' ' + esc(m.un) + '</td><td>' + esc(m.motivo || '') + '</td><td>' + aceite + '</td></tr>';
+    }).join('');
+    const html = '<div class="ficha-epi">' +
+      '<div style="background:#0047bb;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:16px;border-bottom:3px solid #80e0a7"><img src="assets/tpc-logo-branco.png" style="height:34px" alt="TPC"><div><div style="font-weight:700;letter-spacing:.04em">FICHA DE CONTROLE DE ENTREGA DE EPI</div><div style="font-size:12px;opacity:.9">Pronto Express Logística S.A. · ' + esc(C.cfg['Nome da operação'] || '') + '</div></div></div>' +
+      '<table style="margin:12px 0"><tbody><tr><td><strong>Funcionário:</strong> ' + esc(p.nome) + '</td><td><strong>Matrícula:</strong> ' + esc(p.matricula || '') + '</td><td><strong>Função:</strong> ' + esc(p.funcao || '') + '</td></tr></tbody></table>' +
+      '<p class="nota">Declaração (NR-6): o funcionário declara ter recebido gratuitamente os EPIs abaixo, comprometendo-se a usá-los apenas para a finalidade a que se destinam, responsabilizar-se por sua guarda e conservação, comunicar qualquer alteração que os torne impróprios ao uso e devolvê-los quando solicitado. O aceite de cada entrega feita pelo sistema é a assinatura na tela, com data e hora; as entregas anteriores estão nas fichas físicas indicadas.</p>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Movimento</th><th class="sem-ordem">EPI</th><th class="sem-ordem">CA</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Motivo</th><th class="sem-ordem">Aceite</th></tr></thead><tbody>' +
+      (linhas || '<tr><td colspan="7" class="vazio">Nenhuma entrega de EPI.</td></tr>') + '</tbody></table></div>' +
+      '<p class="nota" style="margin-top:10px">Emitida em ' + fmtD(C.hoje) + ' pelo sistema de almoxarifado TPC.</p></div>';
+    abrirModal('Ficha de EPI · ' + p.nome, html + '<div class="rodape-form"><button class="btn prim" type="button" id="fImp">Imprimir / salvar PDF</button></div>');
+    $('#fImp').onclick = () => {
+      const w = window.open('', '_blank');
+      w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Ficha de EPI · ' + esc(p.nome) + '</title><base href="' + location.href.replace(/[^/]*$/, '') + '"><link rel="stylesheet" href="assets/styles.css"><style>body{background:#fff;padding:16px}.tab-wrap{border:0}th{position:static}@page{size:A4 landscape;margin:10mm}</style></head><body>' + html + '</body></html>');
+      w.document.close(); setTimeout(() => w.print(), 600);
+    };
+  }
+
   function kpi(rot, val, det, cls, ir) {
     return '<div class="kpi ' + (cls || '') + '"' + (ir ? ' data-ir="' + ir + '" title="Ver detalhes"' : '') + '><div class="rot">' + esc(rot) + '</div><div class="val">' + esc(val) + '</div><div class="det">' + esc(det) + '</div></div>';
   }
@@ -497,7 +715,7 @@
   function colsEstoque() {
     return [
       { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
-      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
       { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
       { t: UI.est.local ? 'Saldo em ' + UI.est.local : 'Saldo total', num: 1, k: r => UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo,
@@ -590,6 +808,8 @@
       { t: 'Entregue a / devolvido por', k: r => r.pessoa, h: r => esc(r.pessoa) },
       { t: 'Destino', k: r => r.dest, h: r => esc(r.dest) },
       { t: 'Documento', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
+      { t: 'CA', k: r => r.ca, h: r => esc(r.ca) },
+      { t: 'Aceite', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite), csv: r => r.aceite },
       { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
       { t: 'Justificativa / obs.', k: r => r.just, h: r => esc([r.just, r.obs].filter(Boolean).join(' · ')), csv: r => [r.just, r.obs].filter(Boolean).join(' / ') },
       { t: '', h: r => r.ativo ? (pode('estornar') ? '<button class="btn peq perigo" data-estorno="' + esc(r.id) + '" type="button">Estornar</button>' : '') : '<span class="selo inativo">Estornado</span>', cls: 'st' }
@@ -601,7 +821,7 @@
       '<div class="campo"><label>Intervalo</label><select id="mPreset"><option value="">Escolha…</option>' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === f.preset ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>De</label><input type="date" id="mDe" value="' + esc(f.de) + '"></div>' +
       '<div class="campo"><label>Até</label><input type="date" id="mAte" value="' + esc(f.ate) + '"></div>' +
-      '<div class="campo"><label>Tipo</label><select id="mTipo"><option value="">Todos</option>' + ['Entrada', 'Saída', 'Devolução', 'Transferência', 'Ajuste'].map(x => '<option' + (x === f.tipo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>Tipo</label><select id="mTipo"><option value="">Todos</option>' + ['Entrada', 'Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte', 'Transferência', 'Descarte', 'Ajuste'].map(x => '<option' + (x === f.tipo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>Local</label>' + selLocal('mLocal', f.local, { todos: 'Todos' }) + '</div>' +
       '<div class="campo"><label>Família</label><select id="mFam"><option value="">Todas</option>' + C.familias.map(x => '<option' + (x.nome === f.fam ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
       '<div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="mBusca" placeholder="Material, pessoa, destino, NF…" value="' + esc(f.busca) + '"></div>' +
@@ -624,6 +844,12 @@
     $('#mCsv').onclick = () => csv('movimentacoes', cols.slice(0, -1).concat([{ t: 'Registrado em', csv: r => fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16) }, { t: 'Status', csv: r => r.status }]), t.todas);
     ligarTabela($('#tMov'), t);
     $$('[data-estorno]', el).forEach(bt => bt.onclick = () => abrirEstorno(C.movs.find(m => m.id === bt.dataset.estorno)));
+    $$('[data-assin]', el).forEach(bt => bt.onclick = async () => {
+      const r = await enviar('assinaturas', { ids: [bt.dataset.assin] });
+      const a = r.ok && r.assinaturas[bt.dataset.assin];
+      if (!a) { toast('Assinatura não encontrada.', 'erro'); return; }
+      abrirModal('Aceite ' + bt.dataset.assin, '<p style="font-size:13px">' + esc(a.declaracao) + '</p><div class="assin-box"><img src="' + a.imagem + '" style="width:100%" alt="assinatura"></div><p class="nota">Assinado por ' + esc(a.pessoa) + ' em ' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + ' · registrado por ' + esc(a.registradoPor) + '</p>');
+    });
   }
 
   function abrirEstorno(m) {
@@ -670,8 +896,11 @@
       'Devolução': 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido, pelo custo médio.',
       'Transferência': 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
       'Ajuste +': 'Correção para mais (sobra encontrada) no local escolhido. Exige justificativa. Prefira fazer pelo Inventário.',
-      'Ajuste -': 'Correção para menos (perda, avaria, vencimento) no local escolhido. Exige justificativa.'
+      'Ajuste -': 'Correção para menos (erro de contagem) no local escolhido. Exige justificativa. Para material avariado ou vencido, use Descarte.',
+      'Descarte': 'Material do estoque que vai para sucata ou lixo (avariado, vencido, contaminado). Sai do saldo do local, sem contar como consumo.',
+      'Devolução p/ descarte': 'O funcionário devolve um item (ex.: EPI usado) que vai para o lixo. Registra a devolução, mas não volta ao saldo. Se o item for higienizado e reaproveitado, use Devolução com o local HIGIENIZACAO.'
     }[t];
+    const semLocal = t === 'Devolução p/ descarte';
     const ent = t === 'Entrada', transf = t === 'Transferência';
     el.innerHTML = '<div class="linha-acoes" style="margin:0 0 6px"><span></span><span>' +
       '<button class="btn peq" type="button" id="lBaixarMat">Baixar lista de materiais</button> ' +
@@ -684,18 +913,21 @@
       '<div class="painel"><div class="form-grade">' +
       '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '" value="' + esc(L.data || C.hoje) + '"></div>' +
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
-      (t === 'Saída' || t === 'Devolução' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
-      (t === 'Saída' || t === 'Devolução' ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (t === 'Saída' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
+      (t === 'Saída' || t.startsWith('Devolução') ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
+      (t === 'Saída' || t === 'Devolução' ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (t === 'Saída' ? ' <span class="obr">*</span> <span class="nota">(EPI: automático)</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
+      (t === 'Saída' ? '<div class="campo"><label>Motivo da entrega <span class="nota">(obrigatório para EPI)</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
       (ent ? '<div class="campo"><label>Nota fiscal</label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div><div class="campo"><label>Fornecedor</label><input type="text" id="lForn" value="' + esc(L.forn || '') + '"></div>' : '') +
       (ent || t === 'Saída' ? '<div class="campo"><label>' + (ent ? 'Pedido de compra' : 'Requisição') + '</label><input type="text" id="lReq" value="' + esc(L.req || '') + '"></div>' : '') +
-      '<div class="campo largo"><label>' + (transf ? 'Motivo da transferência' : 'Justificativa') + (t.startsWith('Ajuste') ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"' + (transf ? ' placeholder="Ex.: reorganização da prateleira B"' : '') + '></div>' +
+      '<div class="campo largo"><label>' + (transf ? 'Motivo da transferência' : t === 'Descarte' ? 'Motivo do descarte' : 'Justificativa') + (t.startsWith('Ajuste') || t === 'Descarte' ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"' + (transf ? ' placeholder="Ex.: reorganização da prateleira B"' : '') + '></div>' +
       '<div class="campo largo"><label>Observação</label><input type="text" id="lObs" value="' + esc(L.obs || '') + '"></div>' +
       '</div></div>' +
       '<h3 style="margin-top:20px">Itens</h3>' + dlMateriais() +
       '<div class="painel">' +
       '<div class="itens-add2">' +
       '<div class="campo mat"><label>Material</label><input type="text" id="iMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
-      '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>' +
+      (semLocal ? '<input type="hidden" id="iLoc" value="-"><span id="iLocBox"></span>' :
+      '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>') +
+      (t === 'Entrada' || t === 'Saída' ? '<div class="campo oculto" id="iCaWrap"><label>CA (EPI)</label><span id="iCaBox"></span></div>' : '') +
       (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
       '<div class="campo"><label>Quantidade</label><div style="display:flex;gap:6px"><input type="number" id="iQ" min="0" step="any" style="flex:1;min-width:80px">' +
       (SIN_T[t] < 0 || transf ? '<button class="btn peq" type="button" id="iTudo" title="Usar todo o saldo do item neste local">Tudo</button>' : '') + '</div></div>' +
@@ -717,8 +949,20 @@
     renderItensLanc();
     $$('.tipos button', el).forEach(b => b.onclick = () => { guardaLanc(); L.tipo = b.dataset.tipo; L.itens = []; renderLancar(); });
     const iMat = $('#iMat');
+    const atualizaCA = m => {
+      if (!$('#iCaWrap')) return;
+      $('#iCaWrap').classList.toggle('oculto', !(m && m.epi));
+      if (!m || !m.epi) { $('#iCaBox').innerHTML = ''; return; }
+      const lista = C.cas.filter(c => (c.ativo && c.tipo === m.fam) || c.ca === m.caPadrao);
+      const outros = C.cas.filter(c => c.ativo && c.tipo !== m.fam && c.ca !== m.caPadrao);
+      const opt = c => '<option value="' + esc(c.ca) + '"' + (c.ca === m.caPadrao ? ' selected' : '') + '>' + esc(c.ca + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option>';
+      $('#iCaBox').innerHTML = '<select id="iCa"><option value="">Selecione o CA…</option>' + lista.map(opt).join('') +
+        (outros.length ? '<optgroup label="Outros tipos de EPI">' + outros.map(opt).join('') + '</optgroup>' : '') + '</select>';
+    };
     const atualizaLocal = () => {
       const m = matDoTexto(iMat.value);
+      atualizaCA(m);
+      if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
       if (SIN_T[t] > 0) $('#iLocBox').innerHTML = selLocal('iLoc', m.local, { soAtivos: true });
       else {
@@ -731,8 +975,8 @@
     };
     const info = () => {
       const m = matDoTexto(iMat.value); if (!m) return;
-      const loc = $('#iLoc').value;
-      $('#iInfo').textContent = 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
+      const loc = semLocal ? '' : $('#iLoc').value;
+      $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
         ' · local padrão ' + (m.local || '—') + ' · custo médio ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
     };
@@ -764,7 +1008,7 @@
       { t: 'Unidade', csv: r => r.un }, { t: 'Local padrão', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Saldo por local', csv: r => r.locsTxt }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
-  const SIN_T = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+  const SIN_T = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0 };
 
   /** Saldo do material no local, já descontando/somando o que está na lista do lançamento em andamento. */
   function dispLocal(cod, loc) {
@@ -782,7 +1026,7 @@
   function guardaLanc() {
     const L = UI.lanc, v = id => { const x = $('#' + id); return x ? x.value : undefined; };
     L.data = v('lData'); L.pessoa = v('lPessoa'); L.dest = v('lDest');
-    L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs');
+    L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs'); L.motivo = v('lMotivo');
   }
 
   function adicionarItem() {
@@ -793,7 +1037,13 @@
     if (!loc) { toast(SIN_T[t] > 0 ? 'Escolha o local.' : 'Este material não tem saldo no local escolhido.', 'erro'); return; }
     const q = num($('#iQ').value);
     if (!(q > 0)) { toast('Informe a quantidade.', 'erro'); return; }
-    const it = { codigo: m.cod, quantidade: q, local: loc };
+    const it = { codigo: m.cod, quantidade: q, local: loc === '-' ? '' : loc };
+    if (m.epi && (t === 'Entrada' || t === 'Saída')) {
+      it.ca = $('#iCa') ? $('#iCa').value : '';
+      if (!it.ca) { toast('Escolha o CA do EPI.', 'erro'); return; }
+      const c = C.mapaCA[it.ca];
+      if (t === 'Saída' && c && c.validade && c.validade < (L.data || C.hoje)) { toast('CA ' + it.ca + ' vencido em ' + fmtD(c.validade) + '. Não é permitido entregar EPI com CA vencido.', 'erro'); return; }
+    }
     if (t === 'Entrada') {
       it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
@@ -834,7 +1084,7 @@
         const ko = pega(i.codigo, i.local);
         if (transf) { sim[ko] -= i.quantidade; const kd = pega(i.codigo, i.localDestino); sim[kd] += i.quantidade; }
         else sim[ko] += SIN_T[L.tipo] * i.quantidade;
-        return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td>' + esc(transf ? i.local + ' → ' + i.localDestino : i.local) + (i.atualizarPadrao ? ' <span class="nota">(vira padrão)</span>' : '') + '</td>' +
+        return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + (i.ca ? ' <span class="selo maximo">CA ' + esc(i.ca) + '</span>' : '') + '</td><td>' + esc(transf ? i.local + ' → ' + i.localDestino : (i.local || '—')) + (i.atualizarPadrao ? ' <span class="nota">(vira padrão)</span>' : '') + '</td>' +
           '<td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + (transf && Math.abs(sim[ko]) < 1e-9 ? ' <span class="selo maximo">total</span>' : '') + '</td>' +
           (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
           '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
@@ -846,16 +1096,60 @@
   async function gravarLanc(botao) {
     guardaLanc();
     const L = UI.lanc, t = L.tipo;
+    const epiItens = L.itens.filter(i => C.mapa[i.codigo] && C.mapa[i.codigo].epi);
+    const soEPI = L.itens.length && epiItens.length === L.itens.length;
     const falta = [];
     if (!L.data) falta.push('data');
-    if ((t === 'Saída' || t === 'Devolução') && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : 'devolvido por');
-    if (t === 'Saída' && !L.dest) falta.push('destino');
-    if (t.startsWith('Ajuste') && !String(L.just || '').trim()) falta.push('justificativa');
+    if ((t === 'Saída' || t.startsWith('Devolução')) && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : 'devolvido por');
+    if (t === 'Saída' && !L.dest && !soEPI) falta.push('destino');
+    if (t === 'Saída' && epiItens.length && !L.motivo) falta.push('motivo da entrega (EPI)');
+    if ((t.startsWith('Ajuste') || t === 'Descarte') && !String(L.just || '').trim()) falta.push(t === 'Descarte' ? 'motivo do descarte' : 'justificativa');
     if (!L.itens.length) falta.push('itens');
     if (falta.length) { toast('Preencha: ' + falta.join(', ') + '.', 'erro'); return; }
-    const dados = { tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || '', nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '', justificativa: L.just || '', observacao: L.obs || '', itens: L.itens };
-    const r = await gravar('movimentar', dados, botao, r => t + (t === 'Transferência' ? ' registrada: ' : ' registrada: ') + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ').');
+    const dados = { tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || (soEPI && t === 'Saída' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
+      justificativa: L.just || '', observacao: L.obs || '', motivo: t === 'Saída' ? (L.motivo || '') : '', itens: L.itens };
+    if (t === 'Saída' && epiItens.length) {
+      const ass = await coletarAssinatura(L.pessoa, epiItens, L.data, L.motivo);
+      if (!ass) return;
+      dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
+    }
+    const r = await gravar('movimentar', dados, botao, r => 'Lançamento de ' + t.toLowerCase() + ' registrado: ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ')' + (dados.assinatura ? ' com assinatura do funcionário.' : '.'));
     if (r) { UI.lanc = { tipo: t, itens: [], data: L.data }; renderLancar(); }
+  }
+
+  // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
+  function textoDeclaracao(pessoa, itens, data, motivo) {
+    return 'Eu, ' + pessoa + ', declaro que recebi em ' + fmtD(data) + ' da Pronto Express Logística S.A. (TPC), gratuitamente, os EPIs abaixo' +
+      (motivo ? ' (motivo: ' + motivo.toLowerCase() + ')' : '') + ': ' + itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.desc + ' (CA ' + i.ca + ')'; }).join('; ') +
+      '. Comprometo-me a usá-los apenas para a finalidade a que se destinam, responsabilizar-me por sua guarda e conservação, comunicar qualquer alteração que os torne impróprios ao uso e devolvê-los quando solicitado, conforme a NR-6.';
+  }
+  function coletarAssinatura(pessoa, itens, data, motivo) {
+    return new Promise(res => {
+      const decl = textoDeclaracao(pessoa, itens, data, motivo);
+      abrirModal('Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
+        '<p class="nota">Peça para <strong>' + esc(pessoa) + '</strong> assinar com o dedo (ou caneta) no quadro abaixo.</p>' +
+        '<div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha">Assinatura de ' + esc(pessoa) + '</span></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="assLimpar">Limpar</button><button class="btn" type="button" id="assCanc">Cancelar</button><button class="btn prim" type="button" id="assOk">Confirmar entrega</button></div>', 'assin', true);
+      const cv = $('#assCanvas'), ctx = cv.getContext('2d');
+      ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b1f4d';
+      let desenhando = false, tracos = 0, ult = null;
+      const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+      cv.addEventListener('pointerdown', e => { desenhando = true; ult = pos(e); cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+      cv.addEventListener('pointermove', e => { if (!desenhando) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(ult.x, ult.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ult = p; tracos++; e.preventDefault(); });
+      const fim = () => { desenhando = false; };
+      cv.addEventListener('pointerup', fim); cv.addEventListener('pointercancel', fim);
+      $('#assLimpar').onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); tracos = 0; };
+      $('#assCanc').onclick = () => { fecharModal(); res(null); };
+      $('#assOk').onclick = () => {
+        if (tracos < 15) { toast('A assinatura está muito curta. Peça para assinar de novo.', 'erro'); return; }
+        // reduz para caber na planilha (máx. ~48 mil caracteres)
+        const peq = document.createElement('canvas'); peq.width = 400; peq.height = 147;
+        const pc = peq.getContext('2d'); pc.fillStyle = '#ffffff'; pc.fillRect(0, 0, 400, 147); pc.drawImage(cv, 0, 0, 400, 147);
+        let img = peq.toDataURL('image/png');
+        if (img.length > 47000) { toast('Assinatura muito detalhada. Limpe e assine de forma mais simples.', 'erro'); return; }
+        fecharModal(); res({ imagem: img, declaracao: decl });
+      };
+    });
   }
 
   // ------------------------------------------------------------------ IMPORTAÇÃO DE LANÇAMENTOS MANUAIS (.xlsx / .csv)
@@ -956,12 +1250,13 @@
       ficha: col('Nº da ficha'), data: col('Data'), tipo: col('Tipo'), cod: col('Código'), desc: col('Descrição'), q: col('Quantidade'),
       pessoa: col('Entregue a'), dest: col('Destino'), atend: col('Atendido por'), nf: col('NF'), forn: col('Fornecedor'),
       vu: col('Valor unitário'), lote: col('Lote'), val: col('Validade'), just: col('Justificativa'), obs: col('Observação'),
-      loc: colEx('Local'), locDest: colEx('Local destino')
+      loc: colEx('Local'), locDest: colEx('Local destino'), ca: colEx('CA'), motivo: colEx('Motivo')
     };
     const porDesc = {}; C.mats.forEach(m => { porDesc[norm(m.desc)] = m; });
     const pessoas = new Set(C.pessoas.filter(p => p.ativo).map(p => norm(p.nome)));
     const destinos = new Set(C.destinos.filter(d => d.ativo).map(d => norm(d.nome)));
-    const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -', 'transferência': 'Transferência', 'transferencia': 'Transferência' };
+    const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -', 'transferência': 'Transferência', 'transferencia': 'Transferência',
+      'descarte': 'Descarte', 'devolução p/ descarte': 'Devolução p/ descarte', 'devolucao p/ descarte': 'Devolução p/ descarte' };
     const itens = [];
     linhas.dados.forEach((l, k) => {
       const g = i => i >= 0 && l ? l[i] : '';
@@ -972,7 +1267,7 @@
       const it = { linha: linhas.base + k, ficha, data: dataImp(g(ix.data)), tipo: tiposOk[norm(g(ix.tipo))] || txt(ix.tipo), q: num(g(ix.q)),
         pessoa: txt(ix.pessoa), dest: txt(ix.dest), atend: txt(ix.atend), nf: txt(ix.nf), forn: txt(ix.forn), vu: num(g(ix.vu)),
         lote: txt(ix.lote), validade: dataImp(g(ix.val)), just: txt(ix.just), obs: txt(ix.obs), erros: [],
-        loc: txt(ix.loc).toUpperCase(), locDest: txt(ix.locDest).toUpperCase() };
+        loc: txt(ix.loc).toUpperCase(), locDest: txt(ix.locDest).toUpperCase(), ca: txt(ix.ca), motivo: txt(ix.motivo) };
       it.mat = txt(ix.cod) ? C.mapa[txt(ix.cod).toUpperCase()] : porDesc[norm(g(ix.desc))];
       const e = it.erros;
       if (!ficha) e.push('sem Nº da ficha');
@@ -982,13 +1277,23 @@
       else if (!it.mat.ativo && it.tipo !== 'Ajuste -') e.push('material inativo');
       if (!(it.q > 0)) e.push('quantidade inválida');
       if (it.tipo === 'Saída' && !it.pessoa) e.push('falta "Entregue a"');
-      if (it.tipo === 'Saída' && !it.dest) e.push('falta destino');
+      if (it.tipo === 'Saída' && !it.dest && !(it.mat && it.mat.epi)) e.push('falta destino');
       if (it.tipo === 'Devolução' && !it.pessoa) e.push('falta "Devolvido por"');
       if (it.pessoa && !pessoas.has(norm(it.pessoa))) e.push('pessoa "' + it.pessoa + '" não cadastrada');
       if (it.dest && !destinos.has(norm(it.dest))) e.push('destino "' + it.dest + '" não cadastrado');
       if (it.tipo.startsWith('Ajuste') && !it.just) e.push('ajuste sem justificativa');
       if (it.tipo === 'Entrada' && it.mat && it.mat.val && (!it.validade || it.validade === 'inválida')) e.push('informe a validade');
       if (it.loc && !C.mapaLoc[it.loc]) e.push('local "' + it.loc + '" não cadastrado');
+      if (it.mat && it.mat.epi && (it.tipo === 'Entrada' || it.tipo === 'Saída')) {
+        it.ca = it.ca || it.mat.caPadrao;
+        if (!it.ca) e.push('EPI sem CA');
+        else if (!C.mapaCA[it.ca]) e.push('CA ' + it.ca + ' não cadastrado');
+        else if (it.tipo === 'Saída' && C.mapaCA[it.ca].validade && C.mapaCA[it.ca].validade < it.data) e.push('CA ' + it.ca + ' vencido');
+        if (it.tipo === 'Saída' && it.motivo && !MOTIVOS_EPI.includes(it.motivo)) e.push('motivo inválido (use: ' + MOTIVOS_EPI.join(', ') + ')');
+      }
+      if (it.tipo === 'Saída' && it.mat && it.mat.epi && !it.dest) it.dest = DESTINO_EPI;
+      if (it.tipo === 'Descarte' && !it.just) e.push('descarte sem motivo (coluna Justificativa)');
+      if (it.tipo === 'Devolução p/ descarte' && !it.pessoa) e.push('falta "Devolvido por"');
       if (it.tipo === 'Transferência') {
         if (!it.locDest) e.push('falta "Local destino"');
         else if (!C.mapaLoc[it.locDest]) e.push('local destino "' + it.locDest + '" não cadastrado');
@@ -1003,11 +1308,11 @@
     // agrupa por ficha (mesma ficha, data, tipo, pessoa, destino...)
     const grupos = [], mapa = {};
     itens.forEach(it => {
-      const k = [it.ficha, it.data, it.tipo, it.pessoa, it.dest, it.atend, it.nf, it.forn, it.just, it.obs].join('|');
-      if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, itens: [] }; grupos.push(mapa[k]); }
+      const k = [it.ficha, it.data, it.tipo, it.pessoa, it.dest, it.atend, it.nf, it.forn, it.just, it.obs, it.motivo].join('|');
+      if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, motivo: it.motivo, itens: [] }; grupos.push(mapa[k]); }
       mapa[k].itens.push(it);
     });
-    const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+    const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0 };
     grupos.sort((a, b) => a.data.localeCompare(b.data) || (SIN[b.tipo] || 0) - (SIN[a.tipo] || 0) || a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true }));
 
     // fichas já lançadas
@@ -1018,6 +1323,7 @@
     const saldo = {}; C.mats.forEach(m => { saldo[m.cod] = Object.assign({}, m.locs); });
     grupos.forEach(g => g.itens.forEach(it => {
       if (!it.mat || !(g.tipo in SIN)) return;
+      if (g.tipo === 'Devolução p/ descarte') { it.loc = ''; return; }
       const sl = saldo[it.mat.cod];
       const transf = g.tipo === 'Transferência';
       if (!it.loc) {
@@ -1064,7 +1370,9 @@
         const grupos = P.grupos.map(g => ({
           tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
           justificativa: g.just, observacao: ['Lançamento manual', g.atend && 'atendido por ' + g.atend, g.obs].filter(Boolean).join(' · '),
-          itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade, local: it.loc, localDestino: it.locDest }))
+          motivo: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? (g.motivo || 'Troca por desgaste') : '',
+          aceite: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? 'Ficha física nº ' + g.ficha : '',
+          itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade, local: it.loc, localDestino: it.locDest, ca: it.ca || '' }))
         }));
         const r = await gravar('importarLancamentos', { grupos }, ev.target, r => 'Importação concluída: ' + r.ids.length + ' lançamento(s) de ' + nFichas + ' ficha(s).');
         if (r) fecharModal();
@@ -1184,7 +1492,7 @@
   function renderCadastros() {
     const el = $('#aba-cadastros');
     const sub = UI.cad;
-    const subs = { materiais: 'Materiais', locais: 'Locais', pessoas: 'Pessoas', destinos: 'Destinos', familias: 'Famílias' };
+    const subs = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Locais', pessoas: 'Pessoas', destinos: 'Destinos', familias: 'Famílias' };
     let corpo = '';
     let t = null;
     const E = UI.edit && UI.edit.tipo === sub ? UI.edit.reg : null;
@@ -1208,6 +1516,7 @@
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
+        '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>' +
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
@@ -1216,6 +1525,32 @@
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '</div><p class="nota">O código é gerado pela família (ex.: FER-0001). A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
+    }
+    if (sub === 'cas') {
+      const usos = {};
+      C.movs.forEach(m => { if (m.ca && m.ativo && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) usos[m.ca] = (usos[m.ca] || 0) + m.q; });
+      const tipos = C.familias.filter(f => ehEPI(f.nome)).map(f => f.nome);
+      t = tabela('cadCA', [
+        { t: 'CA', k: r => r.ca, h: r => '<strong>' + esc(r.ca) + '</strong>' },
+        { t: 'Tipo de EPI', k: r => r.tipo, h: r => esc(String(r.tipo).replace(/^EPI\s*-\s*/i, '')) },
+        { t: 'Fabricante', k: r => r.fab, h: r => esc(r.fab) },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Validade do CA', k: r => r.validade || '9', h: r => r.validade ? (r.validade < C.hoje ? seloSit('Vencido') + ' ' : dias(C.hoje, r.validade) <= C.alertaVal ? seloSit('Vencendo') + ' ' : '') + fmtD(r.validade) : '<span class="nota">não informada</span>' },
+        { t: 'Preço de referência', num: 1, k: r => r.preco, h: r => brl(r.preco) },
+        { t: 'Unid. entregues', num: 1, k: r => usos[r.ca] || 0, h: r => qtd(usos[r.ca] || 0) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.cas, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'cas', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      corpo = '<div class="painel"><h3>' + (E ? 'Editar CA ' + esc(E.ca) : 'Novo CA') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label>Número do CA <span class="obr">*</span></label><input type="text" id="caNum" inputmode="numeric" value="' + esc(E ? E.ca : '') + '"' + (E ? ' readonly' : '') + '></div>' +
+        '<div class="campo"><label>Tipo de EPI <span class="obr">*</span></label><select id="caTipo"><option value="">Selecione…</option>' + tipos.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Fabricante / importador</label><input type="text" id="caFab" value="' + esc(E ? E.fab : '') + '"></div>' +
+        '<div class="campo"><label>Validade do CA</label><input type="date" id="caVal" value="' + esc(E ? E.validade : '') + '"></div>' +
+        '<div class="campo"><label>Preço de referência (R$)</label><input type="number" id="caPreco" min="0" step="0.01" value="' + (E ? E.preco : '') + '"></div>' +
+        '<div class="campo largo"><label>Descrição (como no CAEPI)</label><input type="text" id="caDesc" value="' + esc(E ? E.desc : '') + '"></div>' +
+        '<div class="campo"><label>Base do preço</label><input type="text" id="caBase" value="' + esc(E ? E.base : '') + '" placeholder="Ex.: NF 1234, pesquisa online"></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="caAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
+        '</div><p class="nota">O preço de referência é usado no custo das entregas enquanto o EPI não tiver entrada com nota fiscal. Com a validade preenchida, o sistema bloqueia entrega com CA vencido e avisa no painel de EPI. Consulte a validade no site do CAEPI (Ministério do Trabalho).</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar CA') + '</button></div></div>';
     }
     if (sub === 'locais') {
       const nMat = {}, nSaldo = {}, valor = {};
@@ -1283,7 +1618,7 @@
         '</div><p class="nota">EPIs ficam fora por enquanto. Quando for incluir, basta criar a família aqui.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
 
-    const permSub = { materiais: 'materiais', locais: 'locais', pessoas: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
+    const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
     const editavel = pode(permSub);
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
     el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
@@ -1300,10 +1635,17 @@
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
         dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
-          minimo: num($('#cMin').value), maximo: num($('#cMax').value), prazo: $('#cPrazo').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
+          minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';
+      }
+      if (sub === 'cas') {
+        acao = 'salvarCA';
+        dados = { ca: $('#caNum').value.trim(), tipo: $('#caTipo').value, fabricante: $('#caFab').value.trim(), descricao: $('#caDesc').value.trim(), validade: $('#caVal').value,
+          preco: num($('#caPreco').value), base: $('#caBase').value.trim(), ativo: E ? $('#caAtivo').checked : true, novo: !E };
+        if (!dados.ca || !dados.tipo) { toast('Informe o número do CA e o tipo de EPI.', 'erro'); return; }
+        msg = r => 'CA ' + r.ca + (E ? ' atualizado.' : ' cadastrado.');
       }
       if (sub === 'locais') {
         acao = 'salvarLocal';
@@ -1321,8 +1663,8 @@
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
   const ROT_PERM = {
-    consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais',
-    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais', locais: 'Cadastrar locais',
+    consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais', descartar: 'Descartar material (sucata/lixo)',
+    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Importar entregas históricas',
     pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar destinos', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
     alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
   };
