@@ -153,6 +153,8 @@ tr.estornado td.st { text-decoration: none; }
 .selo.t-saida { background: #e6eefb; color: var(--blue-2728); }
 .selo.t-devolucao { background: #eef6fc; color: #1d5f8f; }
 .selo.t-ajuste { background: var(--amber-bg); color: var(--amber); }
+.selo.t-transf { background: #eef0f7; color: var(--blue-7455); border-color: #cfd6ea; }
+.locs { font-size: 11px; color: var(--ink-700); }
 
 /* Gráficos de barras */
 .barras { display: flex; flex-direction: column; gap: 8px; }
@@ -226,3 +228,8 @@ details.painel summary::-webkit-details-marker { color: var(--blue-2728); }
 
 #tMov td:nth-child(4) { min-width: 220px; }
 #tMov td:nth-child(9) { min-width: 140px; }
+
+.itens-add2 { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.itens-add2 .campo { flex: 1 1 140px; }
+.itens-add2 .campo.mat { flex: 3 1 260px; }
+.itens-add2 select { max-width: 100%; }

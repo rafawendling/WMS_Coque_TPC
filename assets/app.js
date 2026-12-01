@@ -8,11 +8,11 @@
   let C = null;    // dados calculados
   const UI = {
     aba: 'painel', painel: { preset: '30', de: '', ate: '' }, famPainel: '',
-    est: { busca: '', fam: '', sit: '' },
-    mov: { preset: '', de: '', ate: '', tipo: '', fam: '', busca: '', estornados: false },
+    est: { busca: '', fam: '', sit: '', local: '' },
+    mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
     lanc: { tipo: 'Saída', itens: [] },
-    inv: { fam: '', cega: true, conferido: false, contagem: {}, just: {} },
+    inv: { fam: '', local: '', cega: true, conferido: false, contagem: {}, just: {}, extras: [] },
     cad: 'materiais', edit: null,
     sort: {}
   };
@@ -60,8 +60,9 @@
   function rotMes(ym) { return MESES[+ym.slice(5, 7) - 1] + '/' + ym.slice(2, 4); }
   function selPreset(id, atual) { return '<select id="' + id + '">' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === atual ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>'; }
   function pode(p) { return !!(C && C.eu && C.eu.permissoes.includes(p)); }
-  const podeLancar = () => ['entrada', 'saida', 'devolucao', 'ajuste'].some(pode);
-  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste' };
+  const podeLancar = () => ['entrada', 'saida', 'devolucao', 'ajuste', 'transferir'].some(pode);
+  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir' };
+  const TIPOS_LANC = ['Entrada', 'Saída', 'Devolução', 'Transferência', 'Ajuste +', 'Ajuste -'];
 
   function toast(msg, tipo) {
     const d = document.createElement('div');
@@ -72,7 +73,7 @@
   }
 
   function tipoClasse(t) {
-    return { 'Entrada': 't-entrada', 'Saída': 't-saida', 'Devolução': 't-devolucao', 'Ajuste +': 't-ajuste', 'Ajuste -': 't-ajuste' }[t] || '';
+    return { 'Entrada': 't-entrada', 'Saída': 't-saida', 'Devolução': 't-devolucao', 'Ajuste +': 't-ajuste', 'Ajuste -': 't-ajuste', 'Transferência': 't-transf' }[t] || '';
   }
   function seloSit(s) {
     const cls = { 'OK': 'ok', 'Repor': 'repor', 'Abaixo do mínimo': 'minimo', 'Zerado': 'zerado', 'Acima do máximo': 'maximo', 'Inativo': 'inativo', 'Parado': 'parado', 'Vencido': 'vencido', 'Vencendo': 'repor' }[s] || '';
@@ -208,14 +209,17 @@
     const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) }));
     const destinos = (DB.destinos || []).map(d => ({ nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }));
     const mats = (DB.materiais || []).map(m => ({
-      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: m['Local'],
+      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: String(m['Local'] || '').trim().toUpperCase(),
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
-      saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: []
+      saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
-    const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1 };
+    const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+    const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: l['Área'] || '', ativo: sim(l['Ativo']) }))
+      .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
+    const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
 
     const movs = (DB.movimentacoes || []).map(m => ({
       id: m['ID'], reg: m['Registrado em'], data: dataStr(m['Data']),
@@ -223,6 +227,7 @@
       vu: num(m['Valor unitário']), vt: num(m['Valor total']), resp: m['Responsável'], pessoa: m['Entregue a / Devolvido por'],
       dest: m['Destino'], nf: m['NF'], forn: m['Fornecedor'], req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
+      loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       sinal: SINAL[m['Tipo']] || 0
     }));
     movs.forEach(m => { m.ativo = m.status !== 'Estornado'; });
@@ -235,14 +240,28 @@
         const base = Math.max(it.saldo, 0);
         if (base + m.q > 0) it.cm = (base * it.cm + m.q * m.vu) / (base + m.q);
         if (!it.primeira || m.data < it.primeira) it.primeira = m.data;
-        if (it.val && m.validade) it.lotes.push({ lote: m.lote, validade: m.validade, q: m.q });
+        if (it.val && m.validade) it.lotes.push({ lote: m.lote, validade: m.validade, q: m.q, local: m.loc });
       }
-      if (m.sinal < 0 && it.lotes.length) {
+      if ((m.sinal < 0 || m.tipo === 'Transferência') && it.lotes.length) {
+        // vencimento mais próximo primeiro, dentro do local de origem; a transferência leva os lotes junto
         let resta = m.q;
         it.lotes.sort((a, b) => a.validade.localeCompare(b.validade));
-        for (const l of it.lotes) { if (resta <= 0) break; const t = Math.min(l.q, resta); l.q -= t; resta -= t; }
+        const levados = [];
+        for (const l of it.lotes) {
+          if (resta <= 0) break;
+          if (l.local !== m.loc) continue;
+          const t = Math.min(l.q, resta); l.q -= t; resta -= t;
+          if (m.tipo === 'Transferência' && t > 0) levados.push({ lote: l.lote, validade: l.validade, q: t, local: m.locDest });
+        }
+        it.lotes = it.lotes.concat(levados);
       }
       it.saldo = Math.round((it.saldo + m.sinal * m.q) * 1000) / 1000;
+      if (m.tipo === 'Transferência') {
+        it.locs[m.loc] = Math.round(((it.locs[m.loc] || 0) - m.q) * 1000) / 1000;
+        it.locs[m.locDest] = Math.round(((it.locs[m.locDest] || 0) + m.q) * 1000) / 1000;
+      } else {
+        it.locs[m.loc] = Math.round(((it.locs[m.loc] || 0) + m.sinal * m.q) * 1000) / 1000;
+      }
       if (m.data > it.ultMov) it.ultMov = m.data;
       if (m.tipo === 'Saída' && m.data > it.ultSaida) it.ultSaida = m.data;
       if (m.data >= iniJanela) { if (m.tipo === 'Saída') it.consJan += m.q; if (m.tipo === 'Devolução') it.consJan -= m.q; }
@@ -267,6 +286,8 @@
       const alvo = it.max > 0 ? it.max : Math.max(it.ponto * 2, it.min * 2);
       it.sugestao = ['Zerado', 'Abaixo do mínimo', 'Repor'].includes(it.sit) ? Math.max(Math.ceil(alvo - Math.max(it.saldo, 0)), 0) : 0;
       it.lotes = it.lotes.filter(l => l.q > 0.0001);
+      Object.keys(it.locs).forEach(k => { if (Math.abs(it.locs[k]) < 1e-9) delete it.locs[k]; });
+      it.locsTxt = Object.keys(it.locs).sort().map(k => k + ': ' + qtd(it.locs[k])).join(' · ');
       it.lotes.forEach(l => {
         const d = dias(hoje, l.validade);
         if (d <= alertaVal) lotesAlerta.push({ it, lote: l.lote, validade: l.validade, q: l.q, dias: d, sit: d < 0 ? 'Vencido' : 'Vencendo' });
@@ -278,13 +299,13 @@
     const invs = (DB.inventarios || []).map(i => ({
       id: i['ID'], data: dataStr(i['Data']), resp: i['Responsável'], fam: i['Família'],
       contados: num(i['Itens contados']), diverg: num(i['Itens com divergência']), acur: num(i['Acuracidade (%)']),
-      valor: num(i['Valor ajustado']), obs: i['Observação']
+      valor: num(i['Valor ajustado']), obs: i['Observação'], locais: i['Locais'] || ''
     })).sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
     const invItens = (DB.inventarioItens || []);
 
     const usuarios = DB.usuarios || [];
     const destinatarios = (DB.destinatarios || []).map(d => ({ nome: d['Nome'], email: d['E-mail'], imediato: sim(d['Alerta imediato']), resumo: sim(d['Resumo diário']), ativo: sim(d['Ativo']) }));
-    C = { cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    C = { locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
   function consumoMov(m) { return m.tipo === 'Saída' ? 1 : m.tipo === 'Devolução' ? -1 : 0; }
@@ -459,13 +480,29 @@
   }
 
   // ------------------------------------------------------------------ ESTOQUE
+  function rotLocal(cod) { const l = C.mapaLoc[cod]; return cod + (l && l.desc ? ' · ' + l.desc : ''); }
+  /** opc: { todos: 'rótulo da opção vazia', soAtivos, saldoDe: material (só locais com saldo, mostrando o saldo) } */
+  function selLocal(id, valor, opc) {
+    opc = opc || {};
+    let lista = C.locais.filter(l => !opc.soAtivos || l.ativo || l.cod === valor);
+    if (opc.saldoDe) {
+      const it = opc.saldoDe;
+      lista = Object.keys(it.locs).filter(k => it.locs[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
+    }
+    const vazio = opc.todos != null ? '<option value="">' + esc(opc.todos) + '</option>' : '<option value="">Selecione…</option>';
+    return '<select id="' + id + '">' + vazio + lista.map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === valor ? ' selected' : '') + '>' +
+      esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — saldo ' + qtd(opc.saldoDe.locs[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
+  }
+
   function colsEstoque() {
     return [
       { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
       { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
-      { t: 'Local', k: r => r.local, h: r => esc(r.local) },
-      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
+      { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
+      { t: UI.est.local ? 'Saldo em ' + UI.est.local : 'Saldo total', num: 1, k: r => UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo,
+        h: r => '<strong>' + qtd(UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo) + '</strong> ' + esc(r.un), csv: r => UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo },
+      { t: 'Saldo por local', k: r => r.locsTxt, h: r => '<span class="locs">' + esc(r.locsTxt || '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
       { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
@@ -484,16 +521,18 @@
     const b = f.busca.trim().toLowerCase();
     const linhas = C.mats.filter(m =>
       (!f.fam || m.fam === f.fam) &&
+      (!f.local || (m.locs[f.local] || 0) !== 0 || m.local === f.local) &&
       (!f.sit || (f.sit === 'baixo' ? ['Abaixo do mínimo', 'Repor'].includes(m.sit) : f.sit === 'Parado' ? m.parado : m.sit === f.sit)) &&
       (f.sit === 'Inativo' || f.sit === '' ? true : m.ativo) &&
-      (!b || (m.cod + ' ' + m.desc + ' ' + m.local).toLowerCase().includes(b)));
+      (!b || (m.cod + ' ' + m.desc + ' ' + m.local + ' ' + m.locsTxt).toLowerCase().includes(b)));
     const cols = colsEstoque();
     const t = tabela('estoque', cols, linhas, { clique: abrirKardex, ordem: { c: 0, d: 1 }, cls: r => r.ativo ? '' : 'estornado' });
-    const tot = linhas.reduce((s, m) => s + m.valor, 0);
+    const tot = linhas.reduce((s, m) => s + (f.local ? Math.max(m.locs[f.local] || 0, 0) * m.cm : m.valor), 0);
     const sits = ['OK', 'Repor', 'Abaixo do mínimo', 'Zerado', 'Acima do máximo', 'Parado', 'Inativo'];
     el.innerHTML = '<h2 class="secao">Saldo do estoque</h2>' +
       '<div class="filtros">' +
       '<div class="campo" style="flex:1;min-width:220px"><label>Buscar</label><input type="search" id="eBusca" placeholder="Código, descrição ou local" value="' + esc(f.busca) + '"></div>' +
+      '<div class="campo"><label>Local</label>' + selLocal('eLocal', f.local, { todos: 'Todos os locais' }) + '</div>' +
       '<div class="campo"><label>Família</label><select id="eFam"><option value="">Todas</option>' + C.familias.map(x => '<option' + (x.nome === f.fam ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>Situação</label><select id="eSit"><option value="">Todas</option><option value="baixo"' + (f.sit === 'baixo' ? ' selected' : '') + '>Repor + abaixo do mínimo</option>' + sits.map(s => '<option' + (s === f.sit ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
       '<button class="btn" id="eCsv" type="button">Exportar CSV</button>' +
@@ -503,6 +542,7 @@
     const busca = $('#eBusca');
     busca.oninput = () => { f.busca = busca.value; const pos = busca.selectionStart; renderEstoque(); const nb = $('#eBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
     $('#eFam').onchange = e => { f.fam = e.target.value; renderEstoque(); };
+    $('#eLocal').onchange = e => { f.local = e.target.value; renderEstoque(); };
     $('#eSit').onchange = e => { f.sit = e.target.value; renderEstoque(); };
     $('#eCsv').onclick = () => csv('estoque', cols, t.todas);
     ligarTabela($('#tEst'), t);
@@ -512,16 +552,18 @@
     const movs = C.movs.filter(m => m.cod === it.cod).sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
     let s = 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
-    const lotes = it.lotes.length ? '<p class="nota">Lotes em estoque: ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '';
+    const lotes = it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '';
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="kpis" style="margin-top:0">' +
-      kpi('Saldo', qtd(it.saldo) + ' ' + it.un, it.local ? 'local: ' + it.local : 'sem local definido', it.sit === 'Zerado' ? 'alerta' : '') +
+      kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, it.local ? 'local padrão: ' + it.local : 'sem local padrão', it.sit === 'Zerado' ? 'alerta' : '') +
       kpi('Custo médio', brl(it.cm), 'valor ' + brl(it.valor), '') +
       kpi('Consumo médio', it.consDia ? qtd(Math.round(it.consDia * 100) / 100) + ' /dia' : '—', 'últimos ' + C.janela + ' dias', '') +
       kpi('Mín. · Máx. · Ponto', qtd(it.min) + ' · ' + qtd(it.max) + ' · ' + qtd(it.ponto), 'prazo de reposição ' + it.prazo + ' dias', '') +
-      '</div>' + lotes +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
-      (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td class="num">' + (m.sinal > 0 ? '+' : '−') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="8" class="vazio">Sem movimentações.</td></tr>') +
+      '</div>' +
+      '<p><strong style="color:var(--blue-2728)">Saldo por local:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
+      lotes +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
+      (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
       '</tbody></table></div>');
   }
 
@@ -534,13 +576,15 @@
     const linhas = C.movs.filter(m =>
       (f.estornados || m.ativo) && (!f.de || m.data >= f.de) && (!f.ate || m.data <= f.ate) &&
       (!f.tipo || (f.tipo === 'Ajuste' ? m.tipo.startsWith('Ajuste') : m.tipo === f.tipo)) && (!f.fam || m.fam === f.fam) &&
-      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id].join(' ').toLowerCase().includes(b)));
+      (!f.local || m.loc === f.local || m.locDest === f.local) &&
+      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest].join(' ').toLowerCase().includes(b)));
     const cols = [
       { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data), csv: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => '<span class="nota" data-dica="' + esc('Registrado em ' + fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16)) + '">' + esc(r.id) + '</span>' },
       { t: 'Tipo', k: r => r.tipo, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '">' + esc(r.tipo) + '</span>', csv: r => r.tipo },
       { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc), csv: r => r.cod + ' - ' + r.desc },
       { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un), csv: r => r.q },
+      { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc), csv: r => r.tipo === 'Transferência' ? r.loc + ' -> ' + r.locDest : r.loc },
       { t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt), csv: r => r.vt },
       { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
       { t: 'Entregue a / devolvido por', k: r => r.pessoa, h: r => esc(r.pessoa) },
@@ -557,7 +601,8 @@
       '<div class="campo"><label>Intervalo</label><select id="mPreset"><option value="">Escolha…</option>' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === f.preset ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>De</label><input type="date" id="mDe" value="' + esc(f.de) + '"></div>' +
       '<div class="campo"><label>Até</label><input type="date" id="mAte" value="' + esc(f.ate) + '"></div>' +
-      '<div class="campo"><label>Tipo</label><select id="mTipo"><option value="">Todos</option>' + ['Entrada', 'Saída', 'Devolução', 'Ajuste'].map(x => '<option' + (x === f.tipo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>Tipo</label><select id="mTipo"><option value="">Todos</option>' + ['Entrada', 'Saída', 'Devolução', 'Transferência', 'Ajuste'].map(x => '<option' + (x === f.tipo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>Local</label>' + selLocal('mLocal', f.local, { todos: 'Todos' }) + '</div>' +
       '<div class="campo"><label>Família</label><select id="mFam"><option value="">Todas</option>' + C.familias.map(x => '<option' + (x.nome === f.fam ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
       '<div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="mBusca" placeholder="Material, pessoa, destino, NF…" value="' + esc(f.busca) + '"></div>' +
       '<label class="check"><input type="checkbox" id="mEst"' + (f.estornados ? ' checked' : '') + '> Mostrar estornados</label>' +
@@ -571,10 +616,11 @@
     $('#mAte').onchange = e => { f.ate = e.target.value; f.preset = 'pers'; renderMov(); };
     $('#mTipo').onchange = e => { f.tipo = e.target.value; renderMov(); };
     $('#mFam').onchange = e => { f.fam = e.target.value; renderMov(); };
+    $('#mLocal').onchange = e => { f.local = e.target.value; renderMov(); };
     $('#mEst').onchange = e => { f.estornados = e.target.checked; renderMov(); };
     const busca = $('#mBusca');
     busca.oninput = () => { f.busca = busca.value; const pos = busca.selectionStart; renderMov(); const nb = $('#mBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
-    $('#mLimpar').onclick = () => { UI.mov = { preset: '', de: '', ate: '', tipo: '', fam: '', busca: '', estornados: false }; renderMov(); };
+    $('#mLimpar').onclick = () => { UI.mov = { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false }; renderMov(); };
     $('#mCsv').onclick = () => csv('movimentacoes', cols.slice(0, -1).concat([{ t: 'Registrado em', csv: r => fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16) }, { t: 'Status', csv: r => r.status }]), t.todas);
     ligarTabela($('#tMov'), t);
     $$('[data-estorno]', el).forEach(bt => bt.onclick = () => abrirEstorno(C.movs.find(m => m.id === bt.dataset.estorno)));
@@ -614,23 +660,25 @@
   function renderLancar() {
     const el = $('#aba-lancar');
     const L = UI.lanc;
-    const t = L.tipo;
-    const tiposOk = ['Entrada', 'Saída', 'Devolução', 'Ajuste +', 'Ajuste -'].filter(x => pode(PERM_TIPO[x]));
+    const tiposOk = TIPOS_LANC.filter(x => pode(PERM_TIPO[x]));
     if (!tiposOk.includes(L.tipo)) { L.tipo = tiposOk[0]; L.itens = []; }
+    const t = L.tipo;
     const semPessoas = !C.pessoas.some(p => p.ativo) && tiposOk.some(x => x === 'Saída' || x === 'Devolução');
     const ajuda = {
-      'Entrada': 'Recebimento de material (compra, transferência). O valor unitário forma o custo médio.',
-      'Saída': 'Entrega de material para uso. Não é possível sair mais do que o saldo.',
-      'Devolução': 'Material que saiu e voltou sem uso. Volta ao saldo pelo custo médio.',
-      'Ajuste +': 'Correção para mais (sobra encontrada). Exige justificativa. Prefira fazer pelo Inventário.',
-      'Ajuste -': 'Correção para menos (perda, avaria, vencimento). Exige justificativa.'
+      'Entrada': 'Recebimento de material (compra). Informe o local onde o material foi guardado. O valor unitário forma o custo médio.',
+      'Saída': 'Entrega de material para uso. Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
+      'Devolução': 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido, pelo custo médio.',
+      'Transferência': 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
+      'Ajuste +': 'Correção para mais (sobra encontrada) no local escolhido. Exige justificativa. Prefira fazer pelo Inventário.',
+      'Ajuste -': 'Correção para menos (perda, avaria, vencimento) no local escolhido. Exige justificativa.'
     }[t];
-    const ent = t === 'Entrada';
+    const ent = t === 'Entrada', transf = t === 'Transferência';
     el.innerHTML = '<div class="linha-acoes" style="margin:0 0 6px"><span></span><span>' +
       '<button class="btn peq" type="button" id="lBaixarMat">Baixar lista de materiais</button> ' +
       '<button class="btn peq prim" type="button" id="lImportar">Importar planilha de lançamentos manuais</button></span></div>' +
       '<h2 class="secao">Novo lançamento</h2>' +
       (semPessoas ? '<p class="msg erro" style="box-shadow:none">Cadastre as pessoas que recebem material (aba Cadastros → Pessoas) antes de lançar saídas.</p>' : '') +
+      (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em Cadastros → Locais.</p>' : '') +
       '<div class="tipos">' + tiposOk.map(x => '<button type="button" data-tipo="' + x + '" class="' + (x === t ? 'ativa' : '') + '">' + x + '</button>').join('') + '</div>' +
       '<p class="nota">' + esc(ajuda) + '</p>' +
       '<div class="painel"><div class="form-grade">' +
@@ -640,19 +688,28 @@
       (t === 'Saída' || t === 'Devolução' ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (t === 'Saída' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
       (ent ? '<div class="campo"><label>Nota fiscal</label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div><div class="campo"><label>Fornecedor</label><input type="text" id="lForn" value="' + esc(L.forn || '') + '"></div>' : '') +
       (ent || t === 'Saída' ? '<div class="campo"><label>' + (ent ? 'Pedido de compra' : 'Requisição') + '</label><input type="text" id="lReq" value="' + esc(L.req || '') + '"></div>' : '') +
-      '<div class="campo largo"><label>Justificativa' + (t.startsWith('Ajuste') ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"></div>' +
+      '<div class="campo largo"><label>' + (transf ? 'Motivo da transferência' : 'Justificativa') + (t.startsWith('Ajuste') ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"' + (transf ? ' placeholder="Ex.: reorganização da prateleira B"' : '') + '></div>' +
       '<div class="campo largo"><label>Observação</label><input type="text" id="lObs" value="' + esc(L.obs || '') + '"></div>' +
       '</div></div>' +
       '<h3 style="margin-top:20px">Itens</h3>' + dlMateriais() +
       '<div class="painel">' +
-      '<div class="itens-add">' +
+      '<div class="itens-add2">' +
       '<div class="campo mat"><label>Material</label><input type="text" id="iMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
-      '<div class="campo"><label>Quantidade</label><input type="number" id="iQ" min="0" step="any"></div>' +
+      '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>' +
+      (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
+      '<div class="campo"><label>Quantidade</label><div style="display:flex;gap:6px"><input type="number" id="iQ" min="0" step="any" style="flex:1;min-width:80px">' +
+      (SIN_T[t] < 0 || transf ? '<button class="btn peq" type="button" id="iTudo" title="Usar todo o saldo do item neste local">Tudo</button>' : '') + '</div></div>' +
       (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" step="0.01"></div>' +
         '<div class="campo"><label>Lote</label><input type="text" id="iLote"></div>' +
-        '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '<div></div><div></div><div></div>') +
+        '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '') +
+      (transf ? '<label class="check" style="min-height:auto"><input type="checkbox" id="iPadrao"> Tornar o destino o local padrão</label>' : '') +
       '<button class="btn" type="button" id="iAdd">Adicionar</button>' +
       '</div><div class="info-saldo" id="iInfo"></div>' +
+      (transf ? '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Esvaziar um local (transferir tudo o que há nele)</summary>' +
+        '<div class="itens-add2" style="margin-top:10px"><div class="campo"><label>Local de origem</label>' + selLocal('eOrig', '', {}) + '</div>' +
+        '<div class="campo"><label>Local de destino</label>' + selLocal('eDest', '', { soAtivos: true }) + '</div>' +
+        '<label class="check" style="min-height:auto"><input type="checkbox" id="ePadrao" checked> Tornar o destino o local padrão dos itens</label>' +
+        '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' : '') +
       '<div id="tItens" style="margin-top:12px"></div>' +
       '</div>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lLimpar">Limpar</button><button class="btn prim" type="button" id="lGravar">Registrar ' + esc(t.toLowerCase()) + '</button></div>';
@@ -660,20 +717,66 @@
     renderItensLanc();
     $$('.tipos button', el).forEach(b => b.onclick = () => { guardaLanc(); L.tipo = b.dataset.tipo; L.itens = []; renderLancar(); });
     const iMat = $('#iMat');
-    iMat.oninput = () => {
+    const atualizaLocal = () => {
       const m = matDoTexto(iMat.value);
-      const reserv = m ? L.itens.filter(i => i.codigo === m.cod).reduce((s, i) => s + i.quantidade, 0) : 0;
-      $('#iInfo').textContent = m ? 'Saldo atual: ' + qtd(m.saldo) + ' ' + m.un + (reserv ? ' (já na lista: ' + qtd(reserv) + ')' : '') + ' · ' + (m.local ? 'local ' + m.local + ' · ' : '') + 'custo médio ' + brl(m.cm) + (m.val ? ' · controla validade' : '') : '';
+      if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
+      if (SIN_T[t] > 0) $('#iLocBox').innerHTML = selLocal('iLoc', m.local, { soAtivos: true });
+      else {
+        const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
+        const pref = m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
+        $('#iLocBox').innerHTML = com.length ? selLocal('iLoc', pref, { saldoDe: m }) : '<select id="iLoc"><option value="">Sem saldo em nenhum local</option></select>';
+      }
+      $('#iLoc').onchange = info;
+      info();
+    };
+    const info = () => {
+      const m = matDoTexto(iMat.value); if (!m) return;
+      const loc = $('#iLoc').value;
+      $('#iInfo').textContent = 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
+        (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
+        ' · local padrão ' + (m.local || '—') + ' · custo médio ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+    };
+    iMat.oninput = atualizaLocal;
+    if ($('#iTudo')) $('#iTudo').onclick = () => {
+      const m = matDoTexto(iMat.value), loc = $('#iLoc').value;
+      if (!m || !loc) { toast('Escolha o material e o local.', 'erro'); return; }
+      $('#iQ').value = Math.max(dispLocal(m.cod, loc), 0);
     };
     $('#iAdd').onclick = adicionarItem;
     $('#iQ').onkeydown = e => { if (e.key === 'Enter') adicionarItem(); };
+    if ($('#eAdd')) $('#eAdd').onclick = () => {
+      const o = $('#eOrig').value, d = $('#eDest').value;
+      if (!o || !d) { toast('Escolha o local de origem e o de destino.', 'erro'); return; }
+      if (o === d) { toast('Origem e destino iguais.', 'erro'); return; }
+      let n = 0;
+      C.mats.forEach(m => {
+        const q = Math.round(dispLocal(m.cod, o) * 1000) / 1000;
+        if (q > 1e-9) { L.itens.push({ codigo: m.cod, quantidade: q, local: o, localDestino: d, atualizarPadrao: $('#ePadrao').checked && m.local === o }); n++; }
+      });
+      toast(n ? n + ' item(ns) de ' + o + ' adicionados. Confira e registre.' : 'O local ' + o + ' não tem saldo.', n ? 'ok' : 'erro');
+      renderItensLanc();
+    };
     $('#lLimpar').onclick = () => { UI.lanc = { tipo: L.tipo, itens: [] }; renderLancar(); };
     $('#lGravar').onclick = e => gravarLanc(e.target);
     $('#lImportar').onclick = abrirImportacao;
     $('#lBaixarMat').onclick = () => csv('lista_materiais', [
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
-      { t: 'Unidade', csv: r => r.un }, { t: 'Local', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }
+      { t: 'Unidade', csv: r => r.un }, { t: 'Local padrão', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Saldo por local', csv: r => r.locsTxt }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
+  }
+  const SIN_T = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+
+  /** Saldo do material no local, já descontando/somando o que está na lista do lançamento em andamento. */
+  function dispLocal(cod, loc) {
+    const m = C.mapa[cod];
+    let q = (m && m.locs[loc]) || 0;
+    const sin = SIN_T[UI.lanc.tipo];
+    UI.lanc.itens.forEach(i => {
+      if (i.codigo !== cod) return;
+      if (UI.lanc.tipo === 'Transferência') { if (i.local === loc) q -= i.quantidade; if (i.localDestino === loc) q += i.quantidade; }
+      else if (i.local === loc) q += sin * i.quantidade;
+    });
+    return Math.round(q * 1000) / 1000;
   }
 
   function guardaLanc() {
@@ -683,43 +786,58 @@
   }
 
   function adicionarItem() {
-    const L = UI.lanc;
+    const L = UI.lanc, t = L.tipo;
     const m = matDoTexto($('#iMat').value);
     if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
+    const loc = $('#iLoc').value;
+    if (!loc) { toast(SIN_T[t] > 0 ? 'Escolha o local.' : 'Este material não tem saldo no local escolhido.', 'erro'); return; }
     const q = num($('#iQ').value);
     if (!(q > 0)) { toast('Informe a quantidade.', 'erro'); return; }
-    const it = { codigo: m.cod, quantidade: q };
-    if (L.tipo === 'Entrada') {
+    const it = { codigo: m.cod, quantidade: q, local: loc };
+    if (t === 'Entrada') {
       it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
     }
-    if (L.tipo === 'Saída' || L.tipo === 'Ajuste -') {
-      const reserv = L.itens.filter(i => i.codigo === m.cod).reduce((s, i) => s + i.quantidade, 0);
-      if (q + reserv > m.saldo + 1e-9) { toast('Saldo insuficiente: ' + qtd(m.saldo) + ' ' + m.un + ' disponível' + (reserv ? ' (' + qtd(reserv) + ' já na lista)' : '') + '.', 'erro'); return; }
+    if (t === 'Transferência') {
+      it.localDestino = $('#iDest').value;
+      if (!it.localDestino) { toast('Escolha o local de destino.', 'erro'); return; }
+      if (it.localDestino === loc) { toast('Origem e destino iguais.', 'erro'); return; }
+      it.atualizarPadrao = $('#iPadrao').checked;
+    }
+    if (SIN_T[t] < 0 || t === 'Transferência') {
+      const disp = dispLocal(m.cod, loc);
+      if (q > disp + 1e-9) { toast('Saldo insuficiente em ' + loc + ': ' + qtd(Math.max(disp, 0)) + ' ' + m.un + ' disponível (considerando a lista).', 'erro'); return; }
     }
     L.itens.push(it);
     $('#iMat').value = ''; $('#iQ').value = ''; $('#iInfo').textContent = '';
+    $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>';
     if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
     renderItensLanc();
     $('#iMat').focus();
   }
 
   function renderItensLanc() {
-    const L = UI.lanc, ent = L.tipo === 'Entrada';
+    const L = UI.lanc, ent = L.tipo === 'Entrada', transf = L.tipo === 'Transferência';
     const box = $('#tItens');
     if (!L.itens.length) { box.innerHTML = '<div class="vazio">Nenhum item adicionado. Você pode lançar vários materiais de uma vez.</div>'; return; }
     let total = 0;
-    box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Quantidade</th>' +
-      (ent ? '<th class="sem-ordem num">Valor unit.</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th>' : '<th class="sem-ordem num">Saldo após</th>') +
-      '<th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
+    // saldo no local depois de cada linha (na ordem da lista)
+    const sim = {};
+    const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (C.mapa[cod].locs[loc] || 0); return k; };
+    box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">' + (transf ? 'Origem → destino' : 'Local') + '</th><th class="sem-ordem num">Quantidade</th>' +
+      (ent ? '<th class="sem-ordem num">Valor unit.</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th>' : '') +
+      '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th><th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       L.itens.map((i, k) => {
         const m = C.mapa[i.codigo];
         const vu = ent ? i.valorUnitario : m.cm;
         total += vu * i.quantidade;
-        const sinal = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1 }[L.tipo];
-        const antes = L.itens.slice(0, k + 1).filter(x => x.codigo === i.codigo).reduce((s, x) => s + x.quantidade, 0);
-        return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td>' +
-          (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '<td class="num">' + qtd(m.saldo + sinal * antes) + '</td>') +
+        const ko = pega(i.codigo, i.local);
+        if (transf) { sim[ko] -= i.quantidade; const kd = pega(i.codigo, i.localDestino); sim[kd] += i.quantidade; }
+        else sim[ko] += SIN_T[L.tipo] * i.quantidade;
+        return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td>' + esc(transf ? i.local + ' → ' + i.localDestino : i.local) + (i.atualizarPadrao ? ' <span class="nota">(vira padrão)</span>' : '') + '</td>' +
+          '<td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + (transf && Math.abs(sim[ko]) < 1e-9 ? ' <span class="selo maximo">total</span>' : '') + '</td>' +
+          (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
+          '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
           '<td class="num">' + brl(vu * i.quantidade) + '</td><td><button class="btn peq perigo" type="button" data-rm="' + k + '">Remover</button></td></tr>';
       }).join('') + '</tbody></table></div><p class="nota" style="text-align:right">' + L.itens.length + ' itens · ' + brl(total) + (ent ? '' : ' (pelo custo médio)') + '</p>';
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
@@ -736,7 +854,7 @@
     if (!L.itens.length) falta.push('itens');
     if (falta.length) { toast('Preencha: ' + falta.join(', ') + '.', 'erro'); return; }
     const dados = { tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || '', nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '', justificativa: L.just || '', observacao: L.obs || '', itens: L.itens };
-    const r = await gravar('movimentar', dados, botao, r => t + ' registrada: ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ').');
+    const r = await gravar('movimentar', dados, botao, r => t + (t === 'Transferência' ? ' registrada: ' : ' registrada: ') + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ').');
     if (r) { UI.lanc = { tipo: t, itens: [], data: L.data }; renderLancar(); }
   }
 
@@ -833,15 +951,17 @@
     }
     if (!linhas) throw new Error('Não encontrei a aba "Lançamentos" com a coluna "Nº da ficha". Use a planilha TPC_Solicitacao_Material.xlsx.');
     const col = nome => linhas.cab.findIndex(c => c.startsWith(norm(nome)));
+    const colEx = nome => linhas.cab.findIndex(c => c === norm(nome));
     const ix = {
       ficha: col('Nº da ficha'), data: col('Data'), tipo: col('Tipo'), cod: col('Código'), desc: col('Descrição'), q: col('Quantidade'),
       pessoa: col('Entregue a'), dest: col('Destino'), atend: col('Atendido por'), nf: col('NF'), forn: col('Fornecedor'),
-      vu: col('Valor unitário'), lote: col('Lote'), val: col('Validade'), just: col('Justificativa'), obs: col('Observação')
+      vu: col('Valor unitário'), lote: col('Lote'), val: col('Validade'), just: col('Justificativa'), obs: col('Observação'),
+      loc: colEx('Local'), locDest: colEx('Local destino')
     };
     const porDesc = {}; C.mats.forEach(m => { porDesc[norm(m.desc)] = m; });
     const pessoas = new Set(C.pessoas.filter(p => p.ativo).map(p => norm(p.nome)));
     const destinos = new Set(C.destinos.filter(d => d.ativo).map(d => norm(d.nome)));
-    const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -' };
+    const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -', 'transferência': 'Transferência', 'transferencia': 'Transferência' };
     const itens = [];
     linhas.dados.forEach((l, k) => {
       const g = i => i >= 0 && l ? l[i] : '';
@@ -851,7 +971,8 @@
       if (norm(ficha) === 'exemplo') return;
       const it = { linha: linhas.base + k, ficha, data: dataImp(g(ix.data)), tipo: tiposOk[norm(g(ix.tipo))] || txt(ix.tipo), q: num(g(ix.q)),
         pessoa: txt(ix.pessoa), dest: txt(ix.dest), atend: txt(ix.atend), nf: txt(ix.nf), forn: txt(ix.forn), vu: num(g(ix.vu)),
-        lote: txt(ix.lote), validade: dataImp(g(ix.val)), just: txt(ix.just), obs: txt(ix.obs), erros: [] };
+        lote: txt(ix.lote), validade: dataImp(g(ix.val)), just: txt(ix.just), obs: txt(ix.obs), erros: [],
+        loc: txt(ix.loc).toUpperCase(), locDest: txt(ix.locDest).toUpperCase() };
       it.mat = txt(ix.cod) ? C.mapa[txt(ix.cod).toUpperCase()] : porDesc[norm(g(ix.desc))];
       const e = it.erros;
       if (!ficha) e.push('sem Nº da ficha');
@@ -867,6 +988,12 @@
       if (it.dest && !destinos.has(norm(it.dest))) e.push('destino "' + it.dest + '" não cadastrado');
       if (it.tipo.startsWith('Ajuste') && !it.just) e.push('ajuste sem justificativa');
       if (it.tipo === 'Entrada' && it.mat && it.mat.val && (!it.validade || it.validade === 'inválida')) e.push('informe a validade');
+      if (it.loc && !C.mapaLoc[it.loc]) e.push('local "' + it.loc + '" não cadastrado');
+      if (it.tipo === 'Transferência') {
+        if (!it.locDest) e.push('falta "Local destino"');
+        else if (!C.mapaLoc[it.locDest]) e.push('local destino "' + it.locDest + '" não cadastrado');
+        else if (it.locDest === it.loc) e.push('origem e destino iguais');
+      }
       if (it.pessoa) { const p = C.pessoas.find(x => norm(x.nome) === norm(it.pessoa)); if (p) it.pessoa = p.nome; }
       if (it.dest) { const d = C.destinos.find(x => norm(x.nome) === norm(it.dest)); if (d) it.dest = d.nome; }
       itens.push(it);
@@ -880,20 +1007,29 @@
       if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, itens: [] }; grupos.push(mapa[k]); }
       mapa[k].itens.push(it);
     });
-    const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1 };
+    const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
     grupos.sort((a, b) => a.data.localeCompare(b.data) || (SIN[b.tipo] || 0) - (SIN[a.tipo] || 0) || a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true }));
 
     // fichas já lançadas
     const ja = new Set(C.movs.filter(m => m.ativo && m.req).map(m => m.tipo + '|' + norm(m.req)));
     grupos.forEach(g => { if (ja.has(g.tipo + '|' + norm('Ficha ' + g.ficha))) g.itens.forEach(it => it.erros.push('ficha ' + g.ficha + ' (' + g.tipo + ') já foi lançada')); });
 
-    // saldo simulado na ordem de gravação
-    const saldo = {}; C.mats.forEach(m => { saldo[m.cod] = m.saldo; });
+    // saldo POR LOCAL simulado na ordem de gravação (mesma regra do servidor para escolher o local quando vazio)
+    const saldo = {}; C.mats.forEach(m => { saldo[m.cod] = Object.assign({}, m.locs); });
     grupos.forEach(g => g.itens.forEach(it => {
-      if (!it.mat || !SIN[g.tipo]) return;
-      if (SIN[g.tipo] < 0 && it.q > saldo[it.mat.cod] + 1e-9) it.erros.push('saldo insuficiente (' + qtd(Math.max(saldo[it.mat.cod], 0)) + ' ' + it.mat.un + ' disponível)');
-      saldo[it.mat.cod] = Math.round((saldo[it.mat.cod] + SIN[g.tipo] * it.q) * 1000) / 1000;
-      it.saldoApos = saldo[it.mat.cod];
+      if (!it.mat || !(g.tipo in SIN)) return;
+      const sl = saldo[it.mat.cod];
+      const transf = g.tipo === 'Transferência';
+      if (!it.loc) {
+        if (SIN[g.tipo] > 0) it.loc = it.mat.local;
+        else { const com = Object.keys(sl).filter(k => sl[k] > 1e-9); it.loc = com.length === 1 ? com[0] : ((sl[it.mat.local] || 0) > 1e-9 ? it.mat.local : ''); }
+        if (!it.loc) { it.erros.push('informe o local (o material está em mais de um local ou sem local padrão)'); return; }
+      }
+      const disp = sl[it.loc] || 0;
+      if ((SIN[g.tipo] < 0 || transf) && it.q > disp + 1e-9) it.erros.push('saldo insuficiente em ' + it.loc + ' (' + qtd(Math.max(disp, 0)) + ' ' + it.mat.un + ')');
+      sl[it.loc] = Math.round((disp + (transf ? -1 : SIN[g.tipo]) * it.q) * 1000) / 1000;
+      if (transf && it.locDest) sl[it.locDest] = Math.round(((sl[it.locDest] || 0) + it.q) * 1000) / 1000;
+      it.saldoApos = sl[it.loc];
     }));
     return { aba: linhas.aba, itens, grupos, erros: itens.filter(i => i.erros.length).length };
   }
@@ -915,9 +1051,9 @@
       const nFichas = new Set(P.grupos.map(g => g.ficha + '|' + g.tipo)).size;
       box.innerHTML = (P.erros ? '<p class="msg erro" style="box-shadow:none">' + P.erros + ' linha(s) com problema. Corrija na planilha e escolha o arquivo de novo. Nada foi gravado.</p>'
         : '<p class="msg ok" style="box-shadow:none">Tudo certo: ' + nFichas + ' ficha(s), ' + P.itens.length + ' item(ns). Confira e confirme.</p>') +
-        '<div class="tab-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th class="sem-ordem">Linha</th><th class="sem-ordem">Ficha</th><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Pessoa / destino</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem">Situação</th></tr></thead><tbody>' +
+        '<div class="tab-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th class="sem-ordem">Linha</th><th class="sem-ordem">Ficha</th><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Material</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Pessoa / destino</th><th class="sem-ordem num">Saldo no local após</th><th class="sem-ordem">Situação</th></tr></thead><tbody>' +
         P.grupos.map(g => g.itens.map(it => '<tr><td class="nota">' + it.linha + '</td><td>' + esc(g.ficha) + '</td><td>' + fmtD(g.data) + '</td><td><span class="selo ' + tipoClasse(g.tipo) + '">' + esc(g.tipo) + '</span></td>' +
-          '<td>' + (it.mat ? '<strong>' + esc(it.mat.cod) + '</strong> ' + esc(it.mat.desc) : '—') + '</td><td class="num">' + qtd(it.q) + (it.mat ? ' ' + esc(it.mat.un) : '') + '</td>' +
+          '<td>' + (it.mat ? '<strong>' + esc(it.mat.cod) + '</strong> ' + esc(it.mat.desc) : '—') + '</td><td>' + esc(g.tipo === 'Transferência' ? (it.loc || '?') + ' → ' + (it.locDest || '?') : (it.loc || '—')) + '</td><td class="num">' + qtd(it.q) + (it.mat ? ' ' + esc(it.mat.un) : '') + '</td>' +
           '<td>' + esc([g.pessoa, g.dest].filter(Boolean).join(' · ')) + '</td><td class="num">' + (it.saldoApos == null ? '—' : qtd(it.saldoApos)) + '</td>' +
           '<td>' + (it.erros.length ? '<span style="color:var(--red);font-weight:600">⚠ ' + esc(it.erros.join('; ')) + '</span>' : '<span class="selo ok">OK</span>') + '</td></tr>').join('')).join('') +
         '</tbody></table></div>' +
@@ -928,7 +1064,7 @@
         const grupos = P.grupos.map(g => ({
           tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
           justificativa: g.just, observacao: ['Lançamento manual', g.atend && 'atendido por ' + g.atend, g.obs].filter(Boolean).join(' · '),
-          itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade }))
+          itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade, local: it.loc, localDestino: it.locDest }))
         }));
         const r = await gravar('importarLancamentos', { grupos }, ev.target, r => 'Importação concluída: ' + r.ids.length + ' lançamento(s) de ' + nFichas + ' ficha(s).');
         if (r) fecharModal();
@@ -941,24 +1077,35 @@
   function renderInventario() {
     const el = $('#aba-inventario');
     const I = UI.inv;
-    const itens = C.mats.filter(m => m.ativo && (!I.fam || m.fam === I.fam)).sort((a, b) => String(a.local || '').localeCompare(String(b.local || '')) || a.cod.localeCompare(b.cod));
+    I.extras = I.extras || [];
+    // uma linha por material × local: locais onde o item tem saldo + o local padrão + itens achados fora do lugar
+    const linhasInv = [];
+    const vistos = {};
+    const add = (m, loc) => { const k = m.cod + '|' + loc; if (vistos[k]) return; vistos[k] = 1; linhasInv.push({ m, loc, k, sis: m.locs[loc] || 0 }); };
+    C.mats.filter(m => m.ativo && (!I.fam || m.fam === I.fam)).forEach(m => {
+      Object.keys(m.locs).forEach(loc => { if (!I.local || loc === I.local) add(m, loc); });
+      if (m.local && (!I.local || m.local === I.local)) add(m, m.local);
+    });
+    I.extras.forEach(x => { const m = C.mapa[x.cod]; if (m) add(m, x.loc); });
+    linhasInv.sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.m.cod.localeCompare(b.m.cod));
     const mostrarSaldo = !I.cega || I.conferido;
     let diverg = 0, contados = 0;
-    const linhas = itens.map(m => {
-      const c = I.contagem[m.cod];
+    const linhas = linhasInv.map(r => {
+      const c = I.contagem[r.k];
       const tem = c !== undefined && c !== '';
-      const dif = tem ? Math.round((num(c) - m.saldo) * 1000) / 1000 : null;
+      const dif = tem ? Math.round((num(c) - r.sis) * 1000) / 1000 : null;
       if (tem) { contados++; if (dif) diverg++; }
-      return '<tr><td>' + esc(m.local || '—') + '</td><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td>' + esc(m.un) + '</td>' +
-        (mostrarSaldo ? '<td class="num">' + qtd(m.saldo) + '</td>' : '') +
-        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(m.cod) + '" value="' + (tem ? esc(c) : '') + '"' + (I.conferido ? ' disabled' : '') + '></td>' +
-        (mostrarSaldo ? '<td class="num">' + (dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>') + '</td>' : '') +
-        (I.conferido ? '<td>' + (dif ? '<input type="text" style="width:100%" placeholder="Motivo da diferença" data-just="' + esc(m.cod) + '" value="' + esc(I.just[m.cod] || '') + '">' : '') + '</td>' : '') + '</tr>';
+      return '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.m.cod) + '</strong> ' + esc(r.m.desc) + '</td><td>' + esc(r.m.un) + '</td>' +
+        (mostrarSaldo ? '<td class="num">' + qtd(r.sis) + '</td>' : '') +
+        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + (tem ? esc(c) : '') + '"' + (I.conferido ? ' disabled' : '') + '></td>' +
+        (mostrarSaldo ? '<td class="num" data-dif="' + esc(r.k) + '">' + (dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>') + '</td>' : '') +
+        (I.conferido ? '<td>' + (dif ? '<input type="text" style="width:100%" placeholder="Motivo da diferença" data-just="' + esc(r.k) + '" value="' + esc(I.just[r.k] || '') + '">' : '') + '</td>' : '') + '</tr>';
     }).join('');
 
     const hist = tabela('invs', [
       { t: 'Data', k: r => r.data, h: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => esc(r.id) },
+      { t: 'Local', k: r => r.locais, h: r => esc(r.locais || 'Todos') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
       { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
       { t: 'Itens contados', num: 1, k: r => r.contados, h: r => qtd(r.contados) },
@@ -967,28 +1114,43 @@
       { t: 'Valor ajustado', num: 1, k: r => r.valor, h: r => brl(r.valor) }
     ], C.invs, { clique: abrirInv, ordem: { c: 0, d: -1 } });
 
-    el.innerHTML = '<h2 class="secao">Inventário (contagem física)</h2>' +
-      '<p class="nota">Conte os itens no almoxarifado e registre aqui. As diferenças viram ajustes automáticos com justificativa, e a acuracidade (itens sem divergência ÷ itens contados) fica registrada.</p>' +
+    el.innerHTML = '<h2 class="secao">Inventário (contagem física por local)</h2>' +
+      '<p class="nota">Conte local por local. Cada linha é um material num local; as diferenças viram ajustes automáticos naquele local, com justificativa, e a acuracidade fica registrada.</p>' +
       '<div class="painel"><div class="form-grade">' +
+      '<div class="campo"><label>Local</label>' + selLocal('vLocal', I.local || '', { todos: 'Todos os locais' }).replace('<select ', '<select ' + (I.conferido ? 'disabled ' : '')) + '</div>' +
       '<div class="campo"><label>Família</label><select id="vFam"' + (I.conferido ? ' disabled' : '') + '><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>Data da contagem <span class="obr">*</span></label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
       '<div class="campo"><label>Responsável</label><input type="text" value="' + esc(C.eu.nome) + '" readonly></div>' +
       '<label class="check"><input type="checkbox" id="vCega"' + (I.cega ? ' checked' : '') + (I.conferido ? ' disabled' : '') + '> Contagem cega (não mostrar o saldo do sistema)</label>' +
       '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div>' +
       '</div></div>' +
-      '<div class="linha-acoes" style="margin-top:14px"><span class="nota">' + itens.length + ' itens · ' + contados + ' contados' + (mostrarSaldo ? ' · ' + diverg + ' com divergência' : '') + ' · ordenado por local</span>' +
+      (I.conferido ? '' : '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista deste local?</summary>' +
+        dlMateriais() + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
+        '<div class="campo"><label>Local onde foi encontrado</label>' + selLocal('xLoc', I.local || '', { soAtivos: true }) + '</div>' +
+        '<button class="btn" type="button" id="xAdd">Incluir na contagem</button></div></details>') +
+      '<div class="linha-acoes" style="margin-top:14px"><span class="nota">' + linhasInv.length + ' linhas (material × local) · ' + contados + ' contadas' + (mostrarSaldo ? ' · ' + diverg + ' com divergência' : '') + ' · ordenado por local</span>' +
       '<span>' + (I.conferido ? '<button class="btn" type="button" id="vVoltar">Voltar e corrigir contagem</button> <button class="btn prim" type="button" id="vGravar">Registrar inventário</button>'
         : '<button class="btn prim" type="button" id="vConf">' + (I.cega ? 'Conferir contagem' : 'Continuar') + '</button>') + '</span></div>' +
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Local</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th>' +
-      (mostrarSaldo ? '<th class="sem-ordem num">Saldo sistema</th>' : '') + '<th class="sem-ordem num">Contado</th>' +
+      (mostrarSaldo ? '<th class="sem-ordem num">Saldo no local</th>' : '') + '<th class="sem-ordem num">Contado</th>' +
       (mostrarSaldo ? '<th class="sem-ordem num">Diferença</th>' : '') + (I.conferido ? '<th class="sem-ordem">Justificativa</th>' : '') +
-      '</tr></thead><tbody>' + (linhas || '<tr><td colspan="6" class="vazio">Nenhum item.</td></tr>') + '</tbody></table></div>' +
+      '</tr></thead><tbody>' + (linhas || '<tr><td colspan="7" class="vazio">Nenhum item neste filtro.</td></tr>') + '</tbody></table></div>' +
       '<h2 class="secao" style="margin-top:28px">Inventários realizados</h2><div id="tInv">' + hist.html + '</div>';
 
     const guarda = () => { I.data = $('#vData').value; I.obs = $('#vObs').value; };
+    $('#vLocal').onchange = e => { guarda(); I.local = e.target.value; renderInventario(); };
     $('#vFam').onchange = e => { guarda(); I.fam = e.target.value; renderInventario(); };
     $('#vCega').onchange = e => { guarda(); I.cega = e.target.checked; renderInventario(); };
-    $$('[data-cont]', el).forEach(i => i.oninput = () => { I.contagem[i.dataset.cont] = i.value; if (!I.cega) { /* atualiza diferença sem perder foco */ const tr = i.closest('tr'); const m = C.mapa[i.dataset.cont]; const td = tr.children[5]; if (td) { const dif = i.value === '' ? null : Math.round((num(i.value) - m.saldo) * 1000) / 1000; td.innerHTML = dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>'; } } });
+    if ($('#xAdd')) $('#xAdd').onclick = () => {
+      const m = matDoTexto($('#xMat').value), loc = $('#xLoc').value;
+      if (!m || !loc) { toast('Escolha o material e o local.', 'erro'); return; }
+      guarda(); I.extras.push({ cod: m.cod, loc }); renderInventario();
+    };
+    $$('[data-cont]', el).forEach(i => i.oninput = () => {
+      I.contagem[i.dataset.cont] = i.value;
+      const td = el.querySelector('[data-dif="' + i.dataset.cont.replace(/"/g, '\\"') + '"]');
+      if (td) { const r = linhasInv.find(x => x.k === i.dataset.cont); const dif = i.value === '' ? null : Math.round((num(i.value) - r.sis) * 1000) / 1000; td.innerHTML = dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>'; }
+    });
     $$('[data-just]', el).forEach(i => i.oninput = () => { I.just[i.dataset.just] = i.value; });
     if ($('#vConf')) $('#vConf').onclick = () => {
       guarda();
@@ -998,12 +1160,13 @@
     if ($('#vVoltar')) $('#vVoltar').onclick = () => { guarda(); I.conferido = false; renderInventario(); };
     if ($('#vGravar')) $('#vGravar').onclick = async e => {
       guarda();
-      const lista = itens.filter(m => I.contagem[m.cod] !== undefined && I.contagem[m.cod] !== '').map(m => ({ codigo: m.cod, contado: num(I.contagem[m.cod]), justificativa: I.just[m.cod] || '' }));
-      const semJust = lista.filter(x => Math.round((x.contado - C.mapa[x.codigo].saldo) * 1000) && !x.justificativa.trim());
-      if (semJust.length) { toast('Justifique as divergências (' + semJust.length + ' itens).', 'erro'); return; }
-      const r = await gravar('inventario', { data: I.data || C.hoje, familia: I.fam || 'Todas', observacao: I.obs || '', itens: lista }, e.target,
+      const lista = linhasInv.filter(r => I.contagem[r.k] !== undefined && I.contagem[r.k] !== '')
+        .map(r => ({ codigo: r.m.cod, local: r.loc, contado: num(I.contagem[r.k]), justificativa: I.just[r.k] || '', sis: r.sis }));
+      const semJust = lista.filter(x => Math.round((x.contado - x.sis) * 1000) && !x.justificativa.trim());
+      if (semJust.length) { toast('Justifique as divergências (' + semJust.length + ' linhas).', 'erro'); return; }
+      const r = await gravar('inventario', { data: I.data || C.hoje, familia: I.fam || 'Todas', locais: I.local || 'Todos', observacao: I.obs || '', itens: lista.map(x => ({ codigo: x.codigo, local: x.local, contado: x.contado, justificativa: x.justificativa })) }, e.target,
         r => 'Inventário ' + r.id + ' registrado · acuracidade ' + qtd(r.acuracidade) + '% · ' + r.divergencias + ' ajustes.');
-      if (r) { UI.inv = { fam: I.fam, cega: I.cega, conferido: false, contagem: {}, just: {} }; renderInventario(); }
+      if (r) { UI.inv = { fam: I.fam, local: I.local, cega: I.cega, conferido: false, contagem: {}, just: {}, extras: [] }; renderInventario(); }
     };
     ligarTabela($('#tInv'), hist);
   }
@@ -1011,9 +1174,9 @@
   function abrirInv(inv) {
     const itens = C.invItens.filter(i => i['Inventário'] === inv.id);
     abrirModal('Inventário ' + inv.id + ' · ' + fmtD(inv.data),
-      '<p>' + esc(inv.fam) + ' · responsável ' + esc(inv.resp) + ' · acuracidade <strong>' + qtd(inv.acur) + '%</strong> · ajuste ' + brl(inv.valor) + (inv.obs ? '<br><span class="nota">' + esc(inv.obs) + '</span>' : '') + '</p>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">Contado</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
-      itens.map(i => '<tr><td><strong>' + esc(i['Código']) + '</strong> ' + esc(i['Material']) + '</td><td class="num">' + qtd(i['Saldo no sistema']) + '</td><td class="num">' + qtd(i['Contado']) + '</td><td class="num">' + (num(i['Diferença']) ? '<strong style="color:var(--red)">' + (num(i['Diferença']) > 0 ? '+' : '') + qtd(i['Diferença']) + '</strong>' : '<span class="selo ok">OK</span>') + '</td><td>' + esc(i['Justificativa']) + '</td></tr>').join('') +
+      '<p>' + esc((inv.locais && inv.locais !== 'Todos' ? 'Local ' + inv.locais + ' · ' : '') + inv.fam) + ' · responsável ' + esc(inv.resp) + ' · acuracidade <strong>' + qtd(inv.acur) + '%</strong> · ajuste ' + brl(inv.valor) + (inv.obs ? '<br><span class="nota">' + esc(inv.obs) + '</span>' : '') + '</p>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Local</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">Contado</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
+      itens.map(i => '<tr><td>' + esc(i['Local'] || '') + '</td><td><strong>' + esc(i['Código']) + '</strong> ' + esc(i['Material']) + '</td><td class="num">' + qtd(i['Saldo no sistema']) + '</td><td class="num">' + qtd(i['Contado']) + '</td><td class="num">' + (num(i['Diferença']) ? '<strong style="color:var(--red)">' + (num(i['Diferença']) > 0 ? '+' : '') + qtd(i['Diferença']) + '</strong>' : '<span class="selo ok">OK</span>') + '</td><td>' + esc(i['Justificativa']) + '</td></tr>').join('') +
       '</tbody></table></div>');
   }
 
@@ -1021,7 +1184,7 @@
   function renderCadastros() {
     const el = $('#aba-cadastros');
     const sub = UI.cad;
-    const subs = { materiais: 'Materiais', pessoas: 'Pessoas', destinos: 'Destinos', familias: 'Famílias' };
+    const subs = { materiais: 'Materiais', locais: 'Locais', pessoas: 'Pessoas', destinos: 'Destinos', familias: 'Famílias' };
     let corpo = '';
     let t = null;
     const E = UI.edit && UI.edit.tipo === sub ? UI.edit.reg : null;
@@ -1033,7 +1196,7 @@
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
         { t: 'UN', k: r => r.un, h: r => esc(r.un) },
-        { t: 'Local', k: r => r.local, h: r => esc(r.local) },
+        { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
         { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
         { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
         { t: 'Prazo', num: 1, k: r => r.prazo, h: r => r.prazoProprio == null ? '<span class="nota">' + r.prazo + ' (padrão)</span>' : qtd(r.prazo) },
@@ -1044,15 +1207,40 @@
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
-        '<div class="campo"><label>Local no almoxarifado</label><input type="text" id="cLocal" value="' + esc(E ? E.local : '') + '" placeholder="Ex.: Prateleira A-03"></div>' +
+        '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
         '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
-        '</div><p class="nota">O código é gerado pela família (ex.: FER-0001). A família não muda depois do cadastro. Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
+        '</div><p class="nota">O código é gerado pela família (ex.: FER-0001). A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
+    }
+    if (sub === 'locais') {
+      const nMat = {}, nSaldo = {}, valor = {};
+      C.mats.forEach(m => {
+        if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1;
+        Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } });
+      });
+      t = tabela('cadLoc', [
+        { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Área', k: r => r.area, h: r => esc(r.area) },
+        { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
+        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Valor no local', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
+        { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
+      ], C.locais, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      corpo = '<div class="painel"><h3>' + (E ? 'Editar local ' + esc(E.cod) : 'Novo local') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label>Código <span class="obr">*</span></label><input type="text" id="lcCod" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: A-01-1" style="text-transform:uppercase"></div>' +
+        '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Rua A, estante 01, prateleira 1"></div>' +
+        '<div class="campo"><label>Área</label><input type="text" id="lcArea" list="dlArea" value="' + esc(E ? E.area : '') + '" placeholder="Ex.: Limpeza, Lubrificantes, Pátio"><datalist id="dlArea">' + Array.from(new Set(C.locais.map(l => l.area).filter(Boolean))).map(a => '<option>' + esc(a) + '</option>').join('') + '</datalist></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
+        '</div><p class="nota">Use um padrão de endereço e mantenha sempre igual, por exemplo Rua-Estante-Prateleira (A-01-1, A-01-2, B-03-4). O código não pode ser alterado depois de cadastrado. ' +
+        'Para inativar um local, transfira antes o saldo dele (Lançar → Transferência → Esvaziar um local).</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar local') + '</button></div></div>';
     }
     if (sub === 'pessoas') {
       t = tabela('cadPes', [
@@ -1095,7 +1283,7 @@
         '</div><p class="nota">EPIs ficam fora por enquanto. Quando for incluir, basta criar a família aqui.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
 
-    const permSub = { materiais: 'materiais', pessoas: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
+    const permSub = { materiais: 'materiais', locais: 'locais', pessoas: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
     const editavel = pode(permSub);
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
     el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
@@ -1105,16 +1293,23 @@
     $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); });
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
     ligarTabela($('#tCad'), t);
+    $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
     if (!editavel) return;
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
-        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value.trim(),
+        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), prazo: $('#cPrazo').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';
+      }
+      if (sub === 'locais') {
+        acao = 'salvarLocal';
+        dados = { codigo: $('#lcCod').value.trim().toUpperCase(), descricao: $('#lcDesc').value.trim(), area: $('#lcArea').value.trim(), ativo: E ? $('#lcAtivo').checked : true, novo: !E };
+        if (!dados.codigo) { toast('Informe o código do local.', 'erro'); return; }
+        msg = r => (E ? 'Local ' : 'Local cadastrado: ') + r.codigo + (E ? ' atualizado.' : '.');
       }
       if (sub === 'pessoas') { acao = 'salvarPessoa'; dados = { nome: $('#pNome').value.trim(), matricula: $('#pMat').value.trim(), funcao: $('#pFunc').value.trim(), ativo: $('#pAtivo').checked }; if (!dados.nome) { toast('Informe o nome.', 'erro'); return; } msg = 'Pessoa salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
@@ -1126,8 +1321,8 @@
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
   const ROT_PERM = {
-    consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções',
-    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais',
+    consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais',
+    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais', locais: 'Cadastrar locais',
     pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar destinos', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
     alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
   };

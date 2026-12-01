@@ -6,17 +6,19 @@
   const pad = n => String(n).padStart(2, '0');
   const ds = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const addD = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ds(d); };
-  const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1 };
+  const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+  const TIPOS = Object.keys(SINAL);
+  const arr = n => Math.round(n * 1000) / 1000;
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
   const PERFIS = {
-    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'ajuste', 'estornar', 'inventario', 'materiais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
-    'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'pessoas'],
-    'Inventário': ['consultar', 'inventario', 'ajuste'],
+    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'ajuste', 'estornar', 'inventario', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
+    'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'pessoas'],
+    'Inventário': ['consultar', 'inventario', 'ajuste', 'transferir'],
     'Consulta': ['consultar']
   };
-  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste' };
+  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir' };
   const sessoes = {};
 
   function estado() {
@@ -24,10 +26,13 @@
     DB.movimentacoes.forEach(m => {
       if (m['Status'] === 'Estornado') return;
       const c = m['Código'];
-      e[c] = e[c] || { saldo: 0, cm: 0 };
+      e[c] = e[c] || { saldo: 0, cm: 0, locais: {} };
       const s = e[c], q = m['Quantidade'];
       if (m['Tipo'] === 'Entrada') { const b = Math.max(s.saldo, 0); if (b + q > 0) s.cm = (b * s.cm + q * m['Valor unitário']) / (b + q); }
-      s.saldo = Math.round((s.saldo + SINAL[m['Tipo']] * q) * 1000) / 1000;
+      s.saldo = arr(s.saldo + SINAL[m['Tipo']] * q);
+      const l = m['Local'] || '(sem local)';
+      if (m['Tipo'] === 'Transferência') { s.locais[l] = arr((s.locais[l] || 0) - q); s.locais[m['Local destino']] = arr((s.locais[m['Local destino']] || 0) + q); }
+      else s.locais[l] = arr((s.locais[l] || 0) + SINAL[m['Tipo']] * q);
     });
     return e;
   }
@@ -35,59 +40,98 @@
   function erro(msg) { throw new Error(msg); }
   let seqMov = 0;
 
-  function movimentar(d, eu) {
-    const tipo = d.tipo;
-    if (!d.data) erro('Informe a data.');
-    if (tipo === 'Saída' && (!d.pessoa || !d.destino)) erro('Saída exige "entregue a" e destino.');
-    if (tipo === 'Devolução' && !d.pessoa) erro('Informe quem devolveu.');
-    if (tipo.startsWith('Ajuste') && !String(d.justificativa || '').trim()) erro('Ajuste exige justificativa.');
+  // Mesma regra do Apps Script (validarGrupos_): saldo por local, aplicado em sequência
+  function validar(grupos, eu) {
     const est = estado();
-    const pedido = {};
-    (d.itens || []).forEach(i => { pedido[i.codigo] = (pedido[i.codigo] || 0) + i.quantidade; });
-    if (SINAL[tipo] < 0) Object.keys(pedido).forEach(c => { const s = est[c] ? est[c].saldo : 0; if (pedido[c] > s + 1e-9) erro('Saldo insuficiente de ' + c + ': saldo ' + s + ', solicitado ' + pedido[c] + '.'); });
+    const saldo = {}; Object.keys(est).forEach(k => { saldo[k] = Object.assign({}, est[k].locais); });
+    const locais = {}; DB.locais.forEach(l => { locais[l['Código']] = l['Ativo'] === 'Sim'; });
+    const erros = [];
+    grupos.forEach(g => {
+      const rot = grupos.length > 1 ? (g.requisicao || 'sem ficha') + ' (' + g.tipo + '): ' : '';
+      const err = m => erros.push(rot + m);
+      if (!TIPOS.includes(g.tipo)) { err('Tipo inválido.'); return; }
+      if (eu.permissoes && !eu.permissoes.includes(PERM_TIPO[g.tipo])) err('Seu perfil não lança ' + g.tipo + '.');
+      if (!g.data) err('Informe a data.');
+      if (g.tipo === 'Saída' && (!g.pessoa || !g.destino)) err('Saída exige "entregue a" e destino.');
+      if (g.tipo === 'Devolução' && !g.pessoa) err('Informe quem devolveu.');
+      if (g.tipo.startsWith('Ajuste') && !String(g.justificativa || '').trim()) err('Ajuste exige justificativa.');
+      const transf = g.tipo === 'Transferência';
+      (g.itens || []).forEach(it => {
+        const mat = DB.materiais.find(m => m['Código'] === it.codigo);
+        if (!mat) { err('Material não encontrado: ' + it.codigo); return; }
+        const sl = saldo[it.codigo] = saldo[it.codigo] || {};
+        let loc = String(it.local || '').toUpperCase();
+        if (!loc) {
+          if (SINAL[g.tipo] > 0) loc = mat['Local'];
+          else { const com = Object.keys(sl).filter(k => sl[k] > 1e-9); loc = com.length === 1 ? com[0] : ((sl[mat['Local']] || 0) > 1e-9 ? mat['Local'] : ''); }
+        }
+        if (!loc) { err('Informe o local de ' + mat['Descrição'] + '.'); return; }
+        if (!(loc in locais)) { err('Local não cadastrado: ' + loc); return; }
+        if (SINAL[g.tipo] > 0 && !locais[loc]) err('Local inativo: ' + loc);
+        it.local = loc;
+        if (transf) {
+          const dest = String(it.localDestino || '').toUpperCase();
+          if (!(dest in locais)) { err('Local de destino inválido.'); return; }
+          if (dest === loc) err('Origem e destino iguais.');
+          it.localDestino = dest;
+        }
+        const disp = sl[loc] || 0;
+        if (SINAL[g.tipo] < 0 || transf) {
+          if (it.quantidade > disp + 1e-9) err('Saldo insuficiente de ' + mat['Descrição'] + ' em ' + loc + ': saldo ' + Math.max(disp, 0) + ' ' + mat['Unidade'] + ', solicitado ' + it.quantidade + '.');
+          sl[loc] = arr(disp - it.quantidade);
+          if (transf) sl[it.localDestino] = arr((sl[it.localDestino] || 0) + it.quantidade);
+        } else sl[loc] = arr(disp + it.quantidade);
+      });
+    });
+    return erros;
+  }
+
+  function gravar(grupos, eu) {
+    const est = estado();
     const ids = [];
-    (d.itens || []).forEach(i => {
+    grupos.forEach(d => (d.itens || []).forEach(i => {
       const mat = DB.materiais.find(m => m['Código'] === i.codigo);
-      if (!mat) erro('Material não encontrado: ' + i.codigo);
-      const cm = est[i.codigo] ? est[i.codigo].cm : 0;
-      const vu = tipo === 'Entrada' ? Number(i.valorUnitario || 0) : cm;
+      const e = est[i.codigo] = est[i.codigo] || { saldo: 0, cm: 0 };
+      const vu = d.tipo === 'Entrada' ? Number(i.valorUnitario || 0) : e.cm;
+      if (d.tipo === 'Entrada') { const b = Math.max(e.saldo, 0); e.cm = (b * e.cm + i.quantidade * vu) / (b + i.quantidade || 1); }
+      e.saldo += SINAL[d.tipo] * i.quantidade;
       const id = 'M' + String(++seqMov).padStart(6, '0');
       ids.push(id);
       DB.movimentacoes.push({
-        'ID': id, 'Registrado em': d.data + 'T08:00:00', 'Data': d.data, 'Tipo': tipo,
+        'ID': id, 'Registrado em': d.data + 'T08:00:00', 'Data': d.data, 'Tipo': d.tipo,
         'Código': i.codigo, 'Material': mat['Descrição'], 'Família': mat['Família'], 'Quantidade': i.quantidade, 'Unidade': mat['Unidade'],
         'Valor unitário': Math.round(vu * 100) / 100, 'Valor total': Math.round(vu * i.quantidade * 100) / 100,
         'Responsável': eu.nome, 'Entregue a / Devolvido por': d.pessoa || '', 'Destino': d.destino || '', 'NF': d.nf || '',
         'Fornecedor': d.fornecedor || '', 'Requisição / Pedido': d.requisicao || '', 'Lote': i.lote || '', 'Validade': i.validade || '',
-        'Justificativa': d.justificativa || '', 'Observação': d.observacao || '', 'Status': 'Ativo', 'Inventário': d.inventario || ''
+        'Justificativa': d.justificativa || '', 'Observação': d.observacao || '', 'Status': 'Ativo', 'Inventário': d.inventario || '',
+        'Local': i.local, 'Local destino': i.localDestino || ''
       });
-      est[i.codigo] = est[i.codigo] || { saldo: 0, cm: 0 };
-      if (tipo === 'Entrada') { const b = Math.max(est[i.codigo].saldo, 0); est[i.codigo].cm = (b * cm + i.quantidade * vu) / (b + i.quantidade || 1); }
-      est[i.codigo].saldo += SINAL[tipo] * i.quantidade;
-    });
-    return { ok: true, ids };
+      if (d.tipo === 'Transferência' && i.atualizarPadrao) mat['Local'] = i.localDestino;
+    }));
+    return ids;
+  }
+
+  function movimentar(d, eu) {
+    const erros = validar([d], eu);
+    if (erros.length) erro(erros[0]);
+    return { ok: true, ids: gravar([d], eu) };
   }
 
   const API = {
     movimentar,
     importarLancamentos(d, eu) {
-      const saldo = {}; const est = estado(); Object.keys(est).forEach(k => { saldo[k] = est[k].saldo; });
       const ja = new Set(DB.movimentacoes.filter(m => m['Status'] !== 'Estornado' && m['Requisição / Pedido']).map(m => m['Tipo'] + '|' + String(m['Requisição / Pedido']).toLowerCase()));
-      const erros = [];
-      d.grupos.forEach(g => {
-        if (!eu.permissoes.includes(PERM_TIPO[g.tipo])) erros.push(g.requisicao + ': sem permissão');
-        if (ja.has(g.tipo + '|' + String(g.requisicao).toLowerCase())) erros.push(g.requisicao + ': ficha já lançada anteriormente');
-        g.itens.forEach(it => { const s = saldo[it.codigo] || 0; if (SINAL[g.tipo] < 0 && it.quantidade > s + 1e-9) erros.push(g.requisicao + ': saldo insuficiente de ' + it.codigo); saldo[it.codigo] = s + SINAL[g.tipo] * it.quantidade; });
-      });
-      if (erros.length) return { ok: false, erro: 'Nada foi gravado. Corrija: ' + erros.join(' | ') };
-      let ids = []; d.grupos.forEach(g => { ids = ids.concat(movimentar(g, eu).ids); });
-      return { ok: true, ids, fichas: d.grupos.length };
+      const erros = d.grupos.filter(g => ja.has(g.tipo + '|' + String(g.requisicao).toLowerCase())).map(g => g.requisicao + ': ficha já lançada anteriormente')
+        .concat(validar(d.grupos, eu));
+      if (erros.length) return { ok: false, erro: 'Nada foi gravado. Corrija: ' + erros.slice(0, 8).join(' | ') };
+      return { ok: true, ids: gravar(d.grupos, eu), fichas: d.grupos.length };
     },
     estornar(d, eu) {
       const m = DB.movimentacoes.find(x => x['ID'] === d.id);
       if (!m) erro('Lançamento não encontrado.');
       if (m['Status'] === 'Estornado') erro('Já estornado.');
-      if (SINAL[m['Tipo']] > 0) { const s = estado()[m['Código']].saldo; if (s - m['Quantidade'] < -1e-9) erro('O estorno deixaria o saldo negativo. Estorne antes as saídas desse material.'); }
+      const loc = m['Tipo'] === 'Transferência' ? m['Local destino'] : (SINAL[m['Tipo']] > 0 ? m['Local'] : null);
+      if (loc) { const s = estado()[m['Código']].locais[loc] || 0; if (s - m['Quantidade'] < -1e-9) erro('O estorno deixaria o saldo negativo em ' + loc + '. Estorne antes as saídas/transferências desse material nesse local.'); }
       m['Status'] = 'Estornado';
       m['Observação'] = (m['Observação'] ? m['Observação'] + ' | ' : '') + 'ESTORNADO por ' + eu.nome + ': ' + d.justificativa;
       return { ok: true };
@@ -98,19 +142,21 @@
       let div = 0, valor = 0;
       d.itens.forEach(i => {
         const mat = DB.materiais.find(m => m['Código'] === i.codigo);
-        const s = est[i.codigo] ? est[i.codigo].saldo : 0;
+        i.local = i.local || mat['Local'];
+        const s = est[i.codigo] ? (est[i.codigo].locais[i.local] || 0) : 0;
         const dif = Math.round((i.contado - s) * 1000) / 1000;
         if (dif) {
           div++; valor += dif * (est[i.codigo] ? est[i.codigo].cm : 0);
-          movimentar({ tipo: dif > 0 ? 'Ajuste +' : 'Ajuste -', data: d.data, justificativa: 'Inventário ' + id + ': ' + i.justificativa, inventario: id, itens: [{ codigo: i.codigo, quantidade: Math.abs(dif) }] }, eu);
+          movimentar({ tipo: dif > 0 ? 'Ajuste +' : 'Ajuste -', data: d.data, justificativa: 'Inventário ' + id + ': ' + i.justificativa, inventario: id, itens: [{ codigo: i.codigo, quantidade: Math.abs(dif), local: i.local }] }, eu);
         }
-        DB.inventarioItens.push({ 'Inventário': id, 'Código': i.codigo, 'Material': mat['Descrição'], 'Saldo no sistema': s, 'Contado': i.contado, 'Diferença': dif, 'Justificativa': i.justificativa || '' });
+        DB.inventarioItens.push({ 'Inventário': id, 'Código': i.codigo, 'Material': mat['Descrição'], 'Saldo no sistema': s, 'Contado': i.contado, 'Diferença': dif, 'Justificativa': i.justificativa || '', 'Local': i.local });
       });
       const acur = Math.round((d.itens.length - div) / d.itens.length * 1000) / 10;
-      DB.inventarios.push({ 'ID': id, 'Data': d.data, 'Responsável': eu.nome, 'Família': d.familia, 'Itens contados': d.itens.length, 'Itens com divergência': div, 'Acuracidade (%)': acur, 'Valor ajustado': Math.round(valor * 100) / 100, 'Observação': d.observacao || '' });
+      DB.inventarios.push({ 'ID': id, 'Data': d.data, 'Responsável': eu.nome, 'Família': d.familia, 'Itens contados': d.itens.length, 'Itens com divergência': div, 'Acuracidade (%)': acur, 'Valor ajustado': Math.round(valor * 100) / 100, 'Observação': d.observacao || '', 'Locais': d.locais || 'Todos' });
       return { ok: true, id, acuracidade: acur, divergencias: div };
     },
     salvarMaterial(d) {
+      if (d.local && !DB.locais.some(l => l['Código'] === d.local)) erro('Local não cadastrado: ' + d.local);
       const val = { 'Descrição': d.descricao, 'Família': d.familia, 'Unidade': d.unidade, 'Local': d.local, 'Estoque mínimo': d.minimo, 'Estoque máximo': d.maximo, 'Prazo de reposição (dias)': d.prazo === '' ? '' : Number(d.prazo), 'Controla validade': d.validade ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Observação': d.observacao };
       if (DB.materiais.some(m => m['Código'] !== d.codigo && m['Descrição'].toLowerCase() === d.descricao.toLowerCase())) erro('Já existe material com essa descrição.');
       if (d.codigo) { Object.assign(DB.materiais.find(m => m['Código'] === d.codigo), val); return { ok: true, codigo: d.codigo }; }
@@ -119,6 +165,20 @@
       const codigo = pre + '-' + String(n).padStart(4, '0');
       DB.materiais.push(Object.assign({ 'Código': codigo }, val));
       return { ok: true, codigo };
+    },
+    salvarLocal(d, eu) {
+      const cod = String(d.codigo || '').trim().toUpperCase();
+      if (!cod) erro('Informe o código.');
+      const atual = DB.locais.find(l => l['Código'] === cod);
+      if (d.novo && atual) erro('Já existe o local ' + cod + '.');
+      if (d.ativo === false) {
+        const est = estado();
+        if (Object.keys(est).some(k => (est[k].locais[cod] || 0) > 1e-9)) erro('O local ' + cod + ' ainda tem saldo. Transfira antes de inativar.');
+        if (DB.materiais.some(m => m['Local'] === cod && m['Ativo'] === 'Sim')) erro('O local ' + cod + ' é o local padrão de algum material ativo.');
+      }
+      const reg = { 'Código': cod, 'Descrição': d.descricao || '', 'Área': d.area || '', 'Ativo': d.ativo === false ? 'Não' : 'Sim' };
+      if (atual) Object.assign(atual, reg); else DB.locais.push(reg);
+      return { ok: true, codigo: cod };
     },
     salvarPessoa(d) { upsert(DB.pessoas, 'Nome', d.nome, { 'Nome': d.nome, 'Matrícula': d.matricula, 'Função': d.funcao, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
     salvarUsuario(d, eu) {
@@ -179,7 +239,7 @@
         .map(p => ({ 'Nome': p[0], 'Matrícula': p[1], 'Função': p[2], 'Ativo': 'Sim' })),
       destinos: [['Pá carregadeira SEM 656D — 01', 'Equipamento'], ['Pá carregadeira SEM 656D — 02', 'Equipamento'], ['Escavadeira CAT 320GC', 'Equipamento'], ['Ponte rolante', 'Equipamento'], ['Descoque', 'Atividade'], ['Limpeza de equipamentos de carregamento', 'Atividade'], ['Balança rodoviária', 'Área'], ['Pátio de coque', 'Área'], ['Administrativo', 'Área']]
         .map(d => ({ 'Destino': d[0], 'Tipo': d[1], 'Ativo': 'Sim' })),
-      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: []
+      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: []
     };
     // [código, descrição, família, UN, local, mín, máx, validade, custo, prob. saída/dia, qtd máx saída, destinos, repõe]
     const M = [
@@ -208,7 +268,12 @@
       ['CON-0001', 'Abraçadeira de nylon 200 mm (pct 100)', 'Consumíveis gerais', 'PCT', 'G-02', 3, 12, 0, 21.0, .06, 1, [3, 0], 1],
       ['CON-0002', 'Estopa', 'Consumíveis gerais', 'KG', 'G-02', 10, 40, 0, 11.0, .32, 2, [0, 1, 2, 5], 1]
     ];
-    M.forEach(m => DB.materiais.push({ 'Código': m[0], 'Descrição': m[1], 'Família': m[2], 'Unidade': m[3], 'Local': 'Prateleira ' + m[4], 'Estoque mínimo': m[5], 'Estoque máximo': m[6], 'Prazo de reposição (dias)': m[0].startsWith('PEC') ? 30 : '', 'Controla validade': m[7] ? 'Sim' : 'Não', 'Ativo': 'Sim', 'Observação': '' }));
+    const AREA = { A: 'Ferramentas', B: 'Produtos de limpeza', C: 'Acessórios de limpeza', D: 'Lubrificantes', E: 'Peças', F: 'Elétrico', G: 'Escritório e consumíveis' };
+    DB.locais = [{ 'Código': 'GERAL', 'Descrição': 'Local geral / não definido', 'Área': '', 'Ativo': 'Sim' }]
+      .concat(Array.from(new Set(M.map(m => m[4]))).sort().map(c => ({ 'Código': c, 'Descrição': 'Estante ' + c[0] + ', prateleira ' + c.slice(2), 'Área': AREA[c[0]], 'Ativo': 'Sim' })))
+      .concat([{ 'Código': 'OFICINA', 'Descrição': 'Armário da oficina (uso rápido)', 'Área': 'Manutenção', 'Ativo': 'Sim' },
+        { 'Código': 'CONTAINER-1', 'Descrição': 'Container de apoio no pátio', 'Área': 'Pátio', 'Ativo': 'Sim' }]);
+    M.forEach(m => DB.materiais.push({ 'Código': m[0], 'Descrição': m[1], 'Família': m[2], 'Unidade': m[3], 'Local': m[4], 'Estoque mínimo': m[5], 'Estoque máximo': m[6], 'Prazo de reposição (dias)': m[0].startsWith('PEC') ? 30 : '', 'Controla validade': m[7] ? 'Sim' : 'Não', 'Ativo': 'Sim', 'Observação': '' }));
 
     const resp = [{ nome: 'Carlos Almeida' }, { nome: 'Fernanda Rocha' }];
     const quem = { 0: 'Rafael Souza', 1: 'Rafael Souza', 2: 'Diego Martins', 3: 'Bruno Costa', 4: 'Bruno Costa', 5: 'Lucas Pereira', 6: 'Bruno Costa', 7: 'Paulo Henrique', 8: 'Lucas Pereira' };
@@ -244,17 +309,24 @@
         }
       });
     }
+    // transferências de exemplo: parte da graxa e da estopa vai para o armário da oficina; um galão de desengraxante para o container
+    const dT = addD(hoje, -20);
+    movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Estoque de uso rápido na oficina', itens: [
+      { codigo: 'LUB-0001', quantidade: Math.min(10, Math.floor(estado()['LUB-0001'].locais['D-01'] / 2)), local: 'D-01', localDestino: 'OFICINA' },
+      { codigo: 'CON-0002', quantidade: Math.min(8, Math.floor(estado()['CON-0002'].locais['G-02'] / 2)), local: 'G-02', localDestino: 'OFICINA' }] }, resp[0]);
+    const dz = estado()['PLI-0002'].locais['B-01'];
+    if (dz >= 2) movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Apoio à limpeza no pátio', itens: [{ codigo: 'PLI-0002', quantidade: 2, local: 'B-01', localDestino: 'CONTAINER-1' }] }, resp[1]);
     // inventário de acessórios de limpeza há ~40 dias
     const dInv = addD(hoje, -40);
     const est = estado();
     API.inventario({
       data: dInv, familia: 'Acessórios de limpeza', observacao: 'Inventário mensal rotativo',
-      itens: M.filter(m => m[2] === 'Acessórios de limpeza').map(m => ({ codigo: m[0], contado: m[0] === 'ALI-0003' ? Math.max(est[m[0]].saldo - 3, 0) : est[m[0]].saldo, justificativa: m[0] === 'ALI-0003' ? 'Panos descartados por contaminação com óleo sem registro de saída' : '' }))
+      itens: M.filter(m => m[2] === 'Acessórios de limpeza').map(m => ({ codigo: m[0], local: m[4], contado: m[0] === 'ALI-0003' ? Math.max(est[m[0]].saldo - 3, 0) : est[m[0]].saldo, justificativa: m[0] === 'ALI-0003' ? 'Panos descartados por contaminação com óleo sem registro de saída' : '' }))
     }, { nome: 'Marcos Vieira' });
     DB.movimentacoes.forEach(m => { if (m['Data'] > dInv && m['Inventário']) m['Data'] = dInv; });
   }
 
-  const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
+  const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config', dados: 'consultar' };
 
   function salvarSessoes() { try { sessionStorage.setItem('almox_demo_sess', JSON.stringify(sessoes)); } catch (e) { /* sem armazenamento */ } }
