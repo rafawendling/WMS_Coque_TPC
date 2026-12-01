@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Almoxarifado · TPC Logística Inteligente</title>
+  <link rel="icon" href="assets/tpc-favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div id="avisoDemo" class="aviso-demo oculto">MODO DEMONSTRAÇÃO · dados fictícios, nada é gravado no Google. Configure o endereço da planilha em config.js para usar de verdade.</div>
+
+  <header class="topo">
+    <div class="topo-inner">
+      <img class="logo" src="assets/tpc-logo-branco.png" alt="TPC Logística Inteligente">
+      <div class="titulo">
+        <h1>Controle de estoque · Almoxarifado</h1>
+        <div class="sub" id="nomeOperacao">&nbsp;</div>
+      </div>
+      <div class="acoes">
+        <span id="atualizadoEm"></span>
+        <button class="btn peq oculto" id="btnAtualizar" type="button">Atualizar</button>
+        <span id="usuarioTopo" class="usuario-topo"></span>
+      </div>
+    </div>
+  </header>
+
+  <div id="carregando" class="carregando">Carregando…</div>
+  <section id="login" class="oculto"></section>
+
+  <div id="app" class="oculto">
+  <nav class="abas" aria-label="Seções">
+    <div class="inner">
+      <button data-aba="painel" class="ativa">Painel</button>
+      <button data-aba="estoque">Estoque</button>
+      <button data-aba="movimentacoes">Movimentações</button>
+      <button data-aba="lancar">Lançar</button>
+      <button data-aba="inventario">Inventário</button>
+      <button data-aba="cadastros">Cadastros</button>
+      <button data-aba="administracao">Administração</button>
+    </div>
+  </nav>
+
+  <main>
+    <section class="aba ativa" id="aba-painel"></section>
+    <section class="aba" id="aba-estoque"></section>
+    <section class="aba" id="aba-movimentacoes"></section>
+    <section class="aba" id="aba-lancar"></section>
+    <section class="aba" id="aba-inventario"></section>
+    <section class="aba" id="aba-cadastros"></section>
+    <section class="aba" id="aba-administracao"></section>
+  </main>
+  </div>
+
+  <footer>TPC · Logística Inteligente — Pronto Express Logística S.A.</footer>
+
+  <div id="toast" aria-live="polite"></div>
+  <div id="dica"></div>
+  <div id="modal"></div>
+
+  <script src="config.js"></script>
+  <script src="assets/demo.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>
