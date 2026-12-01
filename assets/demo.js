@@ -70,6 +70,19 @@
 
   const API = {
     movimentar,
+    importarLancamentos(d, eu) {
+      const saldo = {}; const est = estado(); Object.keys(est).forEach(k => { saldo[k] = est[k].saldo; });
+      const ja = new Set(DB.movimentacoes.filter(m => m['Status'] !== 'Estornado' && m['Requisição / Pedido']).map(m => m['Tipo'] + '|' + String(m['Requisição / Pedido']).toLowerCase()));
+      const erros = [];
+      d.grupos.forEach(g => {
+        if (!eu.permissoes.includes(PERM_TIPO[g.tipo])) erros.push(g.requisicao + ': sem permissão');
+        if (ja.has(g.tipo + '|' + String(g.requisicao).toLowerCase())) erros.push(g.requisicao + ': ficha já lançada anteriormente');
+        g.itens.forEach(it => { const s = saldo[it.codigo] || 0; if (SINAL[g.tipo] < 0 && it.quantidade > s + 1e-9) erros.push(g.requisicao + ': saldo insuficiente de ' + it.codigo); saldo[it.codigo] = s + SINAL[g.tipo] * it.quantidade; });
+      });
+      if (erros.length) return { ok: false, erro: 'Nada foi gravado. Corrija: ' + erros.join(' | ') };
+      let ids = []; d.grupos.forEach(g => { ids = ids.concat(movimentar(g, eu).ids); });
+      return { ok: true, ids, fichas: d.grupos.length };
+    },
     estornar(d, eu) {
       const m = DB.movimentacoes.find(x => x['ID'] === d.id);
       if (!m) erro('Lançamento não encontrado.');

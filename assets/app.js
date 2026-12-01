@@ -626,7 +626,10 @@
       'Ajuste -': 'Correção para menos (perda, avaria, vencimento). Exige justificativa.'
     }[t];
     const ent = t === 'Entrada';
-    el.innerHTML = '<h2 class="secao">Novo lançamento</h2>' +
+    el.innerHTML = '<div class="linha-acoes" style="margin:0 0 6px"><span></span><span>' +
+      '<button class="btn peq" type="button" id="lBaixarMat">Baixar lista de materiais</button> ' +
+      '<button class="btn peq prim" type="button" id="lImportar">Importar planilha de lançamentos manuais</button></span></div>' +
+      '<h2 class="secao">Novo lançamento</h2>' +
       (semPessoas ? '<p class="msg erro" style="box-shadow:none">Cadastre as pessoas que recebem material (aba Cadastros → Pessoas) antes de lançar saídas.</p>' : '') +
       '<div class="tipos">' + tiposOk.map(x => '<button type="button" data-tipo="' + x + '" class="' + (x === t ? 'ativa' : '') + '">' + x + '</button>').join('') + '</div>' +
       '<p class="nota">' + esc(ajuda) + '</p>' +
@@ -666,6 +669,11 @@
     $('#iQ').onkeydown = e => { if (e.key === 'Enter') adicionarItem(); };
     $('#lLimpar').onclick = () => { UI.lanc = { tipo: L.tipo, itens: [] }; renderLancar(); };
     $('#lGravar').onclick = e => gravarLanc(e.target);
+    $('#lImportar').onclick = abrirImportacao;
+    $('#lBaixarMat').onclick = () => csv('lista_materiais', [
+      { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
+      { t: 'Unidade', csv: r => r.un }, { t: 'Local', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }
+    ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
 
   function guardaLanc() {
@@ -730,6 +738,203 @@
     const dados = { tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || '', nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '', justificativa: L.just || '', observacao: L.obs || '', itens: L.itens };
     const r = await gravar('movimentar', dados, botao, r => t + ' registrada: ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ').');
     if (r) { UI.lanc = { tipo: t, itens: [], data: L.data }; renderLancar(); }
+  }
+
+  // ------------------------------------------------------------------ IMPORTAÇÃO DE LANÇAMENTOS MANUAIS (.xlsx / .csv)
+  async function lerXlsx(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf), dec = new TextDecoder();
+    let eocd = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('O arquivo não é um .xlsx válido.');
+    const n = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const arqs = {};
+    for (let k = 0; k < n; k++) {
+      const metodo = dv.getUint16(p + 10, true), tam = dv.getUint32(p + 20, true);
+      const ln = dv.getUint16(p + 28, true), le = dv.getUint16(p + 30, true), lc = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+      arqs[dec.decode(u8.subarray(p + 46, p + 46 + ln))] = { metodo, tam, off };
+      p += 46 + ln + le + lc;
+    }
+    async function texto(nome) {
+      const a = arqs[nome]; if (!a) return null;
+      const ini = a.off + 30 + dv.getUint16(a.off + 26, true) + dv.getUint16(a.off + 28, true);
+      const dados = u8.subarray(ini, ini + a.tam);
+      if (a.metodo === 0) return dec.decode(dados);
+      const out = await new Response(new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+      return dec.decode(out);
+    }
+    const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+    const tags = (el, t) => Array.from(el.getElementsByTagName(t));
+    const ss = [];
+    const tSS = await texto('xl/sharedStrings.xml');
+    if (tSS) tags(xml(tSS), 'si').forEach(si => ss.push(tags(si, 't').map(t => t.textContent).join('')));
+    const wb = xml(await texto('xl/workbook.xml'));
+    const rels = {};
+    tags(xml(await texto('xl/_rels/workbook.xml.rels')), 'Relationship').forEach(r => { rels[r.getAttribute('Id')] = r.getAttribute('Target'); });
+    const planilhas = {};
+    for (const sh of tags(wb, 'sheet')) {
+      let alvo = rels[sh.getAttribute('r:id')] || '';
+      alvo = alvo.startsWith('/') ? alvo.slice(1) : 'xl/' + alvo;
+      const t = await texto(alvo); if (!t) continue;
+      const linhas = [];
+      tags(xml(t), 'row').forEach(row => {
+        tags(row, 'c').forEach(c => {
+          const ref = c.getAttribute('r') || '';
+          const m = ref.match(/^([A-Z]+)(\d+)$/); if (!m) return;
+          let col = 0; for (const ch of m[1]) col = col * 26 + ch.charCodeAt(0) - 64;
+          const lin = +m[2] - 1, tipo = c.getAttribute('t');
+          const v = tags(c, 'v')[0];
+          let val = '';
+          if (tipo === 's') val = v ? ss[+v.textContent] : '';
+          else if (tipo === 'inlineStr') val = tags(c, 't').map(x => x.textContent).join('');
+          else if (tipo === 'str' || tipo === 'e') val = v ? v.textContent : '';
+          else if (tipo === 'b') val = v ? v.textContent === '1' : '';
+          else val = v ? Number(v.textContent) : '';
+          (linhas[lin] = linhas[lin] || [])[col - 1] = val;
+        });
+      });
+      planilhas[sh.getAttribute('name')] = Array.from(linhas, l => Array.from(l || [], x => x === undefined ? '' : x));
+    }
+    return planilhas;
+  }
+
+  function lerCsv(txt) {
+    const sep = (txt.split('\n')[0].match(/;/g) || []).length >= (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+    const linhas = []; let campo = '', linha = [], aspas = false;
+    for (let i = 0; i < txt.length; i++) {
+      const ch = txt[i];
+      if (aspas) { if (ch === '"' && txt[i + 1] === '"') { campo += '"'; i++; } else if (ch === '"') aspas = false; else campo += ch; }
+      else if (ch === '"') aspas = true;
+      else if (ch === sep) { linha.push(campo); campo = ''; }
+      else if (ch === '\n') { linha.push(campo.replace(/\r$/, '')); linhas.push(linha); linha = []; campo = ''; }
+      else campo += ch;
+    }
+    if (campo || linha.length) { linha.push(campo); linhas.push(linha); }
+    return { 'CSV': linhas };
+  }
+
+  function dataImp(v) {
+    if (v === '' || v == null) return '';
+    if (typeof v === 'number') { const d = new Date(Math.round((v - 25569) * 864e5)); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+    const s = String(v).trim();
+    let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if (m) { const a = m[3].length === 2 ? '20' + m[3] : m[3]; return a + '-' + pad(+m[2]) + '-' + pad(+m[1]); }
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[0] : 'inválida';
+  }
+
+  function prepararImportacao(planilhas) {
+    const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+    let linhas = null;
+    for (const nome of ['Lançamentos'].concat(Object.keys(planilhas))) {
+      const ls = planilhas[nome]; if (!ls) continue;
+      const h = ls.findIndex(l => l && norm(l[0]) === 'nº da ficha');
+      if (h >= 0) { linhas = { cab: ls[h].map(norm), dados: ls.slice(h + 1), base: h + 2, aba: nome }; break; }
+    }
+    if (!linhas) throw new Error('Não encontrei a aba "Lançamentos" com a coluna "Nº da ficha". Use a planilha TPC_Solicitacao_Material.xlsx.');
+    const col = nome => linhas.cab.findIndex(c => c.startsWith(norm(nome)));
+    const ix = {
+      ficha: col('Nº da ficha'), data: col('Data'), tipo: col('Tipo'), cod: col('Código'), desc: col('Descrição'), q: col('Quantidade'),
+      pessoa: col('Entregue a'), dest: col('Destino'), atend: col('Atendido por'), nf: col('NF'), forn: col('Fornecedor'),
+      vu: col('Valor unitário'), lote: col('Lote'), val: col('Validade'), just: col('Justificativa'), obs: col('Observação')
+    };
+    const porDesc = {}; C.mats.forEach(m => { porDesc[norm(m.desc)] = m; });
+    const pessoas = new Set(C.pessoas.filter(p => p.ativo).map(p => norm(p.nome)));
+    const destinos = new Set(C.destinos.filter(d => d.ativo).map(d => norm(d.nome)));
+    const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -' };
+    const itens = [];
+    linhas.dados.forEach((l, k) => {
+      const g = i => i >= 0 && l ? l[i] : '';
+      const txt = i => String(g(i) == null ? '' : g(i)).trim();
+      const ficha = txt(ix.ficha);
+      if (!l || (!ficha && !txt(ix.cod) && !txt(ix.desc) && !txt(ix.q))) return;
+      if (norm(ficha) === 'exemplo') return;
+      const it = { linha: linhas.base + k, ficha, data: dataImp(g(ix.data)), tipo: tiposOk[norm(g(ix.tipo))] || txt(ix.tipo), q: num(g(ix.q)),
+        pessoa: txt(ix.pessoa), dest: txt(ix.dest), atend: txt(ix.atend), nf: txt(ix.nf), forn: txt(ix.forn), vu: num(g(ix.vu)),
+        lote: txt(ix.lote), validade: dataImp(g(ix.val)), just: txt(ix.just), obs: txt(ix.obs), erros: [] };
+      it.mat = txt(ix.cod) ? C.mapa[txt(ix.cod).toUpperCase()] : porDesc[norm(g(ix.desc))];
+      const e = it.erros;
+      if (!ficha) e.push('sem Nº da ficha');
+      if (!it.data || it.data === 'inválida') e.push('data inválida'); else if (it.data > C.hoje) e.push('data futura');
+      if (!PERM_TIPO[it.tipo]) e.push('tipo inválido'); else if (!pode(PERM_TIPO[it.tipo])) e.push('seu perfil não lança ' + it.tipo);
+      if (!it.mat) e.push(txt(ix.cod) ? 'código ' + txt(ix.cod) + ' não existe' : 'material não encontrado: "' + txt(ix.desc) + '"');
+      else if (!it.mat.ativo && it.tipo !== 'Ajuste -') e.push('material inativo');
+      if (!(it.q > 0)) e.push('quantidade inválida');
+      if (it.tipo === 'Saída' && !it.pessoa) e.push('falta "Entregue a"');
+      if (it.tipo === 'Saída' && !it.dest) e.push('falta destino');
+      if (it.tipo === 'Devolução' && !it.pessoa) e.push('falta "Devolvido por"');
+      if (it.pessoa && !pessoas.has(norm(it.pessoa))) e.push('pessoa "' + it.pessoa + '" não cadastrada');
+      if (it.dest && !destinos.has(norm(it.dest))) e.push('destino "' + it.dest + '" não cadastrado');
+      if (it.tipo.startsWith('Ajuste') && !it.just) e.push('ajuste sem justificativa');
+      if (it.tipo === 'Entrada' && it.mat && it.mat.val && (!it.validade || it.validade === 'inválida')) e.push('informe a validade');
+      if (it.pessoa) { const p = C.pessoas.find(x => norm(x.nome) === norm(it.pessoa)); if (p) it.pessoa = p.nome; }
+      if (it.dest) { const d = C.destinos.find(x => norm(x.nome) === norm(it.dest)); if (d) it.dest = d.nome; }
+      itens.push(it);
+    });
+    if (!itens.length) throw new Error('A planilha não tem lançamentos preenchidos (a linha de EXEMPLO é ignorada).');
+
+    // agrupa por ficha (mesma ficha, data, tipo, pessoa, destino...)
+    const grupos = [], mapa = {};
+    itens.forEach(it => {
+      const k = [it.ficha, it.data, it.tipo, it.pessoa, it.dest, it.atend, it.nf, it.forn, it.just, it.obs].join('|');
+      if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, itens: [] }; grupos.push(mapa[k]); }
+      mapa[k].itens.push(it);
+    });
+    const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1 };
+    grupos.sort((a, b) => a.data.localeCompare(b.data) || (SIN[b.tipo] || 0) - (SIN[a.tipo] || 0) || a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true }));
+
+    // fichas já lançadas
+    const ja = new Set(C.movs.filter(m => m.ativo && m.req).map(m => m.tipo + '|' + norm(m.req)));
+    grupos.forEach(g => { if (ja.has(g.tipo + '|' + norm('Ficha ' + g.ficha))) g.itens.forEach(it => it.erros.push('ficha ' + g.ficha + ' (' + g.tipo + ') já foi lançada')); });
+
+    // saldo simulado na ordem de gravação
+    const saldo = {}; C.mats.forEach(m => { saldo[m.cod] = m.saldo; });
+    grupos.forEach(g => g.itens.forEach(it => {
+      if (!it.mat || !SIN[g.tipo]) return;
+      if (SIN[g.tipo] < 0 && it.q > saldo[it.mat.cod] + 1e-9) it.erros.push('saldo insuficiente (' + qtd(Math.max(saldo[it.mat.cod], 0)) + ' ' + it.mat.un + ' disponível)');
+      saldo[it.mat.cod] = Math.round((saldo[it.mat.cod] + SIN[g.tipo] * it.q) * 1000) / 1000;
+      it.saldoApos = saldo[it.mat.cod];
+    }));
+    return { aba: linhas.aba, itens, grupos, erros: itens.filter(i => i.erros.length).length };
+  }
+
+  function abrirImportacao() {
+    abrirModal('Importar lançamentos manuais',
+      '<p class="nota">Escolha a planilha <strong>TPC_Solicitacao_Material.xlsx</strong> preenchida (aba "Lançamentos"). Nada é gravado antes de você conferir a prévia e confirmar.</p>' +
+      '<div class="campo"><label>Arquivo (.xlsx ou .csv)</label><input type="file" id="impArq" accept=".xlsx,.csv"></div>' +
+      '<div id="impPrev" style="margin-top:14px"></div>');
+    $('#impArq').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const box = $('#impPrev');
+      box.innerHTML = '<p class="nota">Lendo o arquivo…</p>';
+      let P;
+      try {
+        const planilhas = /\.csv$/i.test(f.name) ? lerCsv(await f.text()) : await lerXlsx(await f.arrayBuffer());
+        P = prepararImportacao(planilhas);
+      } catch (err) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc(err.message) + '</p>'; return; }
+      const nFichas = new Set(P.grupos.map(g => g.ficha + '|' + g.tipo)).size;
+      box.innerHTML = (P.erros ? '<p class="msg erro" style="box-shadow:none">' + P.erros + ' linha(s) com problema. Corrija na planilha e escolha o arquivo de novo. Nada foi gravado.</p>'
+        : '<p class="msg ok" style="box-shadow:none">Tudo certo: ' + nFichas + ' ficha(s), ' + P.itens.length + ' item(ns). Confira e confirme.</p>') +
+        '<div class="tab-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th class="sem-ordem">Linha</th><th class="sem-ordem">Ficha</th><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Pessoa / destino</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem">Situação</th></tr></thead><tbody>' +
+        P.grupos.map(g => g.itens.map(it => '<tr><td class="nota">' + it.linha + '</td><td>' + esc(g.ficha) + '</td><td>' + fmtD(g.data) + '</td><td><span class="selo ' + tipoClasse(g.tipo) + '">' + esc(g.tipo) + '</span></td>' +
+          '<td>' + (it.mat ? '<strong>' + esc(it.mat.cod) + '</strong> ' + esc(it.mat.desc) : '—') + '</td><td class="num">' + qtd(it.q) + (it.mat ? ' ' + esc(it.mat.un) : '') + '</td>' +
+          '<td>' + esc([g.pessoa, g.dest].filter(Boolean).join(' · ')) + '</td><td class="num">' + (it.saldoApos == null ? '—' : qtd(it.saldoApos)) + '</td>' +
+          '<td>' + (it.erros.length ? '<span style="color:var(--red);font-weight:600">⚠ ' + esc(it.erros.join('; ')) + '</span>' : '<span class="selo ok">OK</span>') + '</td></tr>').join('')).join('') +
+        '</tbody></table></div>' +
+        '<p class="nota">Você (' + esc(C.eu.nome) + ') fica como responsável no sistema; o "Atendido por" e o nº da ficha ficam registrados no lançamento.</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="impCanc">Cancelar</button><button class="btn prim" type="button" id="impOk"' + (P.erros ? ' disabled' : '') + '>Importar ' + P.itens.length + ' item(ns)</button></div>';
+      $('#impCanc').onclick = fecharModal;
+      $('#impOk').onclick = async ev => {
+        const grupos = P.grupos.map(g => ({
+          tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
+          justificativa: g.just, observacao: ['Lançamento manual', g.atend && 'atendido por ' + g.atend, g.obs].filter(Boolean).join(' · '),
+          itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade }))
+        }));
+        const r = await gravar('importarLancamentos', { grupos }, ev.target, r => 'Importação concluída: ' + r.ids.length + ' lançamento(s) de ' + nFichas + ' ficha(s).');
+        if (r) fecharModal();
+        else if (!$('#impOk')) return;
+      };
+    };
   }
 
   // ------------------------------------------------------------------ INVENTÁRIO
