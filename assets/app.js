@@ -274,7 +274,7 @@
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
-      mov: codMovDe(m), doc: String(m['Documento'] || '').trim(), docOrig: String(m['Doc. origem'] || '').trim(), prevista: dataStr(m['Devolução prevista']),
+      mov: codMovDe(m), doc: String(m['Documento'] || '').trim(), docOrig: String(m['Doc. origem'] || '').trim(), prevista: dataStr(m['Devolução prevista']), pat: String(m['Patrimônio'] || '').trim().toUpperCase(),
       sinal: SINAL[m['Tipo']] || 0
     }));
     movs.forEach(m => { m.movNome = MOVS[m.mov] ? MOVS[m.mov][0] : m.tipo; if (!m.doc) m.doc = m.id; });
@@ -361,13 +361,13 @@
     const abertos = {};
     movs.forEach(m => {
       if (!m.ativo || m.mov !== 'F01') return;
-      const k = m.doc + '|' + m.cod;
-      if (!abertos[k]) abertos[k] = { k, doc: m.doc, cod: m.cod, desc: m.desc, un: m.un, pessoa: m.pessoa, data: m.data, prevista: m.prevista, loc: m.loc, dest: m.dest, aceite: m.aceite, emprestado: 0, q: 0, voltou: 0, baixado: 0 };
+      const k = m.doc + '|' + m.cod + '|' + m.pat;
+      if (!abertos[k]) abertos[k] = { k, doc: m.doc, cod: m.cod, pat: m.pat, desc: m.desc, un: m.un, pessoa: m.pessoa, data: m.data, prevista: m.prevista, loc: m.loc, dest: m.dest, aceite: m.aceite, emprestado: 0, q: 0, voltou: 0, baixado: 0 };
       abertos[k].emprestado += m.q; abertos[k].q += m.q;
     });
     movs.forEach(m => {
       if (!m.ativo || (m.mov !== 'F02' && m.mov !== 'F03')) return;
-      const a = abertos[m.docOrig + '|' + m.cod]; if (!a) return;
+      const a = abertos[m.docOrig + '|' + m.cod + '|' + m.pat]; if (!a) return;
       a.q = Math.round((a.q - m.q) * 1000) / 1000;
       if (m.mov === 'F02') a.voltou += m.q; else a.baixado += m.q;
     });
@@ -377,7 +377,16 @@
       return { num: s['Nº'], criada: s['Criada em'], solicitante: s['Solicitante'], pessoa: s['Retirar por'], dest: s['Destino'], itens, obs: s['Observação'] || '',
         status: s['Status'], aprovador: s['Aprovador'] || '', decidida: s['Decidida em'] || '', motivo: s['Motivo da decisão'] || '', atendPor: s['Atendida por'] || '', atendEm: s['Atendida em'] || '', doc: s['Documento'] || '' };
     }).sort((a, b) => String(b.num).localeCompare(String(a.num)));
-    C = { emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    const emAberto = {}; emprestimos.forEach(e => { if (e.q > 1e-9 && e.pat) emAberto[e.pat] = e; });
+    const unidades = (DB.ferramentas || []).map(u => {
+      const pat = String(u['Patrimônio'] || '').trim().toUpperCase(), e = emAberto[pat];
+      const grav = u['Situação'] || 'Disponível';
+      return { pat, cod: String(u['Código'] || ''), desc: u['Material'] || (mapa[u['Código']] || {}).desc || '', serie: u['Nº de série'] || '', modelo: u['Marca / modelo'] || '',
+        local: String(u['Local'] || '').trim().toUpperCase(), gravada: grav, obs: u['Observação'] || '', motivo: u['Motivo da situação'] || '',
+        sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
+    }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
+    const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
+    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -854,13 +863,13 @@
       (f.estornados || m.ativo) && (!f.de || m.data >= f.de) && (!f.ate || m.data <= f.ate) &&
       (!f.tipo || (f.tipo.length === 1 ? m.mov.startsWith(f.tipo) : m.mov === f.tipo)) && (!f.fam || m.fam === f.fam) &&
       (!f.local || m.loc === f.local || m.locDest === f.local) &&
-      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov].join(' ').toLowerCase().includes(b)));
+      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov, m.pat].join(' ').toLowerCase().includes(b)));
     const cols = [
       { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data), csv: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => '<span class="nota" data-dica="' + esc('Registrado em ' + fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16)) + '">' + esc(r.id) + '</span>' },
       { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' + (r.docOrig ? '<br><span class="nota">ref. ' + esc(r.docOrig) + '</span>' : ''), csv: r => r.doc },
       { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '" data-dica="' + esc(r.movNome) + '">' + esc(r.mov || r.tipo) + '</span> <span class="nota">' + esc(r.movNome) + '</span>', csv: r => r.mov },
-      { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc), csv: r => r.cod + ' - ' + r.desc },
+      { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.pat ? ' <span class="selo maximo">' + esc(r.pat) + '</span>' : ''), csv: r => r.cod + ' - ' + r.desc + (r.pat ? ' [' + r.pat + ']' : '') },
       { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un), csv: r => r.q },
       { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc), csv: r => r.tipo === 'Transferência' ? r.loc + ' -> ' + r.locDest : r.loc },
       { t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt), csv: r => r.vt },
@@ -1080,7 +1089,7 @@
   /** quais materiais cada código aceita */
   function filtroMat(c) {
     if (c === 'S02' || c === 'E04') return m => m.epi;
-    if (c === 'S01') return m => !m.epi;
+    if (c === 'S01') return m => !m.epi && !(C.unidades || []).some(u => u.cod === m.cod);
     if (c === 'F01') return m => ehFerramenta(m.fam);
     return null;
   }
@@ -1306,80 +1315,257 @@
     });
   }
 
-  // ------------------------------------------------------------------ FERRAMENTAS (empréstimo)
+  // ------------------------------------------------------------------ FERRAMENTAS (patrimônio por unidade + empréstimo)
+  const COND_RETORNO = ['Em bom estado', 'Avariada', 'Precisa de manutenção'];
+  const bloqueioAtraso = () => { const v = C.cfg['Bloquear empréstimo com atraso']; return v == null || v === '' ? true : sim(v); };
+  const atrasosDe = pessoa => C.emprestimos.filter(e => e.q > 1e-9 && e.atraso > 0 && String(e.pessoa).trim().toLowerCase() === String(pessoa || '').trim().toLowerCase());
+  const seloUn = u => '<span class="selo ' + ({ 'Disponível': 'ok', 'Emprestada': 'maximo', 'Atrasada': 'zerado', 'Em manutenção': 'repor', 'Baixada': 'inativo' }[u.sit] || '') + '">' + esc(u.sit) + '</span>';
+
   function renderFerramentas() {
     const el = $('#aba-ferramentas');
-    const F = UI.ferr, b = F.busca.trim().toLowerCase();
+    const F = UI.ferr, ed = pode('emprestar');
+    if (!F.vista) F.vista = 'abertos';
+    const U = C.unidades.filter(u => u.sit !== 'Baixada');
     const ab = C.emprestimos.filter(e => e.q > 1e-9);
     const atr = ab.filter(e => e.atraso > 0);
-    const totFer = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
-    const lista = ab.filter(e => !b || [e.doc, e.cod, e.desc, e.pessoa].join(' ').toLowerCase().includes(b));
-    const ed = pode('emprestar');
-    const t = tabela('empr', [
-      { t: 'Documento', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' },
-      { t: 'Ferramenta', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) },
-      { t: 'Com', k: r => r.pessoa, h: r => esc(r.pessoa) + (r.dest ? '<br><span class="nota">' + esc(r.dest) + '</span>' : '') },
-      { t: 'Retirada', k: r => r.data, h: r => fmtD(r.data) },
-      { t: 'Devolver até', k: r => r.prevista, h: r => fmtD(r.prevista) + (r.atraso ? ' <span class="selo zerado">' + r.atraso + ' dia(s) de atraso</span>' : '') },
-      { t: 'Em aberto', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un) + (r.q < r.emprestado ? '<br><span class="nota">de ' + qtd(r.emprestado) + '</span>' : '') },
-      { t: 'Termo', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite) },
-      { t: '', h: r => ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '' }
-    ], lista, { ordem: { c: 4, d: 1 } });
-    el.innerHTML = '<h2 class="secao">Ferramentas · empréstimos</h2>' +
+    const pessoasAtr = [...new Set(atr.map(e => e.pessoa))];
+    const vistas = [['abertos', 'Empréstimos em aberto (' + ab.length + ')'], ['novo', 'Novo empréstimo', 1], ['unidades', 'Unidades / patrimônio (' + U.length + ')']].filter(v => !v[2] || ed);
+    if (!vistas.some(v => v[0] === F.vista)) F.vista = 'abertos';
+    let corpo = '';
+    if (F.vista === 'abertos') {
+      const b = (F.busca || '').trim().toLowerCase();
+      const lista = ab.filter(e => !b || [e.doc, e.cod, e.pat, e.desc, e.pessoa].join(' ').toLowerCase().includes(b));
+      const t = tabela('empr', [
+        { t: 'Patrimônio', k: r => r.pat || r.cod, h: r => '<strong>' + esc(r.pat || r.cod) + '</strong><br><span class="nota">' + esc(r.desc) + '</span>' },
+        { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) },
+        { t: 'Com', k: r => r.pessoa, h: r => esc(r.pessoa) + (r.dest ? '<br><span class="nota">' + esc(r.dest) + '</span>' : '') },
+        { t: 'Retirada', k: r => r.data, h: r => fmtD(r.data) },
+        { t: 'Devolver até', k: r => r.prevista, h: r => fmtD(r.prevista) + (r.atraso ? ' <span class="selo zerado">' + r.atraso + ' dia(s) de atraso</span>' : '') },
+        { t: 'Termo', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite) },
+        { t: '', h: r => ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '' }
+      ], lista, { ordem: { c: 4, d: 1 } });
+      F._t = t;
+      corpo = (pessoasAtr.length ? '<p class="msg erro" style="box-shadow:none">Com devolução atrasada: <strong>' + esc(pessoasAtr.join(', ')) + '</strong>' +
+          (bloqueioAtraso() ? ' — bloqueado(s) para novo empréstimo até devolver' + (pode('liberarAtraso') ? ' (o administrador pode liberar com justificativa).' : '.') : '.') + '</p>' : '') +
+        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="fBusca" placeholder="Patrimônio, ferramenta, pessoa, documento…" value="' + esc(F.busca || '') + '"></div>' +
+        '<button class="btn" type="button" id="fHist">Histórico (F01–F03) em Movimentações</button></div><div id="tEmpr">' + t.html + '</div>';
+    } else if (F.vista === 'novo') {
+      const N = F.novo = F.novo || { itens: [] };
+      const prazo = num(C.cfg['Prazo padrão de empréstimo (dias)']) || 1;
+      const disp = U.filter(u => u.sit === 'Disponível' && !N.itens.includes(u.pat));
+      const avisos = N.pessoa ? atrasosDe(N.pessoa) : [];
+      corpo = '<p class="nota">Saída de ferramenta por unidade (patrimônio). Ela sai do saldo disponível até a devolução (F02) ou a baixa por perda (F03). ' +
+        (bloqueioAtraso() ? 'Quem está com devolução atrasada não retira outra (bloqueio ligado em Configurações).' : 'Bloqueio por atraso desligado em Configurações.') + '</p>' +
+        '<div class="painel"><div class="form-grade">' +
+        '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="nData" max="' + C.hoje + '" value="' + esc(N.data || C.hoje) + '"></div>' +
+        '<div class="campo"><label>Retirado por <span class="obr">*</span></label>' + selPessoas('nPessoa', N.pessoa) + '</div>' +
+        '<div class="campo"><label>Destino / uso</label>' + selDestinos('nDest', N.dest) + '</div>' +
+        '<div class="campo"><label>Devolver até <span class="obr">*</span></label><input type="date" id="nPrev" min="' + C.hoje + '" value="' + esc(N.prev || somaDias(C.hoje, prazo)) + '"></div>' +
+        '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
+        (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
+          (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
+        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '')) + '</option>').join('') + '</datalist>' +
+        '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-0001-01)"></div>' +
+        '<button class="btn" type="button" id="nAdd">Adicionar</button></div>' +
+        '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
+    } else {
+      const b = (F.buscaUn || '').trim().toLowerCase(), fs = F.sitUn || '';
+      const lista = C.unidades.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || [u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ').toLowerCase().includes(b)));
+      const t = tabela('unid', [
+        { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong>' },
+        { t: 'Ferramenta', k: r => r.desc, h: r => esc(r.desc) + (r.modelo || r.serie ? '<br><span class="nota">' + esc([r.modelo, r.serie && 'série ' + r.serie].filter(Boolean).join(' · ')) + '</span>' : '') },
+        { t: 'Situação', k: r => r.sit, h: r => seloUn(r) + (r.sit === 'Em manutenção' || r.sit === 'Baixada' ? '<br><span class="nota">' + esc(r.motivo) + '</span>' : '') },
+        { t: 'Onde está', k: r => r.com || r.local, h: r => r.com ? esc(r.com) + '<br><span class="nota">' + esc(r.doc) + ' · até ' + fmtD(r.prevista) + '</span>' : esc(r.local) },
+        { t: '', h: r => ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
+          (r.sit === 'Disponível' ? '<button class="btn peq" type="button" data-man="' + esc(r.pat) + '">Manutenção</button> <button class="btn peq perigo" type="button" data-bxu="' + esc(r.pat) + '">Baixar</button> ' : '') +
+          '<button class="btn peq" type="button" data-edu="' + esc(r.pat) + '">Editar</button>' : '' }
+      ], lista, { ordem: { c: 0, d: 1 } });
+      F._t = t;
+      const ferMats = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
+      const conf = ferMats.map(m => { const n = C.unidades.filter(u => u.cod === m.cod && u.sit !== 'Baixada').length; const emp = ab.filter(e => e.cod === m.cod).reduce((s, e) => s + e.q, 0); return { m, n, total: Math.round(m.saldo + emp) }; }).filter(x => x.n > 0 && x.n !== x.total);
+      corpo = (ed ? '<details class="painel"' + (F.abrirCad ? ' open' : '') + '><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Cadastrar unidades (gera os códigos de patrimônio)</summary><div class="form-grade" style="margin-top:12px">' +
+          '<div class="campo largo"><label>Ferramenta (material) <span class="obr">*</span></label><select id="uMat"><option value="">Selecione…</option>' + ferMats.map(m => '<option value="' + esc(m.cod) + '">' + esc(m.cod + ' — ' + m.desc + ' · saldo ' + qtd(m.saldo)) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Quantidade de unidades <span class="obr">*</span></label><input type="number" id="uQ" min="1" max="200" step="1" value="1"></div>' +
+          '<div class="campo"><label>Local</label>' + selLocal('uLoc', '', { soAtivos: true }) + '</div>' +
+          '<div class="campo"><label>Marca / modelo</label><input type="text" id="uMod"></div>' +
+          '<div class="campo"><label>Nº de série <span class="nota">(se for 1 unidade)</span></label><input type="text" id="uSer"></div>' +
+          '<div class="campo largo"><label>Observação</label><input type="text" id="uObs"></div>' +
+          '<label class="check"><input type="checkbox" id="uEnt"> Dar entrada no estoque (E02) destas unidades</label>' +
+          '<div class="campo"><label>Valor unitário (R$) <span class="nota">(com entrada)</span></label><input type="number" id="uVu" min="0" step="0.01"></div></div>' +
+          '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O código é o do material + número: FEM-0001-01, FEM-0001-02…</p>' +
+          '<div class="rodape-form"><button class="btn prim" type="button" id="uGerar">Gerar patrimônios</button></div></details>' : '') +
+        (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
+        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ferramenta, modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
+        '<div class="campo"><label>Situação</label><select id="uSit"><option value="">Ativas</option>' + ['Disponível', 'Emprestada', 'Atrasada', 'Em manutenção', 'Baixada'].map(s => '<option' + (s === fs ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
+        '<button class="btn" type="button" id="uEtiq">Imprimir etiquetas (' + lista.length + ')</button></div><div id="tUnid">' + t.html + '</div>';
+    }
+    const n = s => C.unidades.filter(u => u.sit === s).length;
+    el.innerHTML = '<h2 class="secao">Ferramentas · patrimônio e empréstimos</h2>' +
       '<div class="kpis" style="margin-top:0">' +
-      kpi('Ferramentas cadastradas', String(totFer.length), 'famílias que começam com "Ferrament"') +
-      kpi('Emprestadas agora', qtd(ab.reduce((s, e) => s + e.q, 0)), ab.length + ' ' + (ab.length === 1 ? 'item em aberto' : 'itens em aberto')) +
-      kpi('Devolução atrasada', String(atr.length), atr.length ? 'cobre a devolução' : 'nenhuma em atraso', atr.length ? 'alerta' : '') +
-      '</div>' +
-      '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="fBusca" placeholder="Documento, ferramenta, pessoa…" value="' + esc(F.busca) + '"></div>' +
-      '<button class="btn" type="button" id="fHist">Ver histórico (F01–F03) em Movimentações</button></div>' +
-      '<h3>Empréstimos em aberto</h3><div id="tEmpr">' + t.html + '</div>' +
-      (ed ? '<div id="lancFerr" style="margin-top:26px"></div>' : '');
-    ligarTabela($('#tEmpr'), t);
-    const busca = $('#fBusca');
-    busca.oninput = () => { F.busca = busca.value; const pos = busca.selectionStart; renderFerramentas(); const nb = $('#fBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
-    $('#fHist').onclick = () => { UI.mov = Object.assign(UI.mov, { tipo: 'F', busca: '', preset: 'tudo' }); irPara('movimentacoes'); };
+      kpi('Unidades ativas', String(U.length), C.unidades.length - U.length ? (C.unidades.length - U.length) + ' baixada(s)' : 'por patrimônio') +
+      kpi('Disponíveis', String(n('Disponível')), 'para emprestar') +
+      kpi('Emprestadas', String(n('Emprestada') + n('Atrasada')), ab.length + ' em aberto') +
+      kpi('Atrasadas', String(atr.length), pessoasAtr.length ? pessoasAtr.length + ' pessoa(s)' : 'nenhuma', atr.length ? 'alerta' : '') +
+      kpi('Em manutenção', String(n('Em manutenção')), 'bloqueadas até liberar', n('Em manutenção') ? 'aviso' : '') +
+      '</div><div class="sub-abas">' + vistas.map(v => '<button type="button" data-fv="' + v[0] + '" class="' + (v[0] === F.vista ? 'ativa' : '') + '">' + esc(v[1]) + '</button>').join('') + '</div>' + corpo;
+    $$('[data-fv]', el).forEach(b => b.onclick = () => { guardaNovo(); F.vista = b.dataset.fv; renderFerramentas(); });
+    if (F._t && $('#tEmpr')) ligarTabela($('#tEmpr'), F._t);
+    if (F._t && $('#tUnid')) ligarTabela($('#tUnid'), F._t);
+    const busca = (id, campo) => { const x = $('#' + id); if (!x) return; x.oninput = () => { F[campo] = x.value; const pos = x.selectionStart; renderFerramentas(); const nb = $('#' + id); nb.focus(); nb.setSelectionRange(pos, pos); }; };
+    busca('fBusca', 'busca'); busca('uBusca', 'buscaUn');
+    if ($('#uSit')) $('#uSit').onchange = e => { F.sitUn = e.target.value; renderFerramentas(); };
+    if ($('#fHist')) $('#fHist').onclick = () => { UI.mov = Object.assign(UI.mov, { tipo: 'F', busca: '', preset: 'tudo' }); irPara('movimentacoes'); };
+    if ($('#uEtiq')) $('#uEtiq').onclick = () => imprimirEtiquetas(F._t.todas);
     $$('[data-assin]', el).forEach(bt => bt.onclick = () => verAssinatura(bt.dataset.assin));
+    ligarNovoEmprestimo();
+    ligarUnidades();
+    ligarDevolucao(el);
+  }
+
+  function guardaNovo() {
+    const N = UI.ferr.novo; if (!N || !$('#nData')) return;
+    N.data = $('#nData').value; N.pessoa = $('#nPessoa').value; N.dest = $('#nDest').value; N.prev = $('#nPrev').value; N.obs = $('#nObs').value;
+  }
+  function ligarNovoEmprestimo() {
+    if (!$('#nGravar')) return;
+    const N = UI.ferr.novo;
+    $('#nPessoa').onchange = () => { guardaNovo(); renderFerramentas(); };
+    const add = () => {
+      const p = String($('#nUn').value || '').split(' — ')[0].trim().toUpperCase();
+      const u = C.mapaUn[p];
+      if (!u) { toast('Escolha uma ferramenta da lista (patrimônio).', 'erro'); return; }
+      if (u.sit !== 'Disponível') { toast(p + ' está ' + u.sit.toLowerCase() + '.', 'erro'); return; }
+      guardaNovo(); N.itens.push(p); renderFerramentas(); $('#nUn').focus();
+    };
+    $('#nAdd').onclick = add; $('#nUn').onkeydown = e => { if (e.key === 'Enter') add(); };
+    $$('[data-nrm]').forEach(b => b.onclick = () => { guardaNovo(); N.itens.splice(+b.dataset.nrm, 1); renderFerramentas(); });
+    $('#nLimpar').onclick = () => { UI.ferr.novo = { itens: [] }; renderFerramentas(); };
+    $('#nGravar').onclick = async e => {
+      guardaNovo();
+      if (!N.data || !N.pessoa || !N.prev || !N.itens.length) { toast('Preencha data, quem retira, devolver até e pelo menos uma ferramenta.', 'erro'); return; }
+      const dados = { mov: 'F01', tipo: 'Empréstimo', data: N.data, pessoa: N.pessoa, destino: N.dest || '', prevista: N.prev, observacao: N.obs || '',
+        itens: N.itens.map(p => ({ codigo: C.mapaUn[p].cod, patrimonio: p, quantidade: 1, local: C.mapaUn[p].local })) };
+      const atr = atrasosDe(N.pessoa);
+      if (atr.length && bloqueioAtraso()) {
+        if (!pode('liberarAtraso')) { toast(N.pessoa + ' está com devolução atrasada. Novo empréstimo bloqueado até devolver (ou liberação do administrador).', 'erro'); return; }
+        const just = await new Promise(res => {
+          abrirModal('Liberar empréstimo com atraso', '<p><strong>' + esc(N.pessoa) + '</strong> está com: ' + esc(atr.map(x => (x.pat || x.cod) + ' (' + x.doc + ', ' + x.atraso + ' dia(s) de atraso)').join(', ')) + '.</p>' +
+            '<div class="campo"><label>Justificativa da liberação <span class="obr">*</span></label><textarea id="ljJust"></textarea></div><p class="nota">Fica registrada no empréstimo, com o seu nome.</p>' +
+            '<div class="rodape-form"><button class="btn" type="button" id="ljCanc">Cancelar</button><button class="btn prim" type="button" id="ljOk">Liberar e continuar</button></div>', 'peq');
+          $('#ljCanc').onclick = () => { fecharModal(); res(null); };
+          $('#ljOk').onclick = () => { const v = $('#ljJust').value.trim(); if (!v) { toast('Informe a justificativa.', 'erro'); return; } fecharModal(); res(v); };
+        });
+        if (!just) return;
+        dados.liberarAtraso = true; dados.justificativaLiberacao = just;
+      }
+      if (sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas'])) {
+        const ass = await coletarAssinatura(N.pessoa, dados.itens, N.data, '', textoTermo(N.pessoa, dados.itens, N.data, N.prev));
+        if (!ass) return;
+        dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
+      }
+      const r = await gravar('movimentar', dados, e.target, r => 'Empréstimo ' + r.documento + ' registrado: ' + dados.itens.map(i => i.patrimonio).join(', ') + '.');
+      if (r) { UI.ferr.novo = { itens: [], data: N.data }; UI.ferr.vista = 'abertos'; if (UI.aba === 'ferramentas') renderFerramentas(); }
+    };
+  }
+  function ligarUnidades() {
+    const achar = p => C.mapaUn[p];
+    if ($('#uGerar')) $('#uGerar').onclick = async e => {
+      const d = { codigo: $('#uMat').value, quantidade: num($('#uQ').value), local: $('#uLoc').value, modelo: $('#uMod').value.trim(), serie: $('#uSer').value.trim(),
+        observacao: $('#uObs').value.trim(), darEntrada: $('#uEnt').checked, valorUnitario: num($('#uVu').value) };
+      if (!d.codigo || !(d.quantidade >= 1)) { toast('Escolha a ferramenta e a quantidade.', 'erro'); return; }
+      UI.ferr.abrirCad = true;
+      await gravar('salvarFerramenta', d, e.target, r => 'Patrimônio(s) gerado(s): ' + r.patrimonios.join(', ') + (r.documento ? ' · entrada ' + r.documento : '') + '.');
+    };
+    const situacao = (p, sit, titulo, texto, rotulo) => {
+      abrirModal(titulo + ' · ' + p, '<p><strong>' + esc(p) + '</strong> ' + esc(achar(p).desc) + '</p><p class="nota">' + texto + '</p>' +
+        '<div class="campo"><label>Motivo <span class="obr">*</span></label><textarea id="suJust"></textarea></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="suCanc">Cancelar</button><button class="btn ' + (sit === 'Baixada' ? 'perigo' : 'prim') + '" type="button" id="suOk">' + rotulo + '</button></div>', 'peq');
+      $('#suCanc').onclick = fecharModal;
+      $('#suOk').onclick = async ev => {
+        const j = $('#suJust').value.trim(); if (!j) { toast('Informe o motivo.', 'erro'); return; }
+        const r = await gravar('situacaoFerramenta', { patrimonio: p, situacao: sit, justificativa: j }, ev.target, p + ': ' + (sit === 'Baixada' ? 'baixada (sucata D01).' : sit === 'Disponível' ? 'liberada para empréstimo.' : 'em manutenção.'));
+        if (r) fecharModal();
+      };
+    };
+    $$('[data-lib]').forEach(b => b.onclick = () => situacao(b.dataset.lib, 'Disponível', 'Liberar unidade', 'A unidade volta a ficar disponível para empréstimo.', 'Liberar'));
+    $$('[data-man]').forEach(b => b.onclick = () => situacao(b.dataset.man, 'Em manutenção', 'Enviar para manutenção', 'A unidade fica bloqueada para empréstimo até alguém liberar.', 'Confirmar'));
+    $$('[data-bxu]').forEach(b => b.onclick = () => situacao(b.dataset.bxu, 'Baixada', 'Baixar unidade', 'A unidade sai do estoque como sucata/descarte (D01) e deixa de ser emprestável. Para desfazer, estorne o documento DS.', 'Baixar'));
+    $$('[data-edu]').forEach(b => b.onclick = () => {
+      const u = achar(b.dataset.edu);
+      abrirModal('Editar ' + u.pat, '<div class="form-grade"><div class="campo"><label>Marca / modelo</label><input type="text" id="edMod" value="' + esc(u.modelo) + '"></div>' +
+        '<div class="campo"><label>Nº de série</label><input type="text" id="edSer" value="' + esc(u.serie) + '"></div><div class="campo largo"><label>Observação</label><input type="text" id="edObs" value="' + esc(u.obs) + '"></div></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="edCanc">Cancelar</button><button class="btn prim" type="button" id="edOk">Salvar</button></div>', 'peq');
+      $('#edCanc').onclick = fecharModal;
+      $('#edOk').onclick = async ev => { const r = await gravar('salvarFerramenta', { patrimonio: u.pat, modelo: $('#edMod').value.trim(), serie: $('#edSer').value.trim(), observacao: $('#edObs').value.trim() }, ev.target, u.pat + ' atualizado.'); if (r) fecharModal(); };
+    });
+  }
+  function ligarDevolucao(el) {
     const achar = k => C.emprestimos.find(e => e.k === k);
     $$('[data-dev]', el).forEach(bt => bt.onclick = () => {
       const e = achar(bt.dataset.dev);
-      abrirModal('Devolução de empréstimo · ' + e.doc, '<p><strong>' + esc(e.cod + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · em aberto ' + qtd(e.q) + ' ' + esc(e.un) + '</p>' +
+      abrirModal('Devolução · ' + (e.pat || e.cod), '<p><strong>' + esc((e.pat || e.cod) + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · ' + esc(e.doc) + '</p>' +
         '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="dvData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
-        '<div class="campo"><label>Quantidade devolvida</label><input type="number" id="dvQ" min="0" max="' + e.q + '" step="any" value="' + e.q + '"></div>' +
         '<div class="campo"><label>Volta para o local</label>' + selLocal('dvLoc', e.loc, { soAtivos: true }) + '</div>' +
-        '<div class="campo"><label>Condição</label><select id="dvCond">' + ['Em bom estado', 'Avariada', 'Precisa de manutenção'].map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Condição</label><select id="dvCond">' + COND_RETORNO.map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="dvObs"></div></div>' +
-        '<p class="nota">Grava F02 com referência a ' + esc(e.doc) + '. Se a ferramenta não tiver conserto, depois lance o descarte (D01) em Sucata/descarte.</p>' +
-        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução</button></div>', 'peq');
+        '<p class="nota">Avariada ou precisando de manutenção: a unidade fica <strong>Em manutenção</strong> e só volta a ser emprestada depois de liberada (aba Unidades).</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução (F02)</button></div>', 'peq');
       $('#dvCanc').onclick = fecharModal;
       $('#dvOk').onclick = async ev => {
-        const q = num($('#dvQ').value), loc = $('#dvLoc').value;
-        if (!(q > 0) || q > e.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(e.q) + '.', 'erro'); return; }
-        if (!loc) { toast('Escolha o local.', 'erro'); return; }
+        if (!$('#dvLoc').value) { toast('Escolha o local.', 'erro'); return; }
         const r = await gravar('movimentar', { mov: 'F02', data: $('#dvData').value, docOrigem: e.doc, pessoa: e.pessoa, motivo: $('#dvCond').value, observacao: $('#dvObs').value.trim(),
-          itens: [{ codigo: e.cod, quantidade: q, local: loc }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.');
+          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q, local: $('#dvLoc').value }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.');
         if (r) fecharModal();
       };
     });
     $$('[data-bx]', el).forEach(bt => bt.onclick = () => {
       const e = achar(bt.dataset.bx);
-      abrirModal('Baixa de ferramenta emprestada · ' + e.doc, '<p><strong>' + esc(e.cod + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · em aberto ' + qtd(e.q) + ' ' + esc(e.un) + '</p>' +
-        '<p class="nota">Use quando a ferramenta não vai voltar (perda, extravio, quebra em uso). Encerra o empréstimo sem devolver ao estoque (F03).</p>' +
+      abrirModal('Baixa de ferramenta emprestada · ' + (e.pat || e.cod), '<p><strong>' + esc((e.pat || e.cod) + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · ' + esc(e.doc) + '</p>' +
+        '<p class="nota">Use quando a ferramenta não vai voltar (perda, extravio, quebra em uso). Encerra o empréstimo sem devolver ao estoque (F03) e a unidade fica baixada.</p>' +
         '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="bxData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
-        '<div class="campo"><label>Quantidade</label><input type="number" id="bxQ" min="0" max="' + e.q + '" step="any" value="' + e.q + '"></div>' +
         '<div class="campo largo"><label>Motivo <span class="obr">*</span></label><input type="text" id="bxMot" placeholder="Ex.: extraviada na área do descoque"></div></div>' +
-        '<div class="rodape-form"><button class="btn" type="button" id="bxCanc">Cancelar</button><button class="btn perigo" type="button" id="bxOk">Registrar baixa</button></div>', 'peq');
+        '<div class="rodape-form"><button class="btn" type="button" id="bxCanc">Cancelar</button><button class="btn perigo" type="button" id="bxOk">Registrar baixa (F03)</button></div>', 'peq');
       $('#bxCanc').onclick = fecharModal;
       $('#bxOk').onclick = async ev => {
-        const q = num($('#bxQ').value), mot = $('#bxMot').value.trim();
-        if (!(q > 0) || q > e.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(e.q) + '.', 'erro'); return; }
+        const mot = $('#bxMot').value.trim();
         if (!mot) { toast('Informe o motivo.', 'erro'); return; }
         const r = await gravar('movimentar', { mov: 'F03', data: $('#bxData').value, docOrigem: e.doc, pessoa: e.pessoa, justificativa: mot,
-          itens: [{ codigo: e.cod, quantidade: q }] }, ev.target, r => 'Baixa ' + r.documento + ' registrada.');
+          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q }] }, ev.target, r => 'Baixa ' + r.documento + ' registrada.');
         if (r) fecharModal();
       };
     });
-    if (ed) renderLancar('ferramentas', $('#lancFerr'));
+  }
+
+  // etiquetas de patrimônio com código de barras Code 39 (lido por qualquer leitor)
+  const C39 = { '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn', '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn', '9': 'nnwwnnwnn',
+    A: 'wnnnnwnnw', B: 'nnwnnwnnw', C: 'wnwnnwnnn', D: 'nnnnwwnnw', E: 'wnnnwwnnn', F: 'nnwnwwnnn', G: 'nnnnnwwnw', H: 'wnnnnwwnn', I: 'nnwnnwwnn', J: 'nnnnwwwnn',
+    K: 'wnnnnnnww', L: 'nnwnnnnww', M: 'wnwnnnnwn', N: 'nnnnwnnww', O: 'wnnnwnnwn', P: 'nnwnwnnwn', Q: 'nnnnnnwww', R: 'wnnnnnwwn', S: 'nnwnnnwwn', T: 'nnnnwnwwn',
+    U: 'wwnnnnnnw', V: 'nwwnnnnnw', W: 'wwwnnnnnn', X: 'nwnnwnnnw', Y: 'wwnnwnnnn', Z: 'nwwnwnnnn', '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '*': 'nwnnwnwnn' };
+  function code39(txt) {
+    const s = '*' + String(txt).toUpperCase().replace(/[^0-9A-Z\-. ]/g, '') + '*';
+    let x = 0, barras = '';
+    const n = 2, w = 5;
+    for (const ch of s) {
+      const p = C39[ch];
+      for (let i = 0; i < 9; i++) { const l = p[i] === 'w' ? w : n; if (i % 2 === 0) barras += '<rect x="' + x + '" y="0" width="' + l + '" height="60"/>'; x += l; }
+      x += n;
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + x + ' 60" preserveAspectRatio="none" style="width:100%;height:16mm">' + barras + '</svg>';
+  }
+  function imprimirEtiquetas(lista) {
+    if (!lista.length) { toast('Nenhuma unidade no filtro.', 'erro'); return; }
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const logo = new URL('assets/tpc-logo-branco.png', location.href).href;
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de patrimônio · TPC</title><style>' +
+      '@page{size:A4;margin:8mm}body{font-family:Raleway,Arial,sans-serif;margin:0;color:#1d1d1b}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}' +
+      '.e{border:1px solid #0047bb;height:38mm;display:flex;flex-direction:column;break-inside:avoid;overflow:hidden}.t{background:#0047bb;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:1.5mm 2.5mm;border-bottom:1.2mm solid #80e0a7}' +
+      '.t img{height:5mm}.t span{font-size:7pt;font-weight:700;letter-spacing:.06em}.c{padding:1.5mm 2.5mm 0;font-size:15pt;font-weight:800;color:#0047bb;letter-spacing:.03em}.d{padding:0 2.5mm;font-size:7pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.b{padding:1mm 2.5mm 0}p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + lista.length + ' etiqueta(s). Imprima em A4 (100%, sem ajustar à página) e cole na ferramenta.</p><div class="g">' +
+      lista.map(u => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>PATRIMÔNIO · ALMOXARIFADO</span></div><div class="c">' + esc(u.pat) + '</div><div class="d">' + esc(u.desc) + '</div><div class="b">' + code39(u.pat) + '</div></div>').join('') +
+      '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
   }
 
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
@@ -1942,7 +2128,7 @@
   const ROT_PERM = {
     consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais', descartar: 'Descartar material (sucata/lixo)',
     ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Entregas históricas de EPI (H01)', carga: 'Carga inicial (E05)',
-    emprestar: 'Emprestar e receber ferramentas (F01–F03)', solicitar: 'Pedir material (requisição com aprovação)', aprovar: 'Aprovar requisições',
+    emprestar: 'Emprestar e receber ferramentas (F01–F03) e cadastrar patrimônios', liberarAtraso: 'Liberar empréstimo para quem está com atraso', solicitar: 'Pedir material (requisição com aprovação)', aprovar: 'Aprovar requisições',
     pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar destinos', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
     alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
   };
@@ -2014,11 +2200,12 @@
         ['Alerta de validade (dias)', 'number', 'Lotes que vencem dentro deste prazo entram no alerta'],
         ['Requisição exige aprovação', 'simnao', 'Sim = a requisição (S01) vira solicitação: alguém pede, o aprovador aprova e o almoxarifado atende. Não = o almoxarifado lança direto.'],
         ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
-        ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta']
+        ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
+        ['Bloquear empréstimo com atraso', 'simnao', 'Sim = quem está com ferramenta atrasada não retira outra até devolver; o administrador pode liberar com justificativa']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
-        (c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + ((sim(C.cfg[c[0]]) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
+        (c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
           : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
         '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
         '</div><div class="rodape-form"><button class="btn prim" type="button" id="aSalvar">Salvar configurações</button></div></div>';

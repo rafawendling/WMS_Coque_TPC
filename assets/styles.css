@@ -249,3 +249,4 @@ nav.abas button { white-space: nowrap; }
 .tipos button strong { font-weight: 800; }
 nav.abas button { padding: 14px 7px 12px; }
 nav.abas .grupo-nav { padding-left: 10px; margin-left: 4px; }
+.kpi.aviso .val { color: var(--amber); }

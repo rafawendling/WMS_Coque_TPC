@@ -40,10 +40,12 @@
   }
   function emprestimos() {
     const ab = {};
-    DB.movimentacoes.forEach(m => { if (m['Status'] !== 'Estornado' && m['Cód. mov.'] === 'F01') { const k = m['Documento'] + '|' + m['Código']; ab[k] = ab[k] || { q: 0, pessoa: m['Entregue a / Devolvido por'], local: m['Local'] }; ab[k].q = arr(ab[k].q + m['Quantidade']); } });
-    DB.movimentacoes.forEach(m => { if (m['Status'] !== 'Estornado' && ['F02', 'F03'].includes(m['Cód. mov.'])) { const a = ab[m['Doc. origem'] + '|' + m['Código']]; if (a) a.q = arr(a.q - m['Quantidade']); } });
+    DB.movimentacoes.forEach(m => { if (m['Status'] !== 'Estornado' && m['Cód. mov.'] === 'F01') { const k = m['Documento'] + '|' + m['Código'] + '|' + (m['Patrimônio'] || ''); ab[k] = ab[k] || { q: 0, doc: m['Documento'], pat: m['Patrimônio'] || '', cod: m['Código'], pessoa: m['Entregue a / Devolvido por'], local: m['Local'], prevista: m['Devolução prevista'] }; ab[k].q = arr(ab[k].q + m['Quantidade']); } });
+    DB.movimentacoes.forEach(m => { if (m['Status'] !== 'Estornado' && ['F02', 'F03'].includes(m['Cód. mov.'])) { const a = ab[m['Doc. origem'] + '|' + m['Código'] + '|' + (m['Patrimônio'] || '')]; if (a) a.q = arr(a.q - m['Quantidade']); } });
     return ab;
   }
+  function unidade(p) { return DB.ferramentas.find(u => u['Patrimônio'] === String(p || '').toUpperCase()); }
+  function emprestimoDe(p) { const ab = emprestimos(); return Object.values(ab).find(e => e.q > 1e-9 && e.pat === p) || null; }
   const ehEPI = f => /^EPI\b/i.test(String(f || ''));
   const TIPOS = Object.keys(SINAL);
   const arr = n => Math.round(n * 1000) / 1000;
@@ -51,7 +53,7 @@
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
   const PERFIS = {
-    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga', 'emprestar', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
+    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga', 'emprestar', 'liberarAtraso', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
     'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas'],
     'Inventário': ['consultar', 'inventario', 'ajuste', 'transferir', 'descartar'],
     'Aprovador': ['consultar', 'solicitar', 'aprovar'],
@@ -98,8 +100,32 @@
       if ((c === 'S02' || c === 'E04') && mats.some(m => !ehEPI(m['Família']))) err(c + ' aceita somente materiais de famílias de EPI.');
       if (c === 'E04') (g.itens || []).forEach(it => { it.local = 'HIGIENIZACAO'; });
       if (['F01', 'F02', 'F03'].includes(c) && mats.some(m => !ehFer(m['Família']))) err('Empréstimo é só para materiais de famílias de ferramentas.');
+      const comPatr = new Set(DB.ferramentas.map(u => u['Código']));
+      if (['F01', 'F02', 'F03', 'D01', 'T01', 'S01'].includes(c)) (g.itens || []).forEach(it => {
+        const pat = String(it.patrimonio || '').toUpperCase(); it.patrimonio = pat;
+        if (!pat) { if (comPatr.has(it.codigo)) err(it.codigo + ' é controlado por patrimônio: informe a unidade.'); else if (['F01', 'F02', 'F03'].includes(c)) err('Cadastre as unidades (patrimônio) de ' + it.codigo + ' antes de emprestar.'); return; }
+        const u = unidade(pat);
+        if (!u) { err('Patrimônio não cadastrado: ' + pat); return; }
+        it.codigo = u['Código']; it.quantidade = 1;
+        if (u['Situação'] === 'Baixada') err(pat + ' está baixada.');
+        if (['F01', 'D01', 'T01'].includes(c)) {
+          const e = emprestimoDe(pat); if (e) err(pat + ' está emprestada (' + e.doc + ' com ' + e.pessoa + ').');
+          if (c === 'F01' && u['Situação'] === 'Em manutenção') err(pat + ' está em manutenção. Libere a unidade antes de emprestar.');
+          if (!it.local) it.local = u['Local'];
+        }
+      });
       if (c === 'F01') {
         if (!g.pessoa) err('Informe quem retirou a ferramenta.');
+        if (DB.config['Bloquear empréstimo com atraso'] === 'Sim') {
+          const atr = Object.values(emprestimos()).filter(e => e.q > 1e-9 && e.prevista && e.prevista < g.data && e.pessoa === g.pessoa);
+          if (atr.length) {
+            const lista = atr.map(e => (e.pat || e.cod) + ' (' + e.doc + ')').join(', ');
+            if (!g.liberarAtraso) err(g.pessoa + ' tem ferramenta com devolução atrasada: ' + lista + '. Devolva antes ou peça a liberação do administrador.');
+            else if (eu.permissoes && !eu.permissoes.includes('liberarAtraso')) err('Só o administrador libera empréstimo para quem está com atraso.');
+            else if (!g.justificativaLiberacao) err('Informe a justificativa da liberação.');
+            else g.observacao = (g.observacao ? g.observacao + ' | ' : '') + 'Liberado com atraso (' + lista + ') por ' + eu.nome + ': ' + g.justificativaLiberacao;
+          }
+        }
         if (!g.prevista) err('Informe a data prevista de devolução.'); else if (g.prevista < g.data) err('A devolução prevista não pode ser antes da data do empréstimo.');
         if (DB.config['Assinatura no empréstimo de ferramentas'] === 'Sim' && !g.assinatura && !g.aceite) err('O empréstimo exige a assinatura do termo de responsabilidade.');
       }
@@ -108,7 +134,7 @@
         if (!g.docOrigem) err('Informe o documento do empréstimo.');
         if (c === 'F03' && !String(g.justificativa || '').trim()) err('A baixa (F03) exige o motivo.');
         (g.itens || []).forEach(it => {
-          const a = ab[g.docOrigem + '|' + it.codigo];
+          const a = ab[g.docOrigem + '|' + it.codigo + '|' + (it.patrimonio || '')];
           if (!a || a.q <= 1e-9) { err('Não há empréstimo em aberto de ' + it.codigo + ' no ' + g.docOrigem + '.'); return; }
           if (it.quantidade > a.q + 1e-9) err('Quantidade maior que a emprestada em aberto (' + a.q + ').');
           if (!g.pessoa) g.pessoa = a.pessoa;
@@ -184,8 +210,14 @@
         'Fornecedor': d.fornecedor || '', 'Requisição / Pedido': d.requisicao || '', 'Lote': i.lote || '', 'Validade': i.validade || '',
         'Justificativa': d.justificativa || '', 'Observação': d.observacao || '', 'Status': 'Ativo', 'Inventário': d.inventario || '',
         'Local': i.local || '', 'Local destino': i.localDestino || '', 'CA': i.ca || '', 'Motivo': d.motivo || '', 'Aceite': d._aceite || d.aceite || '',
-        'Cód. mov.': d.mov, 'Movimento': MOV[d.mov][0], 'Documento': d._doc, 'Doc. origem': d.docOrigem || '', 'Devolução prevista': d.mov === 'F01' ? d.prevista : ''
+        'Cód. mov.': d.mov, 'Movimento': MOV[d.mov][0], 'Documento': d._doc, 'Doc. origem': d.docOrigem || '', 'Devolução prevista': d.mov === 'F01' ? d.prevista : '', 'Patrimônio': i.patrimonio || ''
       });
+      const u = i.patrimonio && unidade(i.patrimonio);
+      if (u) {
+        if (d.mov === 'F02') { u['Local'] = i.local; if (/avariad|manuten/i.test(d.motivo || '')) Object.assign(u, { 'Situação': 'Em manutenção', 'Motivo da situação': 'Devolvida ' + d.motivo.toLowerCase() + ' (' + d._doc + ')' }); }
+        if (d.mov === 'F03' || d.mov === 'D01') Object.assign(u, { 'Situação': 'Baixada', 'Motivo da situação': d._doc + ': ' + (d.justificativa || '') });
+        if (d.mov === 'T01') u['Local'] = i.localDestino;
+      }
       if (d.tipo === 'Transferência' && i.atualizarPadrao) mat['Local'] = i.localDestino;
     }));
     ids.documentos = grupos.map(d => d._doc);
@@ -230,7 +262,35 @@
           'Responsável': eu.nome, 'Justificativa': d.justificativa, 'Observação': 'Estorno de ' + m['ID'] + ' (' + m['Cód. mov.'] + ')', 'Aceite': '',
           'Cód. mov.': 'X01', 'Movimento': 'Estorno', 'Documento': docEst, 'Doc. origem': m['Documento'] }));
       });
+      alvos.forEach(m => { const u = m['Patrimônio'] && unidade(m['Patrimônio']); if (u && ['F03', 'D01'].includes(m['Cód. mov.'])) Object.assign(u, { 'Situação': 'Disponível', 'Motivo da situação': 'Baixa estornada (' + docEst + ')' }); });
       return { ok: true, documento: docEst };
+    },
+    salvarFerramenta(d, eu) {
+      if (d.patrimonio) { Object.assign(unidade(d.patrimonio), { 'Nº de série': d.serie, 'Marca / modelo': d.modelo, 'Observação': d.observacao }); return { ok: true, patrimonios: [d.patrimonio] }; }
+      const mat = DB.materiais.find(m => m['Código'] === d.codigo);
+      if (!mat || !ehFer(mat['Família'])) erro('Só materiais de famílias de ferramentas têm patrimônio.');
+      const n = Math.round(Number(d.quantidade)); if (!(n >= 1 && n <= 200)) erro('Quantidade de unidades entre 1 e 200.');
+      const ex = DB.ferramentas.filter(u => u['Código'] === d.codigo);
+      if (!d.darEntrada) {
+        const s = (estado()[d.codigo] || { saldo: 0 }).saldo, emp = Object.values(emprestimos()).filter(e => e.cod === d.codigo).reduce((a, e) => a + e.q, 0);
+        const livre = Math.round(s + emp - ex.filter(u => u['Situação'] !== 'Baixada').length);
+        if (n > livre) erro('O estoque de ' + d.codigo + ' comporta mais ' + Math.max(livre, 0) + ' unidade(s). Marque "dar entrada" para lançar as novas unidades no estoque.');
+      }
+      let max = 0; ex.forEach(u => { max = Math.max(max, +u['Patrimônio'].split('-').pop() || 0); });
+      const local = d.local || mat['Local'], novos = [];
+      for (let i = 1; i <= n; i++) { const p = d.codigo + '-' + String(max + i).padStart(max + n > 99 ? 3 : 2, '0'); novos.push(p); DB.ferramentas.push({ 'Patrimônio': p, 'Código': d.codigo, 'Material': mat['Descrição'], 'Nº de série': n === 1 ? d.serie || '' : '', 'Marca / modelo': d.modelo || '', 'Local': local, 'Situação': 'Disponível', 'Observação': d.observacao || '', 'Motivo da situação': '' }); }
+      let doc = '';
+      if (d.darEntrada) doc = movimentar({ mov: 'E02', data: ds(new Date()), fornecedor: 'Cadastro de patrimônio', itens: [{ codigo: d.codigo, quantidade: n, valorUnitario: Number(d.valorUnitario) || 0, local }] }, eu).documento;
+      return { ok: true, patrimonios: novos, documento: doc };
+    },
+    situacaoFerramenta(d, eu) {
+      const u = unidade(d.patrimonio); if (!u) erro('Patrimônio não encontrado.');
+      if (u['Situação'] === 'Baixada') erro('Unidade já baixada.');
+      if (emprestimoDe(u['Patrimônio'])) erro('A unidade está emprestada. Registre a devolução antes.');
+      if (!d.justificativa) erro('Informe o motivo.');
+      if (d.situacao === 'Baixada') return { ok: true, documento: movimentar({ mov: 'D01', data: ds(new Date()), justificativa: d.justificativa, itens: [{ codigo: u['Código'], patrimonio: u['Patrimônio'], quantidade: 1, local: u['Local'] }] }, eu).documento };
+      Object.assign(u, { 'Situação': d.situacao, 'Motivo da situação': d.justificativa });
+      return { ok: true };
     },
     solicitar(d, eu) {
       if (DB.config['Requisição exige aprovação'] !== 'Sim') erro('A aprovação de requisição está desligada.');
@@ -373,7 +433,7 @@
     DB = {
       ok: true, geradoEm: hoje + 'T08:00:00',
       config: { 'Nome da operação': 'TPC · REFAP — Almoxarifado (demonstração)', 'Dias sem saída para item parado': 90, 'Janela do consumo médio (dias)': 90, 'Alerta de validade (dias)': 30, 'Prazo de reposição padrão (dias)': 15, 'Endereço do site': '',
-        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim' },
+        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim' },
       usuarios: [['admin', 'Carlos Almeida', 'carlos.almeida@exemplo.com', 'Administrador'], ['almox', 'Fernanda Rocha', 'fernanda.rocha@exemplo.com', 'Entrada e saída'], ['inventario', 'Marcos Vieira', '', 'Inventário'], ['consulta', 'Juliana Prado', 'juliana.prado@exemplo.com', 'Consulta'], ['aprovador', 'Paulo Mendes', '', 'Aprovador'], ['solicitante', 'Ana Lima', '', 'Solicitante']]
         .map(u => ({ 'Usuário': u[0], 'Nome': u[1], 'E-mail': u[2], 'Perfil': u[3], 'Ativo': 'Sim', 'Trocar senha': 'Não', senha: 'tpc123', 'Criado em': '', 'Último acesso': '' })),
       destinatarios: [{ 'Nome': 'Carlos Almeida', 'E-mail': 'carlos.almeida@exemplo.com', 'Alerta imediato': 'Sim', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }, { 'Nome': 'Compras', 'E-mail': 'compras@exemplo.com', 'Alerta imediato': 'Não', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }],
@@ -383,7 +443,7 @@
         .map(p => ({ 'Nome': p[0], 'Matrícula': p[1], 'Função': p[2], 'Ativo': 'Sim' })),
       destinos: [['Pá carregadeira SEM 656D — 01', 'Equipamento'], ['Pá carregadeira SEM 656D — 02', 'Equipamento'], ['Escavadeira CAT 320GC', 'Equipamento'], ['Ponte rolante', 'Equipamento'], ['Descoque', 'Atividade'], ['Limpeza de equipamentos de carregamento', 'Atividade'], ['Balança rodoviária', 'Área'], ['Pátio de coque', 'Área'], ['Administrativo', 'Área']]
         .map(d => ({ 'Destino': d[0], 'Tipo': d[1], 'Ativo': 'Sim' })),
-      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: [], cas: [], assinaturas: [], solicitacoes: []
+      materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: [], cas: [], assinaturas: [], solicitacoes: [], ferramentas: []
     };
     // [código, descrição, família, UN, local, mín, máx, validade, custo, prob. saída/dia, qtd máx saída, destinos, repõe]
     const M = [
@@ -477,15 +537,16 @@
     EPIF.forEach(([fam, pre, desc, un, cas]) => movimentar({ tipo: 'Entrada', data: addD(hoje, -5), nf: '20111', fornecedor: 'Distribuidora EPI Sul', itens: [{ codigo: pre + '-0001', quantidade: 20, valorUnitario: cas[0][2], ca: cas[0][0], local: 'E-02' }] }, resp[0]));
     // ferramentas de empréstimo: família própria, entrada sem NF e três empréstimos (um devolvido, um em aberto e um atrasado)
     DB.familias.push({ 'Família': 'Ferramentas de empréstimo', 'Prefixo': 'FEM', 'Ativo': 'Sim' });
-    [['FEM-0001', 'Chave de impacto pneumática 1/2"', 3], ['FEM-0002', 'Lixadeira angular 7" 2200 W', 2], ['FEM-0003', 'Talha manual de corrente 1 t', 1]].forEach(f => {
+    [['FEM-0001', 'Chave de impacto pneumática 1/2"', 3, 'Schulz CPC-1/2'], ['FEM-0002', 'Lixadeira angular 7" 2200 W', 2, 'Bosch GWS 22-180'], ['FEM-0003', 'Talha manual de corrente 1 t', 2, 'Vonder TM-1000']].forEach(f => {
       DB.materiais.push({ 'Código': f[0], 'Descrição': f[1], 'Família': 'Ferramentas de empréstimo', 'Unidade': 'UN', 'Local': 'A-02', 'Estoque mínimo': 0, 'Estoque máximo': 0, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': '' });
-      movimentar({ mov: 'E02', data: addD(hoje, -30), fornecedor: 'Patrimônio TPC', itens: [{ codigo: f[0], quantidade: f[2], valorUnitario: 0, local: 'A-02' }] }, resp[0]);
+      API.salvarFerramenta({ codigo: f[0], quantidade: f[2], modelo: f[3], local: 'A-02', darEntrada: true, valorUnitario: 0 }, resp[0]);
     });
     const ass = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-    const e1 = movimentar({ mov: 'F01', data: addD(hoje, -12), pessoa: 'Bruno Costa', destino: 'Pá carregadeira SEM 656D — 01', prevista: addD(hoje, -11), assinatura: ass, declaracao: 'Termo de responsabilidade (demonstração)', itens: [{ codigo: 'FEM-0001', quantidade: 1, local: 'A-02' }] }, resp[0]);
-    movimentar({ mov: 'F02', data: addD(hoje, -11), docOrigem: e1.documento, motivo: 'Em bom estado', itens: [{ codigo: 'FEM-0001', quantidade: 1 }] }, resp[0]);
-    movimentar({ mov: 'F01', data: addD(hoje, -4), pessoa: 'Rafael Souza', destino: 'Descoque', prevista: addD(hoje, -2), assinatura: ass, declaracao: 'Termo de responsabilidade (demonstração)', itens: [{ codigo: 'FEM-0002', quantidade: 1, local: 'A-02' }] }, resp[0]);
-    movimentar({ mov: 'F01', data: hoje, pessoa: 'Diego Martins', destino: 'Ponte rolante', prevista: addD(hoje, 1), assinatura: ass, declaracao: 'Termo de responsabilidade (demonstração)', itens: [{ codigo: 'FEM-0003', quantidade: 1, local: 'A-02' }] }, resp[0]);
+    const termo = { assinatura: ass, declaracao: 'Termo de responsabilidade (demonstração)' };
+    const e1 = movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -12), pessoa: 'Bruno Costa', destino: 'Pá carregadeira SEM 656D — 01', prevista: addD(hoje, -11), itens: [{ patrimonio: 'FEM-0001-01' }] }, termo), resp[0]);
+    movimentar({ mov: 'F02', data: addD(hoje, -11), docOrigem: e1.documento, motivo: 'Precisa de manutenção', observacao: 'Gatilho travando', itens: [{ patrimonio: 'FEM-0001-01' }] }, resp[0]);
+    movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -4), pessoa: 'Rafael Souza', destino: 'Descoque', prevista: addD(hoje, -2), itens: [{ patrimonio: 'FEM-0002-01' }] }, termo), resp[0]);
+    movimentar(Object.assign({ mov: 'F01', data: hoje, pessoa: 'Diego Martins', destino: 'Ponte rolante', prevista: addD(hoje, 1), itens: [{ patrimonio: 'FEM-0003-01' }, { patrimonio: 'FEM-0001-02' }] }, termo), resp[0]);
     // transferências de exemplo: parte da graxa e da estopa vai para o armário da oficina; um galão de desengraxante para o container
     const dT = addD(hoje, -20);
     movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Estoque de uso rápido na oficina', itens: [
@@ -505,7 +566,7 @@
 
   const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config', dados: 'consultar',
-    solicitar: 'solicitar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
+    solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
 
   function salvarSessoes() { try { sessionStorage.setItem('almox_demo_sess', JSON.stringify(sessoes)); } catch (e) { /* sem armazenamento */ } }
   try { Object.assign(sessoes, JSON.parse(sessionStorage.getItem('almox_demo_sess') || '{}')); } catch (e) { /* ignora */ }
