@@ -250,3 +250,6 @@ nav.abas button { white-space: nowrap; }
 nav.abas button { padding: 14px 5px 12px; font-size: 14px; }
 nav.abas .grupo-nav { padding-left: 10px; margin-left: 4px; }
 .kpi.aviso .val { color: var(--amber); }
+
+.aviso-teste { background: #e8590c; color: #fff; text-align: center; font-weight: 700; padding: 8px 12px; letter-spacing: .02em; position: sticky; top: 0; z-index: 30; }
+.aviso-teste.perigo { background: #b3261e; }

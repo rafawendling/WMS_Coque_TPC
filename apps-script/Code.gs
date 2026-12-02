@@ -264,6 +264,7 @@ const CONFIG_PADRAO = [
   ['Dia de início do período de medição', 26, 'Ex.: 26 = de 26/11 a 25/12 (competência 12). Só vale para o tipo Período de medição'],
   ['Inventário: aprovar ajustes acima de (R$)', 0, '0 = todo ajuste de inventário precisa da aprovação do administrador'],
   ['Inventário rotativo: dias entre contagens A/B/C', '30/90/180', 'Curva ABC pelo valor consumido nos últimos 12 meses: A a cada 30 dias, B a cada 90, C a cada 180'],
+  ['Ambiente', 'Produção', 'Produção ou Testes. Testes = planilha de testes: o site mostra a faixa "AMBIENTE DE TESTES" e nenhum e-mail é enviado'],
   ['Meses mantidos no site', 12, 'Arquivamento: só períodos fechados há mais que isto saem da aba Movimentacoes (vão para MovArquivo)']
 ];
 const CONFIG_EDITAVEIS = CONFIG_PADRAO.map(function (l) { return l[0]; });
@@ -1634,6 +1635,7 @@ function salvarConfig_(d) {
     const v = numerico ? num_(p[k]) : String(p[k] || '').trim();
     if (numerico && !(v > 0) && !(v === 0 && /^Inventário: aprovar/.test(k))) erro_('Valor inválido para "' + k + '".');
     if (k === 'Dia de início do período de medição' && !(v >= 1 && v <= 28 && v === Math.floor(v))) erro_('O dia de início da medição deve ser de 1 a 28.');
+    if (k === 'Ambiente' && ['Produção', 'Testes'].indexOf(v) < 0) erro_('Ambiente: use "Produção" ou "Testes".');
     if (k === 'Tipo de fechamento' && ['Período de medição', 'Mês civil'].indexOf(v) < 0) erro_('Tipo de fechamento: use "Período de medição" ou "Mês civil".');
     if (k === 'Inventário rotativo: dias entre contagens A/B/C' && !/^\d+\/\d+\/\d+$/.test(v)) erro_('Use o formato A/B/C, ex.: 30/90/180.');
     const idx = vals.findIndex(function (l, i) { return i > 0 && l[0] === k; });
@@ -1804,6 +1806,7 @@ function avisarEmprestimosAtrasados_(para) {
       return '<tr><td style="' + td + '">' + esc_(e.doc) + '</td><td style="' + td + '">' + esc_((e.patrimonio || e.codigo) + ' ' + (m['Descrição'] || '')) + '</td><td style="' + td + 'text-align:right">' + e.q +
         '</td><td style="' + td + '">' + esc_(e.pessoa) + '</td><td style="' + td + 'color:#b3261e;font-weight:bold">' + dmy(e.prevista) + '</td></tr>';
     }).join('') + '</table><p style="font-size:11px;color:#626261">Mensagem automática do resumo diário.</p></div>';
+  if (ehTeste_()) { console.log('Ambiente de testes: e-mail de atraso não enviado.'); return; }
   MailApp.sendEmail({ to: para.join(','), subject: '[Almoxarifado TPC] ' + atr.length + ' ferramenta(s) com devolução atrasada', htmlBody: html,
     body: atr.map(function (e) { return e.doc + ' ' + e.codigo + ' x' + e.q + ' com ' + e.pessoa + ' (previsto ' + dmy(e.prevista) + ')'; }).join('\n'), name: 'Almoxarifado TPC' });
 }
@@ -1842,6 +1845,7 @@ function enviarEmail_(para, assunto, titulo, itens, cfg, rodape) {
   const texto = titulo + '\n\n' + itens.map(function (x) {
     return x.cod + ' ' + x.desc + ' — saldo ' + fmtQ(x.saldo) + ' ' + x.un + ', ponto ' + fmtQ(x.ponto) + ', comprar ' + fmtQ(x.sugestao) + ' ' + x.un + ' (' + x.sit + ')';
   }).join('\n') + (site ? '\n\n' + site : '');
+  if (ehTeste_()) { console.log('Ambiente de testes: e-mail "' + assunto + '" não enviado.'); return; }
   MailApp.sendEmail({ to: para.join(','), subject: assunto, body: texto, htmlBody: html, name: 'Almoxarifado TPC' });
 }
 
@@ -1857,6 +1861,7 @@ function enviarEmailTeste() {
   const exemplo = !itens.length;
   if (exemplo) itens = [{ cod: 'FER-0001', desc: 'Item de exemplo', fam: 'Ferramentas', un: 'UN', local: 'Prateleira A-01', saldo: 3, min: 5, ponto: 8, cobertura: 4, sugestao: 37, sit: 'Abaixo do mínimo', ultSaida: null }];
   enviarEmail_(para, '[Almoxarifado TPC] E-mail de teste', exemplo ? 'Teste (item de exemplo)' : 'Teste · itens em alerta agora', itens, config_(), 'Este é um e-mail de teste.');
+  if (ehTeste_()) { ui.alert('Esta é a planilha de TESTES (Config → Ambiente = Testes): nenhum e-mail é enviado.'); return; }
   ui.alert('E-mail de teste enviado para: ' + para.join(', ') + '\nCota restante hoje: ' + MailApp.getRemainingDailyQuota() + ' e-mails.');
 }
 
@@ -2617,3 +2622,6 @@ function onEdit(e) {
       multi ? '(várias células)' : (e.value === undefined ? String(e.range.getValue()) : e.value), usuario || '(não identificado)']);
   } catch (err) { /* o registro nunca impede a edição */ }
 }
+
+/** Planilha de testes (Config → Ambiente = Testes): não envia e-mails; o site mostra a faixa de testes. */
+function ehTeste_() { return String(config_()['Ambiente'] || '').trim() === 'Testes'; }

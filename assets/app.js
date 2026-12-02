@@ -3,7 +3,11 @@
   'use strict';
 
   const CFG = window.ALMOX_CONFIG || {};
-  const DEMO = !CFG.apiUrl;
+  // ambiente de testes: endereço do site com ?teste usa a planilha de testes (apiUrlTeste em config.js)
+  const TESTE = /(^|[?&])teste(=|&|$)/.test(location.search.slice(1));
+  const API_URL = TESTE ? (CFG.apiUrlTeste || '') : (CFG.apiUrl || '');
+  const DEMO = !API_URL && !TESTE;
+  const CHAVE_TOKEN = 'almox_token' + (TESTE ? '_teste' : '');
   let DB = null;   // dados brutos da planilha
   let C = null;    // dados calculados
   const UI = {
@@ -126,12 +130,13 @@
   }
 
   // ------------------------------------------------------------------ comunicação
-  const token = () => localStorage.getItem('almox_token') || '';
+  const token = () => localStorage.getItem(CHAVE_TOKEN) || '';
 
   async function chamar(acao, dados) {
     try {
       if (DEMO) return window.ALMOX_DEMO.post(acao, dados, token());
-      const r = await fetch(CFG.apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ acao, token: token(), dados }) });
+      if (!API_URL) return { ok: false, erro: 'O ambiente de testes não está configurado: falta o apiUrlTeste em config.js.' };
+      const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ acao, token: token(), dados }) });
       return await r.json();
     } catch (e) {
       return { ok: false, erro: 'Falha de comunicação com a planilha: ' + e.message };
@@ -140,7 +145,7 @@
 
   async function enviar(acao, dados) {
     const r = await chamar(acao, dados);
-    if (r.sessao) { localStorage.removeItem('almox_token'); mostrarLogin(r.erro); }
+    if (r.sessao) { localStorage.removeItem(CHAVE_TOKEN); mostrarLogin(r.erro); }
     if (r.trocarSenha) trocarSenha(true);
     return r;
   }
@@ -170,12 +175,14 @@
     $('#atualizadoEm').textContent = '';
     const el = $('#login');
     el.classList.remove('oculto');
+    if (TESTE && !CFG.apiUrlTeste && !msg) msg = 'O ambiente de testes ainda não está configurado: falta o apiUrlTeste em config.js.';
     el.innerHTML = '<div class="login-caixa"><h2 class="secao">Entrar</h2>' +
       (msg ? '<p class="msg erro" style="box-shadow:none">' + esc(msg) + '</p>' : '') +
       '<div class="campo"><label for="lgUser">Usuário</label><input type="text" id="lgUser" autocomplete="username" autocapitalize="none"></div>' +
       '<div class="campo" style="margin-top:12px"><label for="lgPass">Senha</label><input type="password" id="lgPass" autocomplete="current-password"></div>' +
       '<button class="btn prim" type="button" id="lgOk" style="width:100%;margin-top:18px">Entrar</button>' +
       '<p class="nota" style="margin-top:14px">Esqueceu a senha? Peça ao administrador do almoxarifado para redefinir.</p>' +
+      (CFG.apiUrlTeste ? '<p class="nota" style="margin-top:8px">' + (TESTE ? '<strong>Ambiente de testes.</strong> <a href="' + location.pathname + '">Ir para a base real</a>' : '<a href="' + location.pathname + '?teste">Entrar no ambiente de testes</a> (lançamentos não afetam a base real)') + '</p>' : '') +
       (DEMO ? '<div class="demo-users"><strong>Demonstração</strong> · usuários de teste (senha <code>tpc123</code>):<br>' +
         [['admin', 'Administrador'], ['almox', 'Entrada e saída'], ['inventario', 'Inventário'], ['aprovador', 'Aprovador'], ['solicitante', 'Solicitante'], ['consulta', 'Consulta'], ['contador', 'Contador']].map(u => '<button type="button" class="btn peq" data-demo="' + u[0] + '">' + u[0] + ' · ' + u[1] + '</button>').join(' ') + '</div>' : '') +
       '</div>';
@@ -184,7 +191,7 @@
       const r = await chamar('login', { usuario: $('#lgUser').value.trim(), senha: $('#lgPass').value });
       b.disabled = false; b.textContent = 'Entrar';
       if (!r.ok) { toast(r.erro || 'Não foi possível entrar.', 'erro'); return; }
-      localStorage.setItem('almox_token', r.token);
+      localStorage.setItem(CHAVE_TOKEN, r.token);
       UI.aba = 'painel';
       carregar();
     };
@@ -221,7 +228,7 @@
 
   async function sair() {
     await chamar('sair', {});
-    localStorage.removeItem('almox_token');
+    localStorage.removeItem(CHAVE_TOKEN);
     mostrarLogin();
   }
 
@@ -2682,6 +2689,7 @@
         ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],
         ['Inventário: aprovar ajustes acima de (R$)', 'number0', '0 = todo ajuste de inventário precisa da aprovação do administrador'],
         ['Inventário rotativo: dias entre contagens A/B/C', 'text', 'Curva ABC pelo valor consumido em 12 meses. Ex.: 30/90/180'],
+        ['Ambiente', 'opcoes:Produção|Testes', 'Testes = planilha de testes: o site mostra a faixa laranja e nenhum e-mail de alerta é enviado'],
         ['Meses mantidos no site', 'number', 'Arquivamento (Gestão → Fechamento): só períodos fechados há mais que isto podem ir para a aba MovArquivo']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
@@ -2796,7 +2804,10 @@
   }
   function renderAba(a) { if (C) RENDER[a](); }
   function renderTudo() {
-    $('#nomeOperacao').textContent = C.cfg['Nome da operação'] || 'Almoxarifado';
+    $('#nomeOperacao').textContent = (TESTE || C.cfg['Ambiente'] === 'Testes' ? '[TESTE] ' : '') + (C.cfg['Nome da operação'] || 'Almoxarifado');
+    const av = $('#avisoTeste');
+    if (TESTE && C.cfg['Ambiente'] !== 'Testes') { av.textContent = 'ATENÇÃO: o endereço de testes está ligado a uma planilha marcada como PRODUÇÃO. Confira o apiUrlTeste em config.js e o parâmetro "Ambiente" da planilha de testes.'; av.classList.add('perigo'); av.classList.remove('oculto'); }
+    else if (!TESTE && C.cfg['Ambiente'] === 'Testes') { av.textContent = 'ATENÇÃO: este endereço está ligado à planilha de TESTES. Os lançamentos não vão para a base real.'; av.classList.remove('oculto'); }
     $('#atualizadoEm').textContent = 'Atualizado ' + (DB.geradoEm ? fmtD(DB.geradoEm).slice(0, 5) + ' ' + String(DB.geradoEm).slice(11, 16) : '');
     renderAba(UI.aba);
   }
@@ -2827,6 +2838,7 @@
   });
 
   if (DEMO) $('#avisoDemo').classList.remove('oculto');
+  if (TESTE) { $('#avisoTeste').classList.remove('oculto'); document.title = '[TESTE] ' + document.title; }
   const ini = (location.hash || '').slice(1);
   if (RENDER[ini]) UI.aba = ini;
   carregar();
