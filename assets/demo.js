@@ -53,9 +53,10 @@
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
   const PERFIS = {
-    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga', 'emprestar', 'liberarAtraso', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config'],
+    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga', 'emprestar', 'liberarAtraso', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config', 'contar', 'aprovarInventario', 'fechar'],
     'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas'],
-    'Inventário': ['consultar', 'inventario', 'ajuste', 'transferir', 'descartar'],
+    'Inventário': ['consultar', 'inventario', 'contar', 'ajuste', 'transferir', 'descartar'],
+    'Contador': ['contar'],
     'Aprovador': ['consultar', 'solicitar', 'aprovar'],
     'Solicitante': ['consultar', 'solicitar'],
     'Consulta': ['consultar']
@@ -79,6 +80,32 @@
   }
 
   function erro(msg) { throw new Error(msg); }
+  const normT = v => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  function ccDe(v) { const t = normT(v); return t ? (DB.ccs.find(c => normT(c['Código']) === t) || DB.ccs.find(c => normT(c['Centro de custo']) === t) || null) : null; }
+  const INV_ABERTO = ['Em contagem', 'Recontagem', 'Aguardando aprovação'];
+  function invAbertos() {
+    return DB.inventarios.filter(i => INV_ABERTO.includes(i['Status'])).map(i => {
+      const locs = {}; String(i['Locais'] || '').split(',').map(x => x.trim()).filter(x => x && x !== 'Todos').forEach(x => { locs[x] = true; });
+      const mats = String(i['Materiais'] || '').trim() ? new Set(String(i['Materiais']).split(',').map(x => x.trim())) : null;
+      return { id: i['ID'], familia: i['Família'] || 'Todas', locais: locs, todos: !Object.keys(locs).length, materiais: mats, data: i['Data'] };
+    });
+  }
+  function bloqueio(invs, cod, fam, loc, invId) {
+    for (const v of invs) {
+      if (invId && v.id === invId) continue;
+      if (!v.todos && !v.locais[loc]) continue;
+      if (v.materiais) { if (v.materiais.has(cod)) return v.id; continue; }
+      if (v.familia === 'Todas' || v.familia === fam) return v.id;
+    }
+    return null;
+  }
+  function fimFechado() { return DB.fechamentos.filter(f => f['Status'] === 'Fechado').reduce((x, f) => f['Fim'] > x ? f['Fim'] : x, ''); }
+  function custoDe(cod, est) {
+    const m = DB.materiais.find(x => x['Código'] === cod) || {};
+    if (Number(m['Último custo']) > 0) return Number(m['Último custo']);
+    if (est && est[cod] && est[cod].cm > 0) return est[cod].cm;
+    const c = DB.cas.find(x => x['CA'] === m['CA padrão']); return c ? Number(c['Preço de referência']) || 0 : 0;
+  }
   let seqMov = 0;
 
   // Mesma regra do Apps Script (validarGrupos_): saldo por local, aplicado em sequência
@@ -94,6 +121,7 @@
       if (!c) { err('Código de movimento inválido.'); return; }
       if (eu.permissoes && !eu.permissoes.includes(MOV[c][2])) err('Seu perfil não lança ' + c + ' (' + MOV[c][0] + ').');
       if (!g.data) err('Informe a data.');
+      else if (fimFechado() && g.data <= fimFechado()) err('Período fechado até ' + fimFechado().split('-').reverse().join('/') + '. Lance com data posterior ou peça ao administrador para reabrir o período.');
       const mats = (g.itens || []).map(it => DB.materiais.find(x => x['Código'] === it.codigo)).filter(Boolean);
       if (c === 'E01' && (!g.nf || !g.fornecedor)) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
       if (c === 'S01' && mats.some(m => ehEPI(m['Família']))) err('EPI se entrega pela tela Entrega de EPI (S02), com CA e assinatura.');
@@ -143,7 +171,13 @@
       }
       const temEPI = (g.itens || []).some(it => { const m = DB.materiais.find(x => x['Código'] === it.codigo); return m && ehEPI(m['Família']); });
       if (temEPI && g.tipo === 'Saída' && !g.destino) g.destino = 'Uso individual (EPI)';
-      if (g.tipo === 'Saída' && (!g.pessoa || !g.destino)) err('Saída exige "entregue a" e destino.');
+      if (g.tipo === 'Saída' && (!g.pessoa || !g.destino)) err('Saída exige "entregue a" e centro de custo.');
+      if (g.destino) {
+        const cc = ccDe(g.destino);
+        if (!cc) err('Centro de custo não cadastrado: ' + g.destino);
+        else { if (cc['Ativo'] !== 'Sim' && g.tipo !== 'Entrega histórica') err('Centro de custo inativo: ' + cc['Código']); g.destino = cc['Centro de custo']; g.cc = cc['Código']; }
+      }
+      const invsAb = invAbertos();
       if (g.tipo === 'Saída' && temEPI && !g.assinatura && !g.aceite) err('Entrega de EPI exige a assinatura do funcionário.');
       if (g.tipo === 'Saída' && temEPI && !g.motivo) err('Informe o motivo da entrega do EPI.');
       if (g.tipo === 'Descarte' && !String(g.justificativa || '').trim()) err('Descarte exige o motivo.');
@@ -171,6 +205,8 @@
         if (!(loc in locais)) { err('Local não cadastrado: ' + loc); return; }
         if (SINAL[g.tipo] > 0 && !locais[loc]) err('Local inativo: ' + loc);
         it.local = loc;
+        const bl = bloqueio(invsAb, it.codigo, mat['Família'], loc, g.inventario) || (transf && bloqueio(invsAb, it.codigo, mat['Família'], String(it.localDestino || '').toUpperCase(), g.inventario));
+        if (bl) err(mat['Descrição'] + ' em ' + loc + ' está em inventário (' + bl + '). Aguarde a conclusão da contagem.');
         if (transf) {
           const dest = String(it.localDestino || '').toUpperCase();
           if (!(dest in locais)) { err('Local de destino inválido.'); return; }
@@ -215,7 +251,8 @@
         'Fornecedor': d.fornecedor || '', 'Requisição / Pedido': d.requisicao || '', 'Lote': i.lote || '', 'Validade': i.validade || '',
         'Justificativa': d.justificativa || '', 'Observação': d.observacao || '', 'Status': 'Ativo', 'Inventário': d.inventario || '',
         'Local': i.local || '', 'Local destino': i.localDestino || '', 'CA': i.ca || '', 'Motivo': d.motivo || '', 'Aceite': d._aceite || d.aceite || '',
-        'Cód. mov.': d.mov, 'Movimento': MOV[d.mov][0], 'Documento': d._doc, 'Doc. origem': d.docOrigem || '', 'Devolução prevista': d.mov === 'F01' ? d.prevista : '', 'Patrimônio': i.patrimonio || ''
+        'Cód. mov.': d.mov, 'Movimento': MOV[d.mov][0], 'Documento': d._doc, 'Doc. origem': d.docOrigem || '', 'Devolução prevista': d.mov === 'F01' ? d.prevista : '', 'Patrimônio': i.patrimonio || '',
+        'Centro de custo': d.cc || ''
       });
       const u = i.patrimonio && unidade(i.patrimonio);
       if (u) {
@@ -254,6 +291,9 @@
       const docs = new Set(alvos.map(m => m['Documento']));
       const dep = DB.movimentacoes.find(m => m['Status'] !== 'Estornado' && docs.has(m['Doc. origem']) && ['F02', 'F03'].includes(m['Cód. mov.']));
       if (dep) erro('Este empréstimo já tem devolução/baixa (' + dep['Documento'] + '). Estorne essa antes.');
+      if (fimFechado() && alvos.some(m => m['Data'] <= fimFechado())) erro('Este lançamento é de um período fechado. Peça ao administrador para reabrir o período.');
+      const ia = invAbertos();
+      alvos.forEach(m => { const mt = DB.materiais.find(x => x['Código'] === m['Código']) || {}; [m['Local'], m['Local destino']].forEach(l => { const b = l && bloqueio(ia, m['Código'], mt['Família'], l, null); if (b) erro(m['Código'] + ' em ' + l + ' está em inventário (' + b + ').'); }); });
       const est = estado();
       alvos.forEach(m => {
         const loc = m['Tipo'] === 'Transferência' ? m['Local destino'] : (SINAL[m['Tipo']] > 0 ? m['Local'] : null);
@@ -307,7 +347,8 @@
     },
     solicitar(d, eu) {
       if (DB.config['Requisição exige aprovação'] !== 'Sim') erro('A aprovação de requisição está desligada.');
-      if (!d.pessoa || !d.destino) erro('Informe quem retira e o destino.');
+      if (!d.pessoa || !d.destino) erro('Informe quem retira e o centro de custo.');
+      const ccS = ccDe(d.destino); if (!ccS || ccS['Ativo'] !== 'Sim') erro('Centro de custo inválido ou inativo.'); d.destino = ccS['Código'];
       const itens = (d.itens || []).map(i => { const m = DB.materiais.find(x => x['Código'] === i.codigo); if (!m) erro('Material não encontrado.'); if (ehEPI(m['Família'])) erro('EPI é entregue em Entrega de EPI (S02).'); return { codigo: i.codigo, desc: m['Descrição'], un: m['Unidade'], q: Number(i.quantidade), aprovada: null }; });
       if (!itens.length) erro('Inclua pelo menos um item.');
       const n = novoDoc('RQ');
@@ -344,25 +385,6 @@
       Object.assign(s, { 'Status': 'Atendida', 'Atendida por': eu.nome, 'Atendida em': hojeIso(), 'Documento': s['Nº'] + (parcial ? ' (parcial)' : '') }); delete s.itens;
       return { ok: true, documento: s['Nº'], ids: r.ids, parcial };
     },
-    inventario(d, eu) {
-      const est = estado();
-      const id = 'I' + String(DB.inventarios.length + 1).padStart(6, '0');
-      let div = 0, valor = 0;
-      d.itens.forEach(i => {
-        const mat = DB.materiais.find(m => m['Código'] === i.codigo);
-        i.local = i.local || mat['Local'];
-        const s = est[i.codigo] ? (est[i.codigo].locais[i.local] || 0) : 0;
-        const dif = Math.round((i.contado - s) * 1000) / 1000;
-        if (dif) {
-          div++; valor += dif * (est[i.codigo] ? est[i.codigo].cm : 0);
-          movimentar({ mov: dif > 0 ? 'A01' : 'A02', documento: id.replace(/^I/, 'IV-'), data: d.data, justificativa: 'Inventário ' + id + ': ' + i.justificativa, inventario: id, itens: [{ codigo: i.codigo, quantidade: Math.abs(dif), local: i.local }] }, eu);
-        }
-        DB.inventarioItens.push({ 'Inventário': id, 'Código': i.codigo, 'Material': mat['Descrição'], 'Saldo no sistema': s, 'Contado': i.contado, 'Diferença': dif, 'Justificativa': i.justificativa || '', 'Local': i.local });
-      });
-      const acur = Math.round((d.itens.length - div) / d.itens.length * 1000) / 10;
-      DB.inventarios.push({ 'ID': id, 'Data': d.data, 'Responsável': eu.nome, 'Família': d.familia, 'Itens contados': d.itens.length, 'Itens com divergência': div, 'Acuracidade (%)': acur, 'Valor ajustado': Math.round(valor * 100) / 100, 'Observação': d.observacao || '', 'Locais': d.locais || 'Todos' });
-      return { ok: true, id, acuracidade: acur, divergencias: div };
-    },
     salvarMaterial(d, eu) {
       if (d.local && !DB.locais.some(l => l['Código'] === d.local)) erro('Local não cadastrado: ' + d.local);
       const val = { 'Descrição': d.descricao, 'Família': d.familia, 'Unidade': d.unidade, 'Local': d.local, 'Estoque mínimo': d.minimo, 'Estoque máximo': d.maximo, 'Prazo de reposição (dias)': d.prazo === '' ? '' : Number(d.prazo), 'Controla validade': d.validade ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Observação': d.observacao, 'CA padrão': d.ca || '' };
@@ -390,20 +412,6 @@
       return { ok: true, ca: d.ca };
     },
     assinaturas(d) { const out = {}; DB.assinaturas.filter(a => (d.ids || []).includes(a.ID)).forEach(a => { out[a.ID] = a; }); return { ok: true, assinaturas: out }; },
-    salvarLocal(d, eu) {
-      const cod = String(d.codigo || '').trim().toUpperCase();
-      if (!cod) erro('Informe o código.');
-      const atual = DB.locais.find(l => l['Código'] === cod);
-      if (d.novo && atual) erro('Já existe o local ' + cod + '.');
-      if (d.ativo === false) {
-        const est = estado();
-        if (Object.keys(est).some(k => (est[k].locais[cod] || 0) > 1e-9)) erro('O local ' + cod + ' ainda tem saldo. Transfira antes de inativar.');
-        if (DB.materiais.some(m => m['Local'] === cod && m['Ativo'] === 'Sim')) erro('O local ' + cod + ' é o local padrão de algum material ativo.');
-      }
-      const reg = { 'Código': cod, 'Descrição': d.descricao || '', 'Área': d.area || '', 'Ativo': d.ativo === false ? 'Não' : 'Sim' };
-      if (atual) Object.assign(atual, reg); else DB.locais.push(reg);
-      return { ok: true, codigo: cod };
-    },
     salvarPessoa(d) { upsert(DB.pessoas, 'Nome', d.nome, { 'Nome': d.nome, 'Matrícula': d.matricula, 'Função': d.funcao, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
     salvarUsuario(d, eu) {
       const login = String(d.usuario || '').toLowerCase();
@@ -434,12 +442,213 @@
     },
     removerDestinatario(d) { DB.destinatarios = DB.destinatarios.filter(x => x['E-mail'] !== d.email); return { ok: true }; },
     salvarConfig(d) { Object.keys(d.parametros || {}).forEach(k => { if (k in DB.config) DB.config[k] = typeof DB.config[k] === 'number' ? Number(d.parametros[k]) : d.parametros[k]; }); return { ok: true }; },
-    salvarDestino(d) { upsert(DB.destinos, 'Destino', d.destino, { 'Destino': d.destino, 'Tipo': d.tipo, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
+    salvarDestino(d, eu) { return API.salvarCentroCusto(d, eu); },
+    salvarCentroCusto(d, eu) {
+      const nome = String(d.nome || d.destino || '').trim(); if (!nome) erro('Informe o nome do centro de custo.');
+      const tipo = ['Equipamento', 'Área', 'Atividade'].includes(d.tipo) ? d.tipo : 'Área', ativo = d.ativo === false ? 'Não' : 'Sim', just = String(d.justificativa || '').trim();
+      if (DB.ccs.some(c => normT(c['Centro de custo']) === normT(nome) && c['Código'] !== d.codigo)) erro('Já existe um centro de custo com esse nome.');
+      const h = (cod, alt, de, para) => DB.ccHist.push({ 'Registrado em': hojeIso(), 'Código': cod, 'Alteração': alt, 'De': de, 'Para': para, 'Por': eu.nome, 'Justificativa': just });
+      if (!d.codigo) {
+        const cod = 'CC-' + String(DB.ccs.reduce((x, c) => Math.max(x, +String(c['Código']).replace(/\D/g, '') || 0), 0) + 1).padStart(3, '0');
+        DB.ccs.push({ 'Código': cod, 'Centro de custo': nome, 'Tipo': tipo, 'Ativo': ativo }); h(cod, 'Criado', '', nome); return { ok: true, codigo: cod };
+      }
+      const c = DB.ccs.find(x => x['Código'] === d.codigo); if (!c) erro('Centro de custo não encontrado.');
+      const mud = [];
+      if (c['Centro de custo'] !== nome) mud.push(['Nome', c['Centro de custo'], nome]);
+      if (c['Tipo'] !== tipo) mud.push(['Tipo', c['Tipo'], tipo]);
+      if (c['Ativo'] !== ativo) mud.push([ativo === 'Sim' ? 'Reativado' : 'Inativado', c['Ativo'], ativo]);
+      if (mud.some(m => m[0] === 'Nome' || m[0] === 'Inativado') && !just) erro('Informe a justificativa para renomear ou inativar o centro de custo.');
+      mud.forEach(m => h(c['Código'], m[0], m[1], m[2]));
+      Object.assign(c, { 'Centro de custo': nome, 'Tipo': tipo, 'Ativo': ativo });
+      return { ok: true, codigo: c['Código'] };
+    },
+    salvarArea(d) {
+      const area = String(d.area || '').trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9]{1,11}$/.test(area)) erro('Código da área: de 2 a 12 letras ou números, começando por letra.');
+      const ativo = d.ativo === false ? 'Não' : 'Sim';
+      if (ativo === 'Não' && DB.locais.some(l => l['Área'] === area && l['Ativo'] === 'Sim')) erro('A área ' + area + ' tem endereços ativos. Inative os endereços antes.');
+      const a = DB.areas.find(x => x['Área'] === area), reg = { 'Área': area, 'Descrição': d.descricao || '', 'Tipo': d.tipo || 'Armazenagem', 'Ativo': ativo };
+      if (a) Object.assign(a, reg); else DB.areas.push(reg);
+      return { ok: true, area };
+    },
+    salvarLocal(d, eu) {
+      let cod = String(d.codigo || '').trim().toUpperCase(), area = String(d.area || '').toUpperCase(), prat = '', nivel = '';
+      if (d.novo) {
+        const a = DB.areas.find(x => x['Área'] === area); if (!a || a['Ativo'] !== 'Sim') erro('Escolha uma área ativa.');
+        if (String(d.prateleira || '') !== '') { prat = +d.prateleira; nivel = String(d.nivel || '') === '' ? '' : +d.nivel; if (!(prat >= 1 && prat <= 99)) erro('Prateleira de 1 a 99.'); if (nivel !== '' && !(nivel >= 1 && nivel <= 20)) erro('Nível de 1 a 20.'); cod = area + '-P' + String(prat).padStart(2, '0') + (nivel ? '-N' + nivel : ''); }
+        else cod = area;
+        if (DB.locais.some(l => l['Código'] === cod)) erro('Já existe o local ' + cod + '.');
+        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': prat, 'Nível': nivel, 'Tipo': d.tipo || a['Tipo'] });
+        return { ok: true, codigo: cod };
+      }
+      const l = DB.locais.find(x => x['Código'] === cod); if (!l) erro('Local não encontrado.');
+      if (d.ativo === false) {
+        const est = estado();
+        if (Object.keys(est).some(k => (est[k].locais[cod] || 0) > 1e-9)) erro('O local ' + cod + ' ainda tem saldo. Transfira antes de inativar.');
+        if (DB.materiais.some(m => m['Local'] === cod && m['Ativo'] === 'Sim')) erro('O local ' + cod + ' é o local padrão de algum material ativo.');
+      }
+      Object.assign(l, { 'Descrição': d.descricao || '', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Tipo': d.tipo || l['Tipo'] });
+      return { ok: true, codigo: cod };
+    },
+    gerarEnderecos(d) {
+      const area = String(d.area || '').toUpperCase(), a = DB.areas.find(x => x['Área'] === area); if (!a) erro('Área não cadastrada.');
+      const pI = +d.pIni, pF = +d.pFim, sem = String(d.nIni || '') === '' && String(d.nFim || '') === '', nI = sem ? 0 : +d.nIni, nF = sem ? 0 : +d.nFim;
+      if (!(pI >= 1 && pF <= 99 && pI <= pF)) erro('Prateleiras: de 1 a 99.'); if (!sem && !(nI >= 1 && nF <= 20 && nI <= nF)) erro('Níveis: de 1 a 20.');
+      let n = 0, ja = 0;
+      for (let p = pI; p <= pF; p++) for (let v = nI; v <= nF; v++) {
+        const cod = area + '-P' + String(p).padStart(2, '0') + (v ? '-N' + v : '');
+        if (DB.locais.some(l => l['Código'] === cod)) { ja++; continue; }
+        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': p, 'Nível': v || '', 'Tipo': d.tipo || a['Tipo'] }); n++;
+      }
+      return { ok: true, criados: n, existentes: ja };
+    },
+    renomearLocal(d) { renomear(String(d.de).toUpperCase(), String(d.para).toUpperCase(), true); return { ok: true, codigo: String(d.para).toUpperCase(), movimentacoes: DB.movimentacoes.filter(m => m['Local'] === String(d.para).toUpperCase()).length }; },
+    abrirInventario(d, eu) {
+      if (fimFechado() && d.data <= fimFechado()) erro('Período fechado. Use uma data posterior.');
+      const tipo = d.tipo === 'Rotativo' ? 'Rotativo' : 'Geral', locSel = d.locais || [], matSel = tipo === 'Rotativo' ? (d.materiais || []) : [];
+      if (tipo === 'Rotativo' && !matSel.length) erro('Escolha os materiais do inventário rotativo.');
+      const fam = tipo === 'Rotativo' ? 'Todas' : (d.familia || 'Todas'), est = estado(), ab = invAbertos(), itens = [], vis = {};
+      DB.materiais.forEach(m => {
+        const cod = m['Código'];
+        if (tipo === 'Rotativo' ? !matSel.includes(cod) : (fam !== 'Todas' && m['Família'] !== fam)) return;
+        const e = est[cod] || { locais: {} };
+        const add = loc => {
+          if (!loc || vis[cod + '|' + loc] || (locSel.length && !locSel.includes(loc))) return;
+          if (m['Ativo'] !== 'Sim' && !(Math.abs(e.locais[loc] || 0) > 1e-9)) return;
+          vis[cod + '|' + loc] = 1;
+          const b = bloqueio(ab, cod, m['Família'], loc, null); if (b) erro(cod + ' em ' + loc + ' já está no inventário ' + b + '.');
+          itens.push({ cod, desc: m['Descrição'], loc, sis: arr(e.locais[loc] || 0), custo: custoDe(cod, est) });
+        };
+        Object.keys(e.locais).filter(l => Math.abs(e.locais[l]) > 1e-9).forEach(add);
+        if (m['Ativo'] === 'Sim') add(m['Local']);
+      });
+      if (!itens.length) erro('Nenhum material neste filtro (local / família).');
+      const id = 'I' + String(DB.inventarios.length + 1).padStart(6, '0');
+      DB.inventarios.push({ 'ID': id, 'Data': d.data, 'Responsável': eu.nome, 'Família': fam, 'Itens contados': 0, 'Itens com divergência': 0, 'Acuracidade (%)': 0, 'Valor ajustado': 0, 'Observação': d.observacao || '',
+        'Locais': locSel.length ? locSel.join(', ') : 'Todos', 'Status': 'Em contagem', 'Tipo': tipo, 'Materiais': matSel.join(', ') });
+      itens.forEach(x => DB.inventarioItens.push({ 'Inventário': id, 'Código': x.cod, 'Material': x.desc, 'Saldo no sistema': x.sis, 'Contado': '', 'Diferença': '', 'Justificativa': '', 'Local': x.loc, 'Contagem 1': '', 'Contagem 2': '', 'Custo unitário': Math.round(x.custo * 100) / 100, 'Valor da diferença': '' }));
+      return { ok: true, id, itens: itens.length };
+    },
+    contarInventario(d, eu) {
+      const inv = DB.inventarios.find(i => i['ID'] === d.id); if (!inv) erro('Inventário não encontrado.');
+      const st = inv['Status']; if (st !== 'Em contagem' && st !== 'Recontagem') erro('Este inventário não está em contagem.');
+      const dig = {}; (d.itens || []).concat(d.extras || []).forEach(x => { dig[x.codigo + '|' + x.local] = x; });
+      if (st === 'Em contagem') {
+        const est = estado(), ab = invAbertos().filter(i => i.id === inv['ID']);
+        (d.extras || []).forEach(x => {
+          if (DB.inventarioItens.some(r => r['Inventário'] === inv['ID'] && r['Código'] === x.codigo && r['Local'] === x.local)) return;
+          const m = DB.materiais.find(y => y['Código'] === x.codigo); if (!m) erro('Material não encontrado.');
+          if (!bloqueio(ab, x.codigo, m['Família'], x.local, null)) erro(x.codigo + ' em ' + x.local + ' está fora do escopo deste inventário.');
+          DB.inventarioItens.push({ 'Inventário': inv['ID'], 'Código': x.codigo, 'Material': m['Descrição'], 'Saldo no sistema': arr(((est[x.codigo] || { locais: {} }).locais[x.local]) || 0), 'Contado': '', 'Diferença': '', 'Justificativa': '', 'Local': x.local, 'Contagem 1': '', 'Contagem 2': '', 'Custo unitário': Math.round(custoDe(x.codigo, est) * 100) / 100, 'Valor da diferença': '' });
+        });
+        const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID']);
+        const falta = linhas.filter(r => !dig[r['Código'] + '|' + r['Local']]); if (falta.length) erro('Faltam ' + falta.length + ' itens sem contagem. Digite 0 para o que não foi encontrado.');
+        let div = 0;
+        linhas.forEach(r => { const c1 = Number(dig[r['Código'] + '|' + r['Local']].contado); r['Contagem 1'] = c1; if (Math.abs(c1 - r['Saldo no sistema']) < 1e-9) Object.assign(r, { 'Contado': c1, 'Diferença': 0 }); else div++; });
+        inv['Contagem 1 por'] = eu.nome;
+        if (!div) return { ok: true, id: inv['ID'], status: fecharCont(inv, eu), divergencias: 0 };
+        inv['Status'] = 'Recontagem'; return { ok: true, id: inv['ID'], status: 'Recontagem', divergencias: div };
+      }
+      const rec = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID'] && r['Contagem 2'] === '' && Math.abs(r['Contagem 1'] - r['Saldo no sistema']) > 1e-9);
+      if (rec.some(r => !dig[r['Código'] + '|' + r['Local']])) erro('Faltam itens da 2ª contagem.');
+      const sj = rec.filter(r => { const x = dig[r['Código'] + '|' + r['Local']]; return Math.abs(Number(x.contado) - r['Saldo no sistema']) > 1e-9 && !String(x.justificativa || '').trim(); });
+      if (sj.length) erro('Justifique a diferença de ' + sj[0]['Código'] + ' em ' + sj[0]['Local'] + ' (' + sj.length + ' itens sem justificativa).');
+      rec.forEach(r => { const x = dig[r['Código'] + '|' + r['Local']], c2 = Number(x.contado), dif = arr(c2 - r['Saldo no sistema']); Object.assign(r, { 'Contagem 2': c2, 'Contado': c2, 'Diferença': dif, 'Justificativa': dif ? x.justificativa : '', 'Valor da diferença': Math.round(dif * r['Custo unitário'] * 100) / 100 }); });
+      inv['Contagem 2 por'] = eu.nome;
+      const status = fecharCont(inv, eu);
+      return { ok: true, id: inv['ID'], status, divergencias: inv['Itens com divergência'] };
+    },
+    decidirInventario(d, eu) {
+      const inv = DB.inventarios.find(i => i['ID'] === d.id); if (!inv || inv['Status'] !== 'Aguardando aprovação') erro('Este inventário não está aguardando aprovação.');
+      if (!d.aprovar && !d.motivo) erro('Informe o motivo da rejeição.');
+      if (d.aprovar) ajustarInv(inv, eu); else inv['Valor ajustado'] = 0;
+      Object.assign(inv, { 'Status': d.aprovar ? 'Concluído' : 'Rejeitado', 'Decidido por': eu.nome, 'Decidido em': hojeIso(), 'Motivo da decisão': d.motivo || '' });
+      return { ok: true, id: inv['ID'] };
+    },
+    cancelarInventario(d, eu) {
+      const inv = DB.inventarios.find(i => i['ID'] === d.id); if (!inv || !INV_ABERTO.includes(inv['Status'])) erro('Este inventário já foi encerrado.');
+      if (inv['Status'] !== 'Em contagem' && !eu.permissoes.includes('aprovarInventario')) erro('Depois da 1ª contagem, só o administrador cancela o inventário.');
+      Object.assign(inv, { 'Status': 'Cancelado', 'Decidido por': eu.nome, 'Decidido em': hojeIso(), 'Motivo da decisão': d.motivo || '' });
+      return { ok: true };
+    },
+    fecharPeriodo(d, eu) {
+      const comp = d.competencia, p = periodo(comp), fech = DB.fechamentos.filter(f => f['Status'] === 'Fechado').sort((a, b) => a['Competência'].localeCompare(b['Competência']));
+      if (fech.length) { const u = fech[fech.length - 1]; const nx = periodo(u['Competência']).prox; if (comp !== nx) erro('O próximo período a fechar é ' + nx + ' (os fechamentos são em sequência).'); }
+      if (p.fim >= ds(new Date())) erro('Este período só pode ser fechado depois de ' + p.fim.split('-').reverse().join('/') + '.');
+      if (invAbertos().some(i => i.data <= p.fim)) erro('Há inventário em andamento dentro do período. Conclua ou cancele antes.');
+      const movs = DB.movimentacoes.filter(m => m['Status'] !== 'Estornado' && m['Tipo'] !== 'Estorno');
+      const est = {}; movs.filter(m => m['Data'] <= p.fim).forEach(m => { const e = est[m['Código']] = est[m['Código']] || { locais: {} }; const l = m['Local'] || '(sem local)';
+        if (m['Tipo'] === 'Transferência') { e.locais[l] = arr((e.locais[l] || 0) - m['Quantidade']); e.locais[m['Local destino']] = arr((e.locais[m['Local destino']] || 0) + m['Quantidade']); } else e.locais[l] = arr((e.locais[l] || 0) + SINAL[m['Tipo']] * m['Quantidade']); });
+      const estAt = estado();
+      DB.fechSaldo = DB.fechSaldo.filter(x => x['Competência'] !== comp); DB.fechCons = DB.fechCons.filter(x => x['Competência'] !== comp);
+      let valor = 0, ent = 0, cons = 0, desc = 0, aj = 0;
+      Object.keys(est).forEach(cod => { const m = DB.materiais.find(x => x['Código'] === cod) || {}, cu = custoDe(cod, estAt); Object.keys(est[cod].locais).forEach(l => { const q = est[cod].locais[l]; if (Math.abs(q) < 1e-9) return; const v = Math.round(q * cu * 100) / 100; valor += Math.max(v, 0);
+        DB.fechSaldo.push({ 'Competência': comp, 'Código': cod, 'Material': m['Descrição'], 'Família': m['Família'], 'Local': l, 'Saldo': q, 'Unidade': m['Unidade'], 'Último custo': cu, 'Custo médio': Math.round(((estAt[cod] || {}).cm || 0) * 100) / 100, 'Valor': v }); }); });
+      const agr = {};
+      movs.filter(m => m['Data'] >= p.ini && m['Data'] <= p.fim).forEach(m => {
+        const c = m['Cód. mov.'], vt = Number(m['Valor total']) || 0;
+        if (c === 'E01' || c === 'E02') { ent += vt; return; } if (c === 'A01') { aj += vt; return; } if (c === 'A02') { aj -= vt; return; }
+        let tipo = null, sn = 1;
+        if (m['Tipo'] === 'Saída') tipo = 'Consumo'; else if (c === 'E03' || c === 'E04') { tipo = 'Consumo'; sn = -1; } else if (m['Tipo'] === 'Entrega histórica') tipo = 'Entrega histórica'; else if (m['Tipo'] === 'Descarte') tipo = 'Descarte'; else if (c === 'F03') tipo = 'Baixa de ferramenta';
+        if (!tipo) return;
+        const cc = m['Centro de custo'] || '', k = cc + '|' + tipo + '|' + m['Código'], c0 = DB.ccs.find(x => x['Código'] === cc);
+        const g = agr[k] = agr[k] || { 'Competência': comp, 'Centro de custo': cc, 'Nome do centro de custo': c0 ? c0['Centro de custo'] : (m['Destino'] || '(sem centro de custo)'), 'Tipo': tipo, 'Família': m['Família'], 'Código': m['Código'], 'Material': m['Material'], 'Unidade': m['Unidade'], 'Quantidade': 0, 'Valor': 0 };
+        g['Quantidade'] = arr(g['Quantidade'] + sn * m['Quantidade']); g['Valor'] = Math.round((g['Valor'] + sn * vt) * 100) / 100;
+        if (tipo === 'Descarte') desc += vt; else if (tipo !== 'Baixa de ferramenta') cons += sn * vt;
+      });
+      Object.values(agr).forEach(x => DB.fechCons.push(x));
+      const r2 = x => Math.round(x * 100) / 100;
+      const reg = { 'Competência': comp, 'Início': p.ini, 'Fim': p.fim, 'Tipo': DB.config['Tipo de fechamento'], 'Status': 'Fechado', 'Fechado em': hojeIso(), 'Fechado por': eu.nome, 'Valor do estoque': r2(valor), 'Entradas (R$)': r2(ent), 'Consumo (R$)': r2(cons), 'Descarte (R$)': r2(desc), 'Ajustes de inventário (R$)': r2(aj) };
+      const f = DB.fechamentos.find(x => x['Competência'] === comp); if (f) Object.assign(f, reg); else DB.fechamentos.push(reg);
+      return { ok: true, competencia: comp, inicio: p.ini, fim: p.fim, valorEstoque: reg['Valor do estoque'], consumo: reg['Consumo (R$)'] };
+    },
+    reabrirPeriodo(d, eu) {
+      if (!d.justificativa) erro('Informe a justificativa da reabertura.');
+      const fech = DB.fechamentos.filter(f => f['Status'] === 'Fechado').sort((a, b) => a['Competência'].localeCompare(b['Competência']));
+      if (!fech.length || fech[fech.length - 1]['Competência'] !== d.competencia) erro('Só o último período fechado pode ser reaberto.');
+      DB.fechSaldo = DB.fechSaldo.filter(x => x['Competência'] !== d.competencia); DB.fechCons = DB.fechCons.filter(x => x['Competência'] !== d.competencia);
+      Object.assign(fech[fech.length - 1], { 'Status': 'Reaberto', 'Reaberto em': hojeIso(), 'Reaberto por': eu.nome, 'Justificativa da reabertura': d.justificativa });
+      return { ok: true, competencia: d.competencia };
+    },
+    fechamento(d) { return { ok: true, competencia: d.competencia, saldo: DB.fechSaldo.filter(x => x['Competência'] === d.competencia), consumo: DB.fechCons.filter(x => x['Competência'] === d.competencia) }; },
     salvarFamilia(d) {
       if (!/^[A-Z]{2,4}$/.test(d.prefixo)) erro('Prefixo deve ter de 2 a 4 letras.');
       upsert(DB.familias, 'Família', d.familia, { 'Família': d.familia, 'Prefixo': d.prefixo, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true };
     }
   };
+  function fecharCont(inv, eu) {
+    const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID']);
+    let div = 0, valor = 0, aprov = false; const lim = Number(DB.config['Inventário: aprovar ajustes acima de (R$)']) || 0;
+    linhas.forEach(r => { const dif = arr(Number(r['Contado']) - r['Saldo no sistema']); if (dif) { div++; const v = dif * r['Custo unitário']; valor += v; if (lim <= 0 || Math.abs(v) > lim) aprov = true; } });
+    Object.assign(inv, { 'Itens contados': linhas.length, 'Itens com divergência': div, 'Acuracidade (%)': Math.round((linhas.length - div) / linhas.length * 1000) / 10, 'Valor ajustado': Math.round(valor * 100) / 100 });
+    if (!div) { inv['Status'] = 'Concluído'; return 'Concluído'; }
+    if (aprov) { inv['Status'] = 'Aguardando aprovação'; return inv['Status']; }
+    ajustarInv(inv, eu); inv['Status'] = 'Concluído'; inv['Decidido por'] = 'Automático (abaixo do limite)'; return 'Concluído';
+  }
+  function ajustarInv(inv, eu) {
+    const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID'] && Number(r['Diferença']));
+    const adm = { nome: eu.nome, permissoes: PERFIS['Administrador'] };
+    ['A01', 'A02'].forEach(c => {
+      const itens = linhas.filter(r => c === 'A01' ? r['Diferença'] > 0 : r['Diferença'] < 0).map(r => ({ codigo: r['Código'], quantidade: Math.abs(r['Diferença']), local: r['Local'] }));
+      if (itens.length) movimentar({ mov: c, documento: inv['ID'].replace(/^I/, 'IV-'), data: inv['Data'], justificativa: 'Inventário ' + inv['ID'] + ' · ' + linhas.map(r => r['Código'] + ': ' + r['Justificativa']).join('; '), inventario: inv['ID'], itens }, adm, true);
+    });
+  }
+  function periodo(comp) {
+    const [y, m] = comp.split('-').map(Number), civil = DB.config['Tipo de fechamento'] === 'Mês civil', dia = Number(DB.config['Dia de início do período de medição']) || 1;
+    const f = (yy, mm, dd) => ds(new Date(yy, mm - 1, dd, 12));
+    const prox = f(y, m + 1, 1).slice(0, 7);
+    return civil || dia <= 1 ? { ini: f(y, m, 1), fim: f(y, m + 1, 0), prox } : { ini: f(y, m - 1, dia), fim: f(y, m, dia - 1), prox };
+  }
+  function renomear(de, para, checar) {
+    const l = DB.locais.find(x => x['Código'] === de); if (!l) erro('Local não encontrado: ' + de);
+    if (checar && DB.locais.some(x => x['Código'] === para)) erro('Já existe o local ' + para + '.');
+    const mm = para.match(/^([A-Z][A-Z0-9]{1,11})-P(\d{2})(?:-N(\d{1,2}))?$/);
+    Object.assign(l, { 'Código': para }, mm ? { 'Área': mm[1], 'Prateleira': +mm[2], 'Nível': mm[3] ? +mm[3] : '' } : {});
+    DB.movimentacoes.forEach(m => { if (m['Local'] === de) m['Local'] = para; if (m['Local destino'] === de) m['Local destino'] = para; });
+    DB.materiais.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
+    DB.ferramentas.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
+    DB.inventarioItens.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
+  }
   function upsert(lista, chave, valor, reg) {
     const i = lista.findIndex(x => String(x[chave]).toLowerCase() === String(valor).toLowerCase());
     if (i >= 0) lista[i] = reg; else lista.push(reg);
@@ -454,16 +663,18 @@
     DB = {
       ok: true, geradoEm: hoje + 'T08:00:00',
       config: { 'Nome da operação': 'TPC · REFAP — Almoxarifado (demonstração)', 'Dias sem saída para item parado': 90, 'Janela do consumo médio (dias)': 90, 'Alerta de validade (dias)': 30, 'Prazo de reposição padrão (dias)': 15, 'Endereço do site': '',
-        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim' },
-      usuarios: [['admin', 'Carlos Almeida', 'carlos.almeida@exemplo.com', 'Administrador'], ['almox', 'Fernanda Rocha', 'fernanda.rocha@exemplo.com', 'Entrada e saída'], ['inventario', 'Marcos Vieira', '', 'Inventário'], ['consulta', 'Juliana Prado', 'juliana.prado@exemplo.com', 'Consulta'], ['aprovador', 'Paulo Mendes', '', 'Aprovador'], ['solicitante', 'Ana Lima', '', 'Solicitante']]
+        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim',
+        'Tipo de fechamento': 'Período de medição', 'Dia de início do período de medição': 26, 'Inventário: aprovar ajustes acima de (R$)': 0, 'Inventário rotativo: dias entre contagens A/B/C': '30/90/180' },
+      usuarios: [['admin', 'Carlos Almeida', 'carlos.almeida@exemplo.com', 'Administrador'], ['almox', 'Fernanda Rocha', 'fernanda.rocha@exemplo.com', 'Entrada e saída'], ['inventario', 'Marcos Vieira', '', 'Inventário'], ['consulta', 'Juliana Prado', 'juliana.prado@exemplo.com', 'Consulta'], ['aprovador', 'Paulo Mendes', '', 'Aprovador'], ['solicitante', 'Ana Lima', '', 'Solicitante'], ['contador', 'Tiago Nunes', '', 'Contador']]
         .map(u => ({ 'Usuário': u[0], 'Nome': u[1], 'E-mail': u[2], 'Perfil': u[3], 'Ativo': 'Sim', 'Trocar senha': 'Não', senha: 'tpc123', 'Criado em': '', 'Último acesso': '' })),
       destinatarios: [{ 'Nome': 'Carlos Almeida', 'E-mail': 'carlos.almeida@exemplo.com', 'Alerta imediato': 'Sim', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }, { 'Nome': 'Compras', 'E-mail': 'compras@exemplo.com', 'Alerta imediato': 'Não', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }],
       familias: [['Ferramentas', 'FER'], ['Produtos de limpeza', 'PLI'], ['Acessórios de limpeza', 'ALI'], ['Lubrificantes e fluidos', 'LUB'], ['Peças e componentes', 'PEC'], ['Material elétrico', 'ELE'], ['Material de escritório', 'ESC'], ['Consumíveis gerais', 'CON']]
         .map(f => ({ 'Família': f[0], 'Prefixo': f[1], 'Ativo': 'Sim' })),
       pessoas: [['Rafael Souza', '2210', 'Operador de pá carregadeira'], ['Diego Martins', '2214', 'Operador de escavadeira'], ['Lucas Pereira', '2302', 'Auxiliar de limpeza'], ['Bruno Costa', '2120', 'Mecânico'], ['Paulo Henrique', '2305', 'Auxiliar de limpeza']]
         .map(p => ({ 'Nome': p[0], 'Matrícula': p[1], 'Função': p[2], 'Ativo': 'Sim' })),
-      destinos: [['Pá carregadeira SEM 656D — 01', 'Equipamento'], ['Pá carregadeira SEM 656D — 02', 'Equipamento'], ['Escavadeira CAT 320GC', 'Equipamento'], ['Ponte rolante', 'Equipamento'], ['Descoque', 'Atividade'], ['Limpeza de equipamentos de carregamento', 'Atividade'], ['Balança rodoviária', 'Área'], ['Pátio de coque', 'Área'], ['Administrativo', 'Área']]
-        .map(d => ({ 'Destino': d[0], 'Tipo': d[1], 'Ativo': 'Sim' })),
+      ccs: [['Pá carregadeira SEM 656D — 01', 'Equipamento'], ['Pá carregadeira SEM 656D — 02', 'Equipamento'], ['Escavadeira CAT 320GC', 'Equipamento'], ['Ponte rolante', 'Equipamento'], ['Descoque', 'Atividade'], ['Limpeza de equipamentos de carregamento', 'Atividade'], ['Balança rodoviária', 'Área'], ['Pátio de coque', 'Área'], ['Administrativo', 'Área'], ['Uso individual (EPI)', 'Atividade']]
+        .map((d, i) => ({ 'Código': 'CC-' + String(i + 1).padStart(3, '0'), 'Centro de custo': d[0], 'Tipo': d[1], 'Ativo': 'Sim' })),
+      ccHist: [], areas: [], fechamentos: [], fechSaldo: [], fechCons: [],
       materiais: [], movimentacoes: [], inventarios: [], inventarioItens: [], locais: [], cas: [], assinaturas: [], solicitacoes: [], ferramentas: []
     };
     // [código, descrição, família, UN, local, mín, máx, validade, custo, prob. saída/dia, qtd máx saída, destinos, repõe]
@@ -502,7 +713,7 @@
 
     const resp = [{ nome: 'Carlos Almeida' }, { nome: 'Fernanda Rocha' }];
     const quem = { 0: 'Rafael Souza', 1: 'Rafael Souza', 2: 'Diego Martins', 3: 'Bruno Costa', 4: 'Bruno Costa', 5: 'Lucas Pereira', 6: 'Bruno Costa', 7: 'Paulo Henrique', 8: 'Lucas Pereira' };
-    const dest = DB.destinos.map(d => d['Destino']);
+    const dest = DB.ccs.map(d => d['Centro de custo']);
     let nf = 18230;
     const loteVal = (m, dia, ix) => m[7] ? { lote: 'L' + dia.replace(/-/g, '').slice(2) + ix, validade: addD(dia, m[0] === 'PLI-0004' ? 175 : 360) } : {};
     // saldo inicial
@@ -578,18 +789,35 @@
       { codigo: 'CON-0002', quantidade: Math.min(8, Math.floor(estado()['CON-0002'].locais['G-02'] / 2)), local: 'G-02', localDestino: 'OFICINA' }] }, resp[0]);
     const dz = estado()['PLI-0002'].locais['B-01'];
     if (dz >= 2) movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Apoio à limpeza no pátio', itens: [{ codigo: 'PLI-0002', quantidade: 2, local: 'B-01', localDestino: 'CONTAINER-1' }] }, resp[1]);
-    // inventário de acessórios de limpeza há ~40 dias
+    // endereços no padrão Área-Prateleira-Nível (estante A..G vira prateleira 1..7 da área ALM)
+    DB.areas = [['ALM', 'Almoxarifado principal', 'Armazenagem'], ['OFICINA', 'Armário da oficina (uso rápido)', 'Armazenagem'], ['PATIO', 'Container de apoio no pátio', 'Armazenagem'],
+      ['HIGIENIZACAO', 'EPIs aguardando higienização', 'Higienização'], ['GERAL', 'Local geral / não definido', 'Armazenagem']].map(a => ({ 'Área': a[0], 'Descrição': a[1], 'Tipo': a[2], 'Ativo': 'Sim' }));
+    DB.locais.slice().forEach(l => {
+      const c = l['Código'], m = c.match(/^([A-G])-(\d{2})$/);
+      if (m) { renomear(c, 'ALM-P' + String('ABCDEFG'.indexOf(m[1]) + 1).padStart(2, '0') + '-N' + (+m[2]), false); l['Descrição'] = 'Estante ' + m[1] + ' · ' + (l['Área'] || ''); l['Área'] = 'ALM'; }
+      else if (c === 'CONTAINER-1') { renomear(c, 'PATIO-P01', false); l['Área'] = 'PATIO'; l['Prateleira'] = 1; }
+      else l['Área'] = c === 'OFICINA' ? 'OFICINA' : c === 'GERAL' ? 'GERAL' : l['Área'];
+      l['Tipo'] = l['Tipo'] || 'Armazenagem';
+    });
+    if (!DB.locais.some(l => l['Código'] === 'HIGIENIZACAO')) DB.locais.push({ 'Código': 'HIGIENIZACAO', 'Descrição': 'EPIs aguardando higienização', 'Área': 'HIGIENIZACAO', 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': 'Higienização' });
+    ['ALM-P01-N3', 'ALM-P02-N3', 'ALM-P03-N3'].forEach(c => { if (!DB.locais.some(l => l['Código'] === c)) DB.locais.push({ 'Código': c, 'Descrição': 'Vazio', 'Área': 'ALM', 'Ativo': 'Sim', 'Prateleira': +c[6], 'Nível': 3, 'Tipo': 'Armazenagem' }); });
+    // inventário de acessórios de limpeza há ~40 dias: abrir → 1ª contagem → 2ª → aprovação
     const dInv = addD(hoje, -40);
-    const est = estado();
-    API.inventario({
-      data: dInv, familia: 'Acessórios de limpeza', observacao: 'Inventário mensal rotativo',
-      itens: M.filter(m => m[2] === 'Acessórios de limpeza').map(m => ({ codigo: m[0], local: m[4], contado: m[0] === 'ALI-0003' ? Math.max(est[m[0]].saldo - 3, 0) : est[m[0]].saldo, justificativa: m[0] === 'ALI-0003' ? 'Panos descartados por contaminação com óleo sem registro de saída' : '' }))
-    }, { nome: 'Marcos Vieira' });
+    const adm = { nome: 'Carlos Almeida', permissoes: PERFIS['Administrador'] };
+    const iv = API.abrirInventario({ data: dInv, tipo: 'Geral', familia: 'Acessórios de limpeza', observacao: 'Inventário mensal' }, { nome: 'Marcos Vieira' });
+    const lin = DB.inventarioItens.filter(r => r['Inventário'] === iv.id);
+    const cont = r => ({ codigo: r['Código'], local: r['Local'], contado: r['Código'] === 'ALI-0003' ? Math.max(r['Saldo no sistema'] - 3, 0) : r['Saldo no sistema'], justificativa: 'Panos descartados por contaminação com óleo sem registro de saída' });
+    API.contarInventario({ id: iv.id, itens: lin.map(cont) }, { nome: 'Tiago Nunes' });
+    API.contarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-0003').map(cont) }, { nome: 'Marcos Vieira' });
+    API.decidirInventario({ id: iv.id, aprovar: true, motivo: 'Conferido' }, adm);
     DB.movimentacoes.forEach(m => { if (m['Data'] > dInv && m['Inventário']) m['Data'] = dInv; });
+    // centro de custo nas movimentações geradas
+    DB.movimentacoes.forEach(m => { if (m['Destino'] && !m['Centro de custo']) { const c = ccDe(m['Destino']); if (c) m['Centro de custo'] = c['Código']; } });
   }
 
-  const PERM_ACAO = { estornar: 'estornar', inventario: 'inventario', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
-    salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config', dados: 'consultar',
+  const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', decidirInventario: 'aprovarInventario',
+    salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
+    salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
     solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
 
   function salvarSessoes() { try { sessionStorage.setItem('almox_demo_sess', JSON.stringify(sessoes)); } catch (e) { /* sem armazenamento */ } }
@@ -615,8 +843,20 @@
         if (eu.trocarSenha && acao !== 'trocarSenha') return { ok: false, erro: 'Troque sua senha provisória para continuar.', trocarSenha: true };
         const perm = PERM_ACAO[acao];
         if (perm && !eu.permissoes.includes(perm)) return { ok: false, erro: 'Seu perfil (' + eu.perfil + ') não tem permissão para esta ação.' };
+        if (acao === 'dados' && !eu.permissoes.includes('consultar')) {
+          if (!eu.permissoes.includes('contar')) return { ok: false, erro: 'Seu perfil não tem permissão para esta ação.' };
+          const ab = DB.inventarios.filter(i => INV_ABERTO.includes(i['Status'])), ids = ab.map(i => i['ID']);
+          return { ok: true, geradoEm: hojeIso(), eu, config: DB.config, perfis: Object.keys(PERFIS).map(p => ({ perfil: p, permissoes: PERFIS[p] })), familias: DB.familias,
+            materiais: DB.materiais.map(m => ({ 'Código': m['Código'], 'Descrição': m['Descrição'], 'Família': m['Família'], 'Unidade': m['Unidade'], 'Local': m['Local'], 'Ativo': m['Ativo'] })),
+            locais: DB.locais, areas: DB.areas, pessoas: [], destinos: [], cas: [], movimentacoes: [], inventarios: JSON.parse(JSON.stringify(ab)),
+            inventarioItens: DB.inventarioItens.filter(r => ids.includes(r['Inventário'])).map(r => ({ 'Inventário': r['Inventário'], 'Código': r['Código'], 'Material': r['Material'], 'Local': r['Local'], 'Contagem 1': r['Contagem 1'], 'Contagem 2': r['Contagem 2'],
+              'Recontar': r['Contagem 1'] !== '' && Math.abs(r['Contagem 1'] - r['Saldo no sistema']) > 1e-9 ? 'Sim' : '' })),
+            solicitacoes: [], ferramentas: [], fechamentos: [], usuarios: [], destinatarios: [] };
+        }
         if (acao === 'dados') {
           const c = JSON.parse(JSON.stringify(DB));
+          c.destinos = DB.ccs.map(x => ({ 'Código': x['Código'], 'Destino': x['Centro de custo'], 'Tipo': x['Tipo'], 'Ativo': x['Ativo'] }));
+          delete c.ccs; delete c.fechSaldo; delete c.fechCons;
           c.geradoEm = hojeIso(); c.eu = eu;
           c.perfis = Object.keys(PERFIS).map(p => ({ perfil: p, permissoes: PERFIS[p] }));
           c.usuarios = eu.permissoes.includes('usuarios') ? DB.usuarios.map(x => ({ usuario: x['Usuário'], nome: x['Nome'], email: x['E-mail'], perfil: x['Perfil'], ativo: x['Ativo'] === 'Sim', trocarSenha: x['Trocar senha'] === 'Sim', ultimoAcesso: x['Último acesso'] })) : [];

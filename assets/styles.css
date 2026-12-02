@@ -247,6 +247,6 @@ nav.abas .grupo-nav:first-child { border-left: 0; margin-left: 0; padding-left: 
 nav.abas button { white-space: nowrap; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; background: #b3261e; color: #fff; font-size: 11px; line-height: 18px; text-align: center; border-radius: 9px; }
 .tipos button strong { font-weight: 800; }
-nav.abas button { padding: 14px 7px 12px; }
+nav.abas button { padding: 14px 5px 12px; font-size: 14px; }
 nav.abas .grupo-nav { padding-left: 10px; margin-left: 4px; }
 .kpi.aviso .val { color: var(--amber); }

@@ -13,7 +13,7 @@
     adm: 'usuarios',
     lanc: { itens: [] }, lancs: {}, lancTela: '',
     solic: { itens: [] }, ferr: { busca: '' },
-    inv: { fam: '', local: '', cega: true, conferido: false, contagem: {}, just: {}, extras: [] },
+    inv: null, invCont: null,
     cad: 'materiais', edit: null,
     sort: {}
   };
@@ -42,6 +42,7 @@
   const dataStr = v => String(v || '').slice(0, 10);
   const fmtD = s => { s = dataStr(s); return s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : ''; };
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  const norm = s => String(s == null ? '' : s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const somaDias = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
@@ -176,7 +177,7 @@
       '<button class="btn prim" type="button" id="lgOk" style="width:100%;margin-top:18px">Entrar</button>' +
       '<p class="nota" style="margin-top:14px">Esqueceu a senha? Peça ao administrador do almoxarifado para redefinir.</p>' +
       (DEMO ? '<div class="demo-users"><strong>Demonstração</strong> · usuários de teste (senha <code>tpc123</code>):<br>' +
-        [['admin', 'Administrador'], ['almox', 'Entrada e saída'], ['inventario', 'Inventário'], ['aprovador', 'Aprovador'], ['solicitante', 'Solicitante'], ['consulta', 'Consulta']].map(u => '<button type="button" class="btn peq" data-demo="' + u[0] + '">' + u[0] + ' · ' + u[1] + '</button>').join(' ') + '</div>' : '') +
+        [['admin', 'Administrador'], ['almox', 'Entrada e saída'], ['inventario', 'Inventário'], ['aprovador', 'Aprovador'], ['solicitante', 'Solicitante'], ['consulta', 'Consulta'], ['contador', 'Contador']].map(u => '<button type="button" class="btn peq" data-demo="' + u[0] + '">' + u[0] + ' · ' + u[1] + '</button>').join(' ') + '</div>' : '') +
       '</div>';
     const ok = async () => {
       const b = $('#lgOk'); b.disabled = true; b.textContent = 'Entrando…';
@@ -251,7 +252,11 @@
 
     const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']) }));
     const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) }));
-    const destinos = (DB.destinos || []).map(d => ({ nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }));
+    // centros de custo (antigos destinos): código fixo, nome atual
+    const destinos = (DB.destinos || []).map(d => ({ cod: String(d['Código'] || d['Destino']), nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }))
+      .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
+    const mapaCC = {}; destinos.forEach(d => { mapaCC[d.cod] = d; mapaCC['n:' + norm(d.nome)] = d; });
+    const ccDe = v => mapaCC[String(v || '').trim()] || mapaCC['n:' + norm(v)] || null;
     const mats = (DB.materiais || []).map(m => ({
       cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: String(m['Local'] || '').trim().toUpperCase(),
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
@@ -263,7 +268,8 @@
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
     const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Empréstimo': -1, 'Retorno de empréstimo': 1 };
-    const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: l['Área'] || '', ativo: sim(l['Ativo']) }))
+    const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: String(l['Área'] || '').trim().toUpperCase(), ativo: sim(l['Ativo']),
+      prat: l['Prateleira'] === '' || l['Prateleira'] == null ? '' : num(l['Prateleira']), nivel: l['Nível'] === '' || l['Nível'] == null ? '' : num(l['Nível']), tipoLoc: l['Tipo'] || 'Armazenagem' }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
     const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
 
@@ -271,7 +277,8 @@
       id: m['ID'], reg: m['Registrado em'], data: dataStr(m['Data']),
       tipo: m['Tipo'], cod: String(m['Código']), desc: m['Material'], fam: m['Família'], q: num(m['Quantidade']), un: m['Unidade'],
       vu: num(m['Valor unitário']), vt: num(m['Valor total']), resp: m['Responsável'], pessoa: m['Entregue a / Devolvido por'],
-      dest: m['Destino'], nf: m['NF'], forn: m['Fornecedor'], req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
+      cc: String(m['Centro de custo'] || '').trim() || ((ccDe(m['Destino']) || {}).cod || ''),
+      dest: (mapaCC[String(m['Centro de custo'] || '').trim()] || {}).nome || m['Destino'] || '', nf: m['NF'], forn: m['Fornecedor'], req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
@@ -355,9 +362,39 @@
     const invs = (DB.inventarios || []).map(i => ({
       id: i['ID'], data: dataStr(i['Data']), resp: i['Responsável'], fam: i['Família'],
       contados: num(i['Itens contados']), diverg: num(i['Itens com divergência']), acur: num(i['Acuracidade (%)']),
-      valor: num(i['Valor ajustado']), obs: i['Observação'], locais: i['Locais'] || ''
+      valor: num(i['Valor ajustado']), obs: i['Observação'], locais: i['Locais'] || '',
+      status: i['Status'] || 'Concluído', tipo: i['Tipo'] || 'Geral', materiais: String(i['Materiais'] || '').split(',').map(x => x.trim()).filter(Boolean),
+      c1: i['Contagem 1 por'] || '', c2: i['Contagem 2 por'] || '', decPor: i['Decidido por'] || '', decEm: i['Decidido em'] || '', motivo: i['Motivo da decisão'] || ''
     })).sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
     const invItens = (DB.inventarioItens || []);
+    const INV_ABERTO = ['Em contagem', 'Recontagem', 'Aguardando aprovação'];
+    const invAbertos = invs.filter(i => INV_ABERTO.includes(i.status));
+    // curva ABC (valor consumido em 12 meses) e próxima contagem do inventário rotativo
+    const ini12 = somaDias(hoje, -365);
+    const valor12 = {}; movs.forEach(m => { if (m.ativo && m.data >= ini12) valor12[m.cod] = (valor12[m.cod] || 0) + consumoMov(m) * m.vt; });
+    const freq = String(cfg['Inventário rotativo: dias entre contagens A/B/C'] || '30/90/180').split('/').map(x => num(x) || 0);
+    const ultCont = {};
+    const invOk = {}; invs.forEach(i => { if (i.status === 'Concluído') invOk[i.id] = i.data; });
+    invItens.forEach(x => { const d = invOk[x['Inventário']]; if (d && (!ultCont[x['Código']] || d > ultCont[x['Código']])) ultCont[x['Código']] = d; });
+    const ordABC = mats.filter(m => m.ativo).map(m => ({ cod: m.cod, v: Math.max(valor12[m.cod] || 0, 0) })).sort((a, b) => b.v - a.v);
+    const totABC = ordABC.reduce((s, x) => s + x.v, 0);
+    let acum = 0;
+    const abc = {};
+    ordABC.forEach(x => {
+      const ant = acum; acum += x.v;
+      const cl = x.v > 0 && totABC > 0 ? (ant / totABC < 0.8 ? 'A' : ant / totABC < 0.95 ? 'B' : 'C') : 'C';
+      const dias = freq['ABC'.indexOf(cl)] || 180, ult = ultCont[x.cod] || '';
+      const prox = ult ? somaDias(ult, dias) : '';
+      abc[x.cod] = { classe: cl, valor: x.v, ult, prox, vencido: !ult || prox <= hoje };
+    });
+    const areas = (DB.areas || []).map(a => ({ cod: String(a['Área']).trim().toUpperCase(), desc: a['Descrição'] || '', tipo: a['Tipo'] || 'Armazenagem', ativo: sim(a['Ativo']) }))
+      .sort((a, b) => a.cod.localeCompare(b.cod));
+    const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
+      em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
+      ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
+      .sort((a, b) => b.comp.localeCompare(a.comp));
+    const fimFechado = fechamentos.filter(f => f.status === 'Fechado').reduce((x, f) => f.fim > x ? f.fim : x, '');
+    const ccHist = (DB.ccHist || []);
 
     const usuarios = DB.usuarios || [];
     const cas = (DB.cas || []).map(c => ({ ca: String(c['CA']).trim(), tipo: c['Tipo de EPI'], fab: c['Fabricante'] || '', desc: c['Descrição'] || '',
@@ -382,7 +419,7 @@
     const emprestimos = Object.values(abertos).map(a => Object.assign(a, { atraso: a.q > 1e-9 && a.prevista && a.prevista < hoje ? dias(a.prevista, hoje) : 0 }));
     const solicitacoes = (DB.solicitacoes || []).map(s => {
       let itens = []; try { itens = JSON.parse(s['Itens'] || '[]'); } catch (e) { itens = []; }
-      return { num: s['Nº'], criada: s['Criada em'], solicitante: s['Solicitante'], pessoa: s['Retirar por'], dest: s['Destino'], itens, obs: s['Observação'] || '',
+      return { num: s['Nº'], criada: s['Criada em'], solicitante: s['Solicitante'], pessoa: s['Retirar por'], dest: (ccDe(s['Destino']) || { nome: s['Destino'] }).nome, destCod: s['Destino'], itens, obs: s['Observação'] || '',
         status: s['Status'], aprovador: s['Aprovador'] || '', decidida: s['Decidida em'] || '', motivo: s['Motivo da decisão'] || '', atendPor: s['Atendida por'] || '', atendEm: s['Atendida em'] || '', doc: s['Documento'] || '' };
     }).sort((a, b) => String(b.num).localeCompare(String(a.num)));
     const emAberto = {}; emprestimos.forEach(e => { if (e.q > 1e-9 && e.pat) emAberto[e.pat] = e; });
@@ -394,7 +431,7 @@
         sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
     }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
     const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
-    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -552,7 +589,7 @@
       (serie.some(s => s.v) ? '<div class="colunas">' + serie.map(s => '<div class="coluna' + (s.ym === C.hoje.slice(0, 7) ? ' atual' : '') + '" data-dica="' + esc(rotMes(s.ym) + ': ' + brl(s.v)) + '"><span class="v">' + brlCurto(s.v) + '</span><span class="enche" style="height:' + (s.v / maxS * 100) + '%"></span></div>').join('') +
         '</div><div class="rot-colunas">' + serie.map(s => '<span>' + rotMes(s.ym) + '</span>').join('') + '</div>' : '<div class="vazio">Sem consumo registrado.</div>') +
       '<p class="nota">Saídas menos devoluções, pelo custo médio. Barra mais escura = mês atual.</p></div>' +
-      '<div class="painel"><h3>Consumo por destino · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.dest), brl) + '</div>' +
+      '<div class="painel"><h3>Consumo por centro de custo · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.dest), brl) + '</div>' +
       '<div class="painel"><h3>Consumo por família · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.fam), brl) + '</div>' +
       '<div class="painel"><h3>10 materiais mais consumidos · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(top, brl) + '</div>' +
       '</div>' +
@@ -883,7 +920,7 @@
       { t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt), csv: r => r.vt },
       { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
       { t: 'Entregue a / devolvido por', k: r => r.pessoa, h: r => esc(r.pessoa) },
-      { t: 'Destino', k: r => r.dest, h: r => esc(r.dest) },
+      { t: 'Centro de custo', k: r => r.cc + ' ' + r.dest, h: r => r.cc ? '<strong>' + esc(r.cc) + '</strong> ' + esc(r.dest) : esc(r.dest), csv: r => (r.cc ? r.cc + ' · ' : '') + r.dest },
       { t: 'NF / pedido', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
       { t: 'CA', k: r => r.ca, h: r => esc(r.ca) },
       { t: 'Aceite', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite), csv: r => r.aceite },
@@ -955,7 +992,8 @@
   function selDestinos(id, valor) {
     const grupos = {};
     C.destinos.filter(d => d.ativo).forEach(d => { (grupos[d.tipo || 'Outros'] = grupos[d.tipo || 'Outros'] || []).push(d); });
-    return '<select id="' + id + '"><option value="">Selecione…</option>' + Object.keys(grupos).map(g => '<optgroup label="' + esc(g) + '">' + grupos[g].map(d => '<option' + (d.nome === valor ? ' selected' : '') + '>' + esc(d.nome) + '</option>').join('') + '</optgroup>').join('') + '</select>';
+    const sel = C.ccDe(valor);
+    return '<select id="' + id + '"><option value="">Selecione…</option>' + Object.keys(grupos).map(g => '<optgroup label="' + esc(g) + '">' + grupos[g].map(d => '<option value="' + esc(d.cod) + '"' + (sel && sel.cod === d.cod ? ' selected' : '') + '>' + esc(d.cod + ' · ' + d.nome) + '</option>').join('') + '</optgroup>').join('') + '</select>';
   }
   function dlMateriais(filtro) {
     return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un) + '</option>').join('') + '</datalist>';
@@ -993,10 +1031,10 @@
         '<p><span class="selo t-transf">' + esc(rotMov(c)) + '</span></p>') +
       '<p class="nota">' + esc(ajuda) + '</p>' +
       '<div class="painel"><div class="form-grade">' +
-      '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '" value="' + esc(L.data || C.hoje) + '"></div>' +
+      '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(L.data || C.hoje) + '">' + (C.fimFechado ? '<span class="nota">Fechado até ' + fmtD(C.fimFechado) + '</span>' : '') + '</div>' +
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
       (t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
-      (['S01', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (c === 'S01' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
+      (['S01', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Centro de custo' + (c === 'S01' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
       (c === 'S02' ? '<div class="campo"><label>Motivo da entrega <span class="obr">*</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
       (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + C.hoje + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
       (c === 'E01' ? '<div class="campo"><label>Nota fiscal <span class="obr">*</span></label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div>' : '') +
@@ -1056,7 +1094,7 @@
       if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
       if (c === 'E04') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="HIGIENIZACAO">HIGIENIZACAO</option></select>';
-      else if (SIN_T[t] > 0) $('#iLocBox').innerHTML = selLocal('iLoc', m.local, { soAtivos: true });
+      else if (SIN_T[t] > 0) { const sg = sugerirEndereco(m); $('#iLocBox').innerHTML = selLocal('iLoc', sg.cod, { soAtivos: true }) + (sg.cod ? '<span class="nota">Sugestão: ' + esc(sg.cod) + ' (' + esc(sg.motivo) + ')</span>' : ''); }
       else {
         const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
         const pref = m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
@@ -1201,7 +1239,8 @@
     const falta = [];
     if (!L.data) falta.push('data');
     if ((t === 'Saída' || t.startsWith('Devolução') || c === 'F01') && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : c === 'F01' ? 'retirado por' : 'devolvido por');
-    if (c === 'S01' && !L.dest) falta.push('destino');
+    if (c === 'S01' && !L.dest) falta.push('centro de custo');
+    if (L.data && C.fimFechado && L.data <= C.fimFechado) { toast('Período fechado até ' + fmtD(C.fimFechado) + '. Use uma data posterior.', 'erro'); return; }
     if (c === 'S02' && !L.motivo) falta.push('motivo da entrega');
     if (c === 'E01' && (!String(L.nf || '').trim() || !String(L.forn || '').trim())) falta.push('nota fiscal e fornecedor');
     if (c === 'F01' && !L.prev) falta.push('devolução prevista');
@@ -1249,7 +1288,7 @@
       'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>' +
       (pode('solicitar') ? '<div class="painel"><h3>Nova solicitação</h3><div class="form-grade">' +
         '<div class="campo"><label>Retirar por <span class="obr">*</span></label>' + selPessoas('sPessoa', Q.pessoa) + '</div>' +
-        '<div class="campo"><label>Destino <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
+        '<div class="campo"><label>Centro de custo <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="sObs" value="' + esc(Q.obs || '') + '"></div></div>' +
         dlMateriais(m => !m.epi) + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="sMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
         '<div class="campo"><label>Quantidade</label><input type="number" id="sQ" min="0" step="any"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div>' +
@@ -1260,7 +1299,7 @@
         '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">Enviar solicitação</button></div></div>' : '') +
       tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
         (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') +
-      tab('Aprovadas · aguardando atendimento', aprov, s => '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> ' : '') +
+      tab('Aprovadas · aguardando atendimento', aprov, s => '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> <button class="btn peq" type="button" data-separar="' + esc(s.num) + '">Lista de separação</button> ' : '') +
         (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nada para atender.') +
       tab('Histórico recente', hist, s => '<span class="selo ' + (corSt[s.status] || '') + '">' + esc(s.status) + '</span>' + (s.aprovador ? '<br><span class="nota">' + esc(s.aprovador) + '</span>' : '') +
         (s.motivo ? '<br><span class="nota">' + esc(s.motivo) + '</span>' : '') + (s.atendPor ? '<br><span class="nota">atendida por ' + esc(s.atendPor) + ' · ' + esc(s.doc) + '</span>' : ''), 'Sem histórico.');
@@ -1278,7 +1317,7 @@
       $$('[data-srm]', el).forEach(b => b.onclick = () => { guarda(); Q.itens.splice(+b.dataset.srm, 1); renderRequisicao(); });
       $('#sEnviar').onclick = async e => {
         guarda();
-        if (!Q.pessoa || !Q.dest || !Q.itens.length) { toast('Preencha quem retira, o destino e pelo menos um item.', 'erro'); return; }
+        if (!Q.pessoa || !Q.dest || !Q.itens.length) { toast('Preencha quem retira, o centro de custo e pelo menos um item.', 'erro'); return; }
         const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => 'Solicitação ' + r.numero + ' enviada para aprovação.');
         if (r) { UI.solic = { itens: [] }; renderRequisicao(); }
       };
@@ -1305,6 +1344,7 @@
         if (r) fecharModal();
       };
     });
+    $$('[data-separar]', el).forEach(b => b.onclick = () => { const s = achar(b.dataset.separar); imprimirSeparacao(s.num, s.pessoa + ' · ' + s.dest, s.itens.filter(i => i.aprovada > 0).map(i => ({ codigo: i.codigo, q: i.aprovada }))); });
     $$('[data-atender]', el).forEach(b => b.onclick = () => {
       const s = achar(b.dataset.atender);
       const linhas = s.itens.filter(i => i.aprovada > 0);
@@ -1374,7 +1414,7 @@
         '<div class="painel"><div class="form-grade">' +
         '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="nData" max="' + C.hoje + '" value="' + esc(N.data || C.hoje) + '"></div>' +
         '<div class="campo"><label>Retirado por <span class="obr">*</span></label>' + selPessoas('nPessoa', N.pessoa) + '</div>' +
-        '<div class="campo"><label>Destino / uso</label>' + selDestinos('nDest', N.dest) + '</div>' +
+        '<div class="campo"><label>Centro de custo</label>' + selDestinos('nDest', N.dest) + '</div>' +
         '<div class="campo"><label>Devolver até <span class="obr">*</span></label><input type="date" id="nPrev" min="' + C.hoje + '" value="' + esc(N.prev || somaDias(C.hoje, prazo)) + '"></div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
@@ -1726,7 +1766,7 @@
     };
     const porDesc = {}; C.mats.forEach(m => { porDesc[norm(m.desc)] = m; });
     const pessoas = new Set(C.pessoas.filter(p => p.ativo).map(p => norm(p.nome)));
-    const destinos = new Set(C.destinos.filter(d => d.ativo).map(d => norm(d.nome)));
+    const destinos = new Set(C.destinos.filter(d => d.ativo).flatMap(d => [norm(d.nome), norm(d.cod)]));
     const tiposOk = { 'saída': 'Saída', 'saida': 'Saída', 'devolução': 'Devolução', 'devolucao': 'Devolução', 'entrada': 'Entrada', 'ajuste +': 'Ajuste +', 'ajuste -': 'Ajuste -', 'ajuste −': 'Ajuste -', 'transferência': 'Transferência', 'transferencia': 'Transferência',
       'descarte': 'Descarte', 'devolução p/ descarte': 'Devolução p/ descarte', 'devolucao p/ descarte': 'Devolução p/ descarte' };
     const itens = [];
@@ -1755,10 +1795,10 @@
       else if (!it.mat.ativo && it.tipo !== 'Ajuste -') e.push('material inativo');
       if (!(it.q > 0)) e.push('quantidade inválida');
       if (it.tipo === 'Saída' && !it.pessoa) e.push('falta "Entregue a"');
-      if (it.tipo === 'Saída' && !it.dest && !(it.mat && it.mat.epi)) e.push('falta destino');
+      if (it.tipo === 'Saída' && !it.dest && !(it.mat && it.mat.epi)) e.push('falta centro de custo');
       if (it.tipo === 'Devolução' && !it.pessoa) e.push('falta "Devolvido por"');
       if (it.pessoa && !pessoas.has(norm(it.pessoa))) e.push('pessoa "' + it.pessoa + '" não cadastrada');
-      if (it.dest && !destinos.has(norm(it.dest))) e.push('destino "' + it.dest + '" não cadastrado');
+      if (it.dest && !destinos.has(norm(it.dest)) && !(it.tipo === 'Entrega histórica' && C.ccDe(it.dest))) e.push('centro de custo "' + it.dest + '" não cadastrado ou inativo');
       if (it.tipo.startsWith('Ajuste') && !it.just) e.push('ajuste sem justificativa');
       if (it.tipo === 'Entrada' && it.mat && it.mat.val && (!it.validade || it.validade === 'inválida')) e.push('informe a validade');
       if (it.loc && !C.mapaLoc[it.loc]) e.push('local "' + it.loc + '" não cadastrado');
@@ -1779,7 +1819,7 @@
         else if (it.locDest === it.loc) e.push('origem e destino iguais');
       }
       if (it.pessoa) { const p = C.pessoas.find(x => norm(x.nome) === norm(it.pessoa)); if (p) it.pessoa = p.nome; }
-      if (it.dest) { const d = C.destinos.find(x => norm(x.nome) === norm(it.dest)); if (d) it.dest = d.nome; }
+      if (it.dest) { const d = C.ccDe(it.dest); if (d) it.dest = d.cod; }
       itens.push(it);
     });
     if (!itens.length) throw new Error('A planilha não tem lançamentos preenchidos (a linha de EXEMPLO é ignorada).');
@@ -1861,109 +1901,321 @@
   }
 
   // ------------------------------------------------------------------ INVENTÁRIO
+  // sugestão de endereço para guardar: local padrão → onde já tem saldo → endereço vazio da mesma área
+  function sugerirEndereco(m) {
+    const at = c => C.mapaLoc[c] && C.mapaLoc[c].ativo && C.mapaLoc[c].tipoLoc === 'Armazenagem';
+    if (m.local && at(m.local)) return { cod: m.local, motivo: 'local padrão do material' };
+    const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9 && at(k)).sort((a, b) => m.locs[b] - m.locs[a]);
+    if (com.length) return { cod: com[0], motivo: 'já tem saldo deste material' };
+    const ocup = {}; C.mats.forEach(x => Object.keys(x.locs).forEach(k => { if (x.locs[k] > 1e-9) ocup[k] = true; }));
+    const fam = C.mats.find(x => x.fam === m.fam && x.local && C.mapaLoc[x.local]);
+    const area = fam ? C.mapaLoc[fam.local].area : '';
+    const livre = C.locais.filter(l => l.ativo && l.tipoLoc === 'Armazenagem' && l.prat !== '' && !ocup[l.cod]).sort((a, b) => (b.area === area) - (a.area === area) || a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }))[0];
+    return livre ? { cod: livre.cod, motivo: 'endereço vazio' + (livre.area === area ? ' na área da família' : '') } : { cod: '', motivo: '' };
+  }
+  // lista de separação: endereços com saldo de cada item (maior saldo primeiro)
+  function imprimirSeparacao(doc, para, itens) {
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const linhas = [];
+    itens.forEach(i => {
+      const m = C.mapa[i.codigo]; if (!m) return;
+      let resta = i.q;
+      Object.keys(m.locs).filter(k => m.locs[k] > 1e-9).sort((a, b) => m.locs[b] - m.locs[a]).forEach(k => {
+        if (resta <= 1e-9) return;
+        const t = Math.min(resta, m.locs[k]); resta -= t;
+        linhas.push({ loc: k, m, q: t, saldo: m.locs[k] });
+      });
+      if (resta > 1e-9) linhas.push({ loc: 'SEM SALDO', m, q: resta, saldo: 0 });
+    });
+    linhas.sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }));
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Separação ' + esc(doc) + '</title><style>@page{size:A4;margin:10mm}body{font-family:Raleway,Arial,sans-serif;font-size:10pt;color:#1d1d1b}' +
+      'h1{font-size:14pt;color:#0047bb;margin:0}table{width:100%;border-collapse:collapse;margin-top:8px}th{background:#0047bb;color:#fff;text-align:left;padding:4px}td{border-bottom:1px solid #ccc;padding:6px 4px}td.n{text-align:right}td.q{width:22mm;border:1px solid #999}</style></head><body>' +
+      '<h1>Lista de separação · ' + esc(doc) + '</h1><p>' + esc(para) + ' · ordenada por endereço</p><table><thead><tr><th>Endereço</th><th>Código</th><th>Material</th><th>Separar</th><th>UN</th><th>Saldo no endereço</th><th>Separado</th></tr></thead><tbody>' +
+      linhas.map(l => '<tr><td><strong>' + esc(l.loc) + '</strong></td><td>' + esc(l.m.cod) + '</td><td>' + esc(l.m.desc) + '</td><td class="n"><strong>' + qtd(l.q) + '</strong></td><td>' + esc(l.m.un) + '</td><td class="n">' + qtd(l.saldo) + '</td><td class="q"></td></tr>').join('') +
+      '</tbody></table><p style="margin-top:14px">Separado por: ______________________ Data: ___/___/______</p><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>');
+    w.document.close();
+  }
+
+  // ------------------------------------------------------------------ FECHAMENTO MENSAL
+  function compDe(ymd) {
+    const civil = (C.cfg['Tipo de fechamento'] || 'Período de medição') === 'Mês civil';
+    const dia = Math.round(num(C.cfg['Dia de início do período de medição'])) || 1;
+    if (civil || dia <= 1 || +ymd.slice(8, 10) < dia) return ymd.slice(0, 7);
+    return somaDias(ymd.slice(0, 8) + '01', 32).slice(0, 7);
+  }
+  function periodoDe(comp) {
+    const civil = (C.cfg['Tipo de fechamento'] || 'Período de medição') === 'Mês civil';
+    const dia = Math.round(num(C.cfg['Dia de início do período de medição'])) || 1;
+    const [y, m] = comp.split('-').map(Number);
+    const f = (yy, mm, dd) => { const d = new Date(yy, mm - 1, dd, 12); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+    if (civil || dia <= 1) return { ini: f(y, m, 1), fim: f(y, m + 1, 0) };
+    return { ini: f(y, m - 1, dia), fim: f(y, m, dia - 1) };
+  }
+  function proxComp(comp) { const [y, m] = comp.split('-').map(Number); const d = new Date(y, m, 1, 12); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+  function renderFechamento() {
+    const el = $('#aba-fechamento');
+    const F = C.fechamentos, fech = F.filter(f => f.status === 'Fechado').sort((a, b) => a.comp.localeCompare(b.comp));
+    const ult = fech[fech.length - 1];
+    const sug = UI.fechComp || (ult ? proxComp(ult.comp) : compDe(somaDias(C.hoje, -35)));
+    const p = periodoDe(sug);
+    const tipoTxt = (C.cfg['Tipo de fechamento'] || 'Período de medição') + ((C.cfg['Tipo de fechamento'] || 'Período de medição') === 'Mês civil' ? '' : ' (início dia ' + (C.cfg['Dia de início do período de medição'] || 26) + ')');
+    const t = tabela('fech', [
+      { t: 'Competência', k: r => r.comp, h: r => '<strong>' + esc(r.comp.slice(5) + '/' + r.comp.slice(0, 4)) + '</strong>' },
+      { t: 'Período', k: r => r.ini, h: r => fmtD(r.ini) + ' a ' + fmtD(r.fim) },
+      { t: 'Situação', k: r => r.status, h: r => r.status === 'Fechado' ? '<span class="selo ok">Fechado</span>' : '<span class="selo repor">Reaberto</span>' + (r.reabJust ? '<br><span class="nota">' + esc(r.reabPor + ': ' + r.reabJust) + '</span>' : '') },
+      { t: 'Estoque no fim', num: 1, k: r => r.valor, h: r => brl(r.valor) },
+      { t: 'Entradas', num: 1, k: r => r.entradas, h: r => brl(r.entradas) },
+      { t: 'Consumo', num: 1, k: r => r.consumo, h: r => '<strong>' + brl(r.consumo) + '</strong>' },
+      { t: 'Descarte', num: 1, k: r => r.descarte, h: r => brl(r.descarte) },
+      { t: 'Ajustes inv.', num: 1, k: r => r.ajustes, h: r => brl(r.ajustes) },
+      { t: 'Fechado por', k: r => r.por, h: r => esc(r.por) + '<br><span class="nota">' + fmtD(dataStr(r.em)) + '</span>' }
+    ], F, { ordem: { c: 0, d: -1 }, clique: r => abrirFechamento(r) });
+    el.innerHTML = '<h2 class="secao">Fechamento mensal</h2>' +
+      '<p class="nota">Tipo: <strong>' + esc(tipoTxt) + '</strong> (Administração → Configurações). Fechar grava a foto do saldo e do valor do estoque no fim do período e o consumo por centro de custo, e <strong>bloqueia</strong> lançamentos e estornos com data até o fim do período. ' +
+      'Os fechamentos são em sequência; só o último pode ser reaberto, pelo administrador, com justificativa.' + (C.fimFechado ? ' Fechado até <strong>' + fmtD(C.fimFechado) + '</strong>.' : ' Nenhum período fechado ainda.') + '</p>' +
+      (pode('fechar') ? '<div class="painel"><h3>Fechar período</h3><div class="form-grade">' +
+        '<div class="campo"><label>Competência</label>' + (ult ? '<input type="month" id="fComp" value="' + esc(sug) + '" readonly>' : '<input type="month" id="fComp" value="' + esc(sug) + '">') + '<span class="nota">' + (ult ? 'Próxima da sequência.' : 'Escolha o primeiro período a fechar.') + '</span></div>' +
+        '<div class="campo"><label>Período</label><input type="text" readonly value="' + fmtD(p.ini) + ' a ' + fmtD(p.fim) + '"></div>' +
+        '</div>' + (p.fim >= C.hoje ? '<p class="msg erro" style="box-shadow:none">Este período termina em ' + fmtD(p.fim) + ': só pode ser fechado depois disso.</p>' : '') +
+        (C.invAbertos.some(i => i.data <= p.fim) ? '<p class="msg erro" style="box-shadow:none">Há inventário em andamento com data dentro do período. Conclua ou cancele antes.</p>' : '') +
+        '<div class="rodape-form">' + (ult ? '<button class="btn" type="button" id="fReabrir">Reabrir ' + esc(ult.comp.slice(5) + '/' + ult.comp.slice(0, 4)) + '</button>' : '') + '<button class="btn prim" type="button" id="fFechar"' + (p.fim >= C.hoje ? ' disabled' : '') + '>Fechar ' + esc(sug.slice(5) + '/' + sug.slice(0, 4)) + '</button></div></div>' : '') +
+      '<div style="margin-top:16px" id="tFech">' + t.html + '</div><p class="nota">Clique numa competência para ver o consumo por centro de custo e o saldo do fechamento (com exportação CSV).</p>';
+    ligarTabela($('#tFech'), t);
+    if ($('#fComp') && !ult) $('#fComp').onchange = e => { UI.fechComp = e.target.value; renderFechamento(); };
+    if ($('#fFechar')) $('#fFechar').onclick = async e => {
+      if (!confirmar('Fechar ' + sug + ' (' + fmtD(p.ini) + ' a ' + fmtD(p.fim) + ')? Lançamentos com data até ' + fmtD(p.fim) + ' ficarão bloqueados.')) return;
+      if (await gravar('fecharPeriodo', { competencia: sug }, e.target, r => 'Período ' + r.competencia + ' fechado: estoque ' + brl(r.valorEstoque) + ', consumo ' + brl(r.consumo) + '.')) { UI.fechComp = null; renderFechamento(); }
+    };
+    if ($('#fReabrir')) $('#fReabrir').onclick = async e => {
+      const j = window.prompt('Justificativa para reabrir ' + ult.comp + ':');
+      if (!j) return;
+      if (await gravar('reabrirPeriodo', { competencia: ult.comp, justificativa: j }, e.target, 'Período ' + ult.comp + ' reaberto.')) renderFechamento();
+    };
+  }
+  async function abrirFechamento(f) {
+    if (f.status !== 'Fechado') { toast('Período reaberto: feche de novo para gerar a foto.', 'erro'); return; }
+    const r = await chamar('fechamento', { competencia: f.comp });
+    if (!r || !r.ok) { toast((r && r.erro) || 'Não foi possível carregar o fechamento.', 'erro'); return; }
+    const porCC = {};
+    r.consumo.forEach(x => { const k = (x['Centro de custo'] || '—') + '|' + x['Nome do centro de custo']; const g = porCC[k] = porCC[k] || { cc: x['Centro de custo'] || '—', nome: x['Nome do centro de custo'], cons: 0, hist: 0, desc: 0, outros: 0 };
+      const v = num(x['Valor']); if (x['Tipo'] === 'Consumo') g.cons += v; else if (x['Tipo'] === 'Entrega histórica') g.hist += v; else if (x['Tipo'] === 'Descarte') g.desc += v; else g.outros += v; });
+    const lin = Object.values(porCC).sort((a, b) => (b.cons + b.hist) - (a.cons + a.hist));
+    const porFam = {}; r.saldo.forEach(x => { porFam[x['Família'] || '—'] = (porFam[x['Família'] || '—'] || 0) + num(x['Valor']); });
+    abrirModal('Fechamento ' + f.comp.slice(5) + '/' + f.comp.slice(0, 4) + ' · ' + fmtD(f.ini) + ' a ' + fmtD(f.fim),
+      '<div class="kpis" style="margin-top:0">' + kpi('Estoque no fim', brl(f.valor), r.saldo.length + ' linhas (material × endereço)', '') + kpi('Consumo', brl(f.consumo), 'saídas − devoluções + entregas históricas', '') +
+      kpi('Entradas', brl(f.entradas), 'E01 + E02', '') + kpi('Descarte', brl(f.descarte), 'ajustes inv. ' + brl(f.ajustes), '') + '</div>' +
+      '<h3>Consumo por centro de custo</h3><div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Centro de custo</th><th class="sem-ordem num">Consumo</th><th class="sem-ordem num">Entrega histórica</th><th class="sem-ordem num">Descarte</th><th class="sem-ordem num">Outros</th></tr></thead><tbody>' +
+      lin.map(g => '<tr><td><strong>' + esc(g.cc) + '</strong> ' + esc(g.nome) + '</td><td class="num">' + brl(g.cons) + '</td><td class="num">' + brl(g.hist) + '</td><td class="num">' + brl(g.desc) + '</td><td class="num">' + brl(g.outros) + '</td></tr>').join('') +
+      '</tbody></table></div><h3 style="margin-top:16px">Estoque no fim por família</h3><div class="tab-wrap"><table><tbody>' +
+      Object.keys(porFam).sort((a, b) => porFam[b] - porFam[a]).map(k => '<tr><td>' + esc(k) + '</td><td class="num">' + brl(porFam[k]) + '</td></tr>').join('') + '</tbody></table></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="fCsvC">CSV do consumo</button><button class="btn" type="button" id="fCsvS">CSV do saldo</button></div>', 'largo');
+    const cs = (nome, rows) => { if (!rows.length) { toast('Sem linhas.', 'erro'); return; } const cols = Object.keys(rows[0]); csv(nome, cols.map(c => ({ t: c, csv: x => x[c] })), rows); };
+    $('#fCsvC').onclick = () => cs('consumo_' + f.comp, r.consumo);
+    $('#fCsvS').onclick = () => cs('saldo_' + f.comp, r.saldo);
+  }
+
+  // ------------------------------------------------------------------ INVENTÁRIO EM ETAPAS
+  // abrir (bloqueia os locais) → 1ª contagem cega → 2ª contagem só das divergências → aprovação do administrador → ajustes A01/A02
+  function rotEscopoInv(i) {
+    if (i.tipo === 'Rotativo') return 'Rotativo · ' + i.materiais.length + ' materiais';
+    const ls = String(i.locais || '').split(',').map(x => x.trim()).filter(x => x && x !== 'Todos');
+    return (ls.length ? (ls.length > 3 ? ls.slice(0, 2).join(', ') + ' … (' + ls.length + ' endereços)' : ls.join(', ')) : 'Todos os locais') + (i.fam && i.fam !== 'Todas' ? ' · ' + i.fam : '');
+  }
+  function seloInv(st) {
+    const cls = { 'Em contagem': 'repor', 'Recontagem': 'repor', 'Aguardando aprovação': 'maximo', 'Concluído': 'ok', 'Rejeitado': 'zerado', 'Cancelado': 'inativo' }[st] || 'ok';
+    return '<span class="selo ' + cls + '">' + esc(st) + '</span>';
+  }
+  function itensDoInv(id) { return C.invItens.filter(x => x['Inventário'] === id); }
+  function precisaRecontar(x) {
+    if (x['Recontar'] !== undefined) return x['Recontar'] === 'Sim' && String(x['Contagem 2']) === '';
+    return String(x['Contagem 1']) !== '' && String(x['Contagem 2']) === '' && Math.abs(num(x['Contagem 1']) - num(x['Saldo no sistema'])) > 1e-9;
+  }
+
   function renderInventario() {
     const el = $('#aba-inventario');
-    const I = UI.inv;
-    I.extras = I.extras || [];
-    // uma linha por material × local: locais onde o item tem saldo + o local padrão + itens achados fora do lugar
-    const linhasInv = [];
-    const vistos = {};
-    const add = (m, loc) => { const k = m.cod + '|' + loc; if (vistos[k]) return; vistos[k] = 1; linhasInv.push({ m, loc, k, sis: m.locs[loc] || 0 }); };
-    C.mats.filter(m => m.ativo && (!I.fam || m.fam === I.fam)).forEach(m => {
-      Object.keys(m.locs).forEach(loc => { if (!I.local || loc === I.local) add(m, loc); });
-      if (m.local && (!I.local || m.local === I.local)) add(m, m.local);
-    });
-    I.extras.forEach(x => { const m = C.mapa[x.cod]; if (m) add(m, x.loc); });
-    linhasInv.sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.m.cod.localeCompare(b.m.cod));
-    const mostrarSaldo = !I.cega || I.conferido;
-    let diverg = 0, contados = 0;
-    const linhas = linhasInv.map(r => {
-      const c = I.contagem[r.k];
-      const tem = c !== undefined && c !== '';
-      const dif = tem ? Math.round((num(c) - r.sis) * 1000) / 1000 : null;
-      if (tem) { contados++; if (dif) diverg++; }
-      return '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.m.cod) + '</strong> ' + esc(r.m.desc) + '</td><td>' + esc(r.m.un) + '</td>' +
-        (mostrarSaldo ? '<td class="num">' + qtd(r.sis) + '</td>' : '') +
-        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + (tem ? esc(c) : '') + '"' + (I.conferido ? ' disabled' : '') + '></td>' +
-        (mostrarSaldo ? '<td class="num" data-dif="' + esc(r.k) + '">' + (dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>') + '</td>' : '') +
-        (I.conferido ? '<td>' + (dif ? '<input type="text" style="width:100%" placeholder="Motivo da diferença" data-just="' + esc(r.k) + '" value="' + esc(I.just[r.k] || '') + '">' : '') + '</td>' : '') + '</tr>';
+    const K = UI.invCont;
+    if (K && C.invAbertos.some(i => i.id === K.id)) return renderContagem(el, C.invAbertos.find(i => i.id === K.id));
+    UI.invCont = null;
+    const I = UI.inv = UI.inv && UI.inv.v7 ? UI.inv : { v7: 1, aba: 'geral', area: '', local: '', fam: '', sel: {} };
+    const abertos = C.invAbertos.map(i => {
+      const itens = itensDoInv(i.id);
+      const acoes = [];
+      if (i.status === 'Em contagem' && pode('contar')) acoes.push('<button class="btn peq prim" type="button" data-contar="' + esc(i.id) + '">Digitar 1ª contagem</button>');
+      if (i.status === 'Recontagem' && pode('contar')) acoes.push('<button class="btn peq prim" type="button" data-contar="' + esc(i.id) + '">Digitar 2ª contagem (' + itens.filter(precisaRecontar).length + ')</button>');
+      if (i.status === 'Aguardando aprovação' && pode('aprovarInventario')) acoes.push('<button class="btn peq prim" type="button" data-aprovar="' + esc(i.id) + '">Analisar e aprovar</button>');
+      acoes.push('<button class="btn peq" type="button" data-folha="' + esc(i.id) + '">Folha de contagem</button>');
+      if (pode('inventario')) acoes.push('<button class="btn peq" type="button" data-cancinv="' + esc(i.id) + '">Cancelar</button>');
+      return '<tr><td><strong>' + esc(i.id) + '</strong><br><span class="nota">' + fmtD(i.data) + '</span></td><td>' + esc(rotEscopoInv(i)) + '</td><td class="num">' + qtd(itens.length) + '</td><td>' + seloInv(i.status) +
+        (i.c1 ? '<br><span class="nota">1ª: ' + esc(i.c1) + (i.c2 ? ' · 2ª: ' + esc(i.c2) : '') + '</span>' : '') + '</td><td>' + acoes.join(' ') + '</td></tr>';
     }).join('');
-
+    let abrir = '';
+    if (pode('inventario')) {
+      const areasLoc = C.areas.filter(a => C.locais.some(l => l.area === a.cod && l.ativo));
+      const locsArea = C.locais.filter(l => l.ativo && (!I.area || l.area === I.area));
+      if (I.aba === 'geral') {
+        abrir = '<div class="form-grade">' +
+          '<div class="campo"><label>Área</label><select id="vArea"><option value="">Todas</option>' + areasLoc.map(a => '<option' + (a.cod === I.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Endereço</label><select id="vLocal"><option value="">' + (I.area ? 'Todos da área ' + esc(I.area) : 'Todos os endereços') + '</option>' + locsArea.map(l => '<option' + (l.cod === I.local ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Família</label><select id="vFam"><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(I.data || C.hoje) + '"></div>' +
+          '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>';
+      } else {
+        const lista = C.mats.filter(m => m.ativo && C.abc[m.cod]).map(m => Object.assign({ m }, C.abc[m.cod]))
+          .sort((a, b) => (b.vencido - a.vencido) || a.classe.localeCompare(b.classe) || b.valor - a.valor);
+        if (!Object.keys(I.sel).length) lista.filter(x => x.vencido && x.classe === 'A' && (x.m.saldo > 0 || x.m.local)).slice(0, 30).forEach(x => { I.sel[x.m.cod] = true; });
+        const nVenc = lista.filter(x => x.vencido).length;
+        abrir = '<p class="nota">Curva ABC pelo valor consumido nos últimos 12 meses (A = 80% do valor, B = próximos 15%, C = resto). Intervalo entre contagens (A/B/C): ' + esc(C.cfg['Inventário rotativo: dias entre contagens A/B/C'] || '30/90/180') + ' dias. ' +
+          nVenc + ' materiais com contagem vencida. Marque os que vai contar agora: eles ficam bloqueados em todos os endereços até a conclusão.</p>' +
+          '<div class="form-grade"><div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
+          '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>' +
+          '<div class="linha-acoes"><span class="nota" id="vNsel"></span><span><button class="btn peq" type="button" id="vSelVenc">Marcar vencidos</button> <button class="btn peq" type="button" id="vSelNada">Desmarcar todos</button></span></div>' +
+          '<div class="tab-wrap" style="max-height:380px;overflow:auto"><table><thead><tr><th class="sem-ordem"></th><th class="sem-ordem">Classe</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Consumo 12 meses</th><th class="sem-ordem">Última contagem</th><th class="sem-ordem">Próxima</th><th class="sem-ordem">Endereços</th></tr></thead><tbody>' +
+          lista.map(x => '<tr><td><input type="checkbox" data-abc="' + esc(x.m.cod) + '"' + (I.sel[x.m.cod] ? ' checked' : '') + '></td><td><strong>' + x.classe + '</strong></td><td><strong>' + esc(x.m.cod) + '</strong> ' + esc(x.m.desc) + '</td><td class="num">' + brl(x.valor) + '</td><td>' + (fmtD(x.ult) || '<span class="nota">nunca</span>') + '</td><td>' +
+            (x.vencido ? '<strong style="color:var(--red)">' + (x.prox ? fmtD(x.prox) : 'agora') + '</strong>' : fmtD(x.prox)) + '</td><td class="nota">' + esc(Object.keys(x.m.locs).filter(k => x.m.locs[k] > 1e-9).join(', ') || x.m.local || '—') + '</td></tr>').join('') +
+          '</tbody></table></div>';
+      }
+      abrir = '<h2 class="secao" style="margin-top:24px">Abrir inventário</h2><div class="painel">' +
+        '<div class="tipos" style="margin-bottom:12px">' + [['geral', 'Geral (por endereço / família)'], ['rotativo', 'Rotativo (curva ABC)']].map(x => '<button type="button" data-invaba="' + x[0] + '" class="' + (I.aba === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+        abrir + '<p class="nota">Ao abrir, o sistema grava o saldo de cada material × endereço e <strong>bloqueia</strong> entradas, saídas, transferências e estornos desses itens até o inventário terminar. A contagem é cega: quem conta não vê o saldo do sistema.</p>' +
+        '<div class="rodape-form"><button class="btn prim" type="button" id="vAbrir">Abrir inventário e bloquear</button></div></div>';
+    }
+    const fechados = C.invs.filter(i => !C.invAbertos.includes(i));
     const hist = tabela('invs', [
       { t: 'Data', k: r => r.data, h: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => esc(r.id) },
-      { t: 'Local', k: r => r.locais, h: r => esc(r.locais || 'Todos') },
-      { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
-      { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
-      { t: 'Itens contados', num: 1, k: r => r.contados, h: r => qtd(r.contados) },
+      { t: 'Escopo', k: r => rotEscopoInv(r), h: r => esc(rotEscopoInv(r)) },
+      { t: 'Status', k: r => r.status, h: r => seloInv(r.status) },
+      { t: 'Itens', num: 1, k: r => r.contados, h: r => qtd(r.contados) },
       { t: 'Com divergência', num: 1, k: r => r.diverg, h: r => qtd(r.diverg) },
-      { t: 'Acuracidade', num: 1, k: r => r.acur, h: r => '<strong>' + qtd(r.acur) + '%</strong>' },
-      { t: 'Valor ajustado', num: 1, k: r => r.valor, h: r => brl(r.valor) }
-    ], C.invs, { clique: abrirInv, ordem: { c: 0, d: -1 } });
+      { t: 'Acuracidade', num: 1, k: r => r.acur, h: r => r.status === 'Cancelado' ? '—' : '<strong>' + qtd(r.acur) + '%</strong>' },
+      { t: 'Valor ajustado', num: 1, k: r => r.valor, h: r => brl(r.valor) },
+      { t: 'Aprovado / decidido por', k: r => r.decPor, h: r => esc(r.decPor || r.resp) }
+    ], fechados, { clique: abrirInv, ordem: { c: 0, d: -1 } });
+    el.innerHTML = '<h2 class="secao">Inventário</h2>' +
+      '<div class="painel"><h3>Em andamento</h3>' + (abertos ? '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Inventário</th><th class="sem-ordem">Escopo</th><th class="sem-ordem num">Itens</th><th class="sem-ordem">Situação</th><th class="sem-ordem">Ações</th></tr></thead><tbody>' + abertos + '</tbody></table></div>'
+        : '<p class="nota">Nenhum inventário em andamento.</p>') + '</div>' +
+      abrir + (pode('consultar') ? '<h2 class="secao" style="margin-top:28px">Inventários encerrados</h2><div id="tInv">' + hist.html + '</div>' : '');
+    $$('[data-contar]', el).forEach(b => b.onclick = () => { UI.invCont = { id: b.dataset.contar, cont: {}, just: {}, extras: [] }; renderInventario(); window.scrollTo(0, 0); });
+    $$('[data-aprovar]', el).forEach(b => b.onclick = () => abrirAprovacaoInv(C.invAbertos.find(i => i.id === b.dataset.aprovar)));
+    $$('[data-folha]', el).forEach(b => b.onclick = () => imprimirFolhaInv(C.invAbertos.find(i => i.id === b.dataset.folha)));
+    $$('[data-cancinv]', el).forEach(b => b.onclick = async () => {
+      const motivo = window.prompt('Motivo do cancelamento do inventário ' + b.dataset.cancinv + ':');
+      if (!motivo) return;
+      if (await gravar('cancelarInventario', { id: b.dataset.cancinv, motivo }, b, 'Inventário cancelado. Os itens foram liberados.')) renderInventario();
+    });
+    $$('[data-invaba]', el).forEach(b => b.onclick = () => { guardaI(); I.aba = b.dataset.invaba; renderInventario(); });
+    function guardaI() { if ($('#vData')) I.data = $('#vData').value; if ($('#vObs')) I.obs = $('#vObs').value; }
+    if ($('#vArea')) $('#vArea').onchange = e => { guardaI(); I.area = e.target.value; I.local = ''; renderInventario(); };
+    if ($('#vLocal')) $('#vLocal').onchange = e => { I.local = e.target.value; };
+    if ($('#vFam')) $('#vFam').onchange = e => { I.fam = e.target.value; };
+    const nSel = () => { if ($('#vNsel')) $('#vNsel').textContent = Object.keys(I.sel).filter(k => I.sel[k]).length + ' materiais marcados'; };
+    $$('[data-abc]', el).forEach(c => c.onchange = () => { I.sel[c.dataset.abc] = c.checked; nSel(); });
+    nSel();
+    if ($('#vSelVenc')) $('#vSelVenc').onclick = () => { guardaI(); I.sel = {}; Object.keys(C.abc).forEach(k => { if (C.abc[k].vencido && C.mapa[k] && C.mapa[k].ativo) I.sel[k] = true; }); renderInventario(); };
+    if ($('#vSelNada')) $('#vSelNada').onclick = () => { guardaI(); I.sel = { _: false }; renderInventario(); };
+    if ($('#vAbrir')) $('#vAbrir').onclick = async e => {
+      guardaI();
+      let dados;
+      if (I.aba === 'geral') {
+        const locais = I.local ? [I.local] : (I.area ? C.locais.filter(l => l.ativo && l.area === I.area).map(l => l.cod) : []);
+        dados = { tipo: 'Geral', data: I.data || C.hoje, locais, familia: I.fam || 'Todas', observacao: I.obs || '' };
+      } else {
+        const materiais = Object.keys(I.sel).filter(k => I.sel[k] && C.mapa[k]);
+        if (!materiais.length) { toast('Marque pelo menos um material.', 'erro'); return; }
+        dados = { tipo: 'Rotativo', data: I.data || C.hoje, materiais, observacao: I.obs || '' };
+      }
+      const r = await gravar('abrirInventario', dados, e.target, r => 'Inventário ' + r.id + ' aberto com ' + r.itens + ' itens. Os itens estão bloqueados até a conclusão.');
+      if (r) { I.sel = {}; renderInventario(); }
+    };
+    if ($('#tInv')) ligarTabela($('#tInv'), hist);
+  }
 
-    el.innerHTML = '<h2 class="secao">Inventário (contagem física por local)</h2>' +
-      '<p class="nota">Conte local por local. Cada linha é um material num local; as diferenças viram ajustes automáticos naquele local, com justificativa, e a acuracidade fica registrada.</p>' +
-      '<div class="painel"><div class="form-grade">' +
-      '<div class="campo"><label>Local</label>' + selLocal('vLocal', I.local || '', { todos: 'Todos os locais' }).replace('<select ', '<select ' + (I.conferido ? 'disabled ' : '')) + '</div>' +
-      '<div class="campo"><label>Família</label><select id="vFam"' + (I.conferido ? ' disabled' : '') + '><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
-      '<div class="campo"><label>Data da contagem <span class="obr">*</span></label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
-      '<div class="campo"><label>Responsável</label><input type="text" value="' + esc(C.eu.nome) + '" readonly></div>' +
-      '<label class="check"><input type="checkbox" id="vCega"' + (I.cega ? ' checked' : '') + (I.conferido ? ' disabled' : '') + '> Contagem cega (não mostrar o saldo do sistema)</label>' +
-      '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div>' +
-      '</div></div>' +
-      (I.conferido ? '' : '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista deste local?</summary>' +
-        dlMateriais() + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
-        '<div class="campo"><label>Local onde foi encontrado</label>' + selLocal('xLoc', I.local || '', { soAtivos: true }) + '</div>' +
-        '<button class="btn" type="button" id="xAdd">Incluir na contagem</button></div></details>') +
-      '<div class="linha-acoes" style="margin-top:14px"><span class="nota">' + linhasInv.length + ' linhas (material × local) · ' + contados + ' contadas' + (mostrarSaldo ? ' · ' + diverg + ' com divergência' : '') + ' · ordenado por local</span>' +
-      '<span>' + (I.conferido ? '<button class="btn" type="button" id="vVoltar">Voltar e corrigir contagem</button> <button class="btn prim" type="button" id="vGravar">Registrar inventário</button>'
-        : '<button class="btn prim" type="button" id="vConf">' + (I.cega ? 'Conferir contagem' : 'Continuar') + '</button>') + '</span></div>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Local</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th>' +
-      (mostrarSaldo ? '<th class="sem-ordem num">Saldo no local</th>' : '') + '<th class="sem-ordem num">Contado</th>' +
-      (mostrarSaldo ? '<th class="sem-ordem num">Diferença</th>' : '') + (I.conferido ? '<th class="sem-ordem">Justificativa</th>' : '') +
-      '</tr></thead><tbody>' + (linhas || '<tr><td colspan="7" class="vazio">Nenhum item neste filtro.</td></tr>') + '</tbody></table></div>' +
-      '<h2 class="secao" style="margin-top:28px">Inventários realizados</h2><div id="tInv">' + hist.html + '</div>';
-
-    const guarda = () => { I.data = $('#vData').value; I.obs = $('#vObs').value; };
-    $('#vLocal').onchange = e => { guarda(); I.local = e.target.value; renderInventario(); };
-    $('#vFam').onchange = e => { guarda(); I.fam = e.target.value; renderInventario(); };
-    $('#vCega').onchange = e => { guarda(); I.cega = e.target.checked; renderInventario(); };
+  // contagem cega: não mostra saldo do sistema nem diferença
+  function renderContagem(el, inv) {
+    const K = UI.invCont;
+    const etapa = inv.status === 'Em contagem' ? 1 : 2;
+    const linhas = itensDoInv(inv.id).filter(x => etapa === 1 || precisaRecontar(x))
+      .map(x => ({ cod: String(x['Código']), desc: x['Material'], loc: String(x['Local']).toUpperCase(), k: x['Código'] + '|' + String(x['Local']).toUpperCase() }))
+      .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, k: x.cod + '|' + x.loc, extra: true })))
+      .sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.cod.localeCompare(b.cod));
+    const feitos = linhas.filter(r => K.cont[r.k] !== undefined && K.cont[r.k] !== '').length;
+    el.innerHTML = '<h2 class="secao">' + esc(inv.id) + ' · ' + (etapa === 1 ? '1ª contagem' : '2ª contagem (só os itens com diferença)') + '</h2>' +
+      '<p class="nota">' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + '. Contagem cega: conte o que está fisicamente em cada endereço e digite a quantidade. Item não encontrado = 0. ' +
+      (etapa === 2 ? 'Estes itens não bateram na 1ª contagem: reconte com atenção e, se a diferença se confirmar, informe o motivo provável.' : '') + '</p>' +
+      '<div class="linha-acoes"><span class="nota">' + feitos + ' de ' + linhas.length + ' digitados · ordenado por endereço</span><span><button class="btn" type="button" id="kVoltar">Voltar</button> <button class="btn prim" type="button" id="kGravar">Registrar ' + etapa + 'ª contagem</button></span></div>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th>' + (etapa === 2 ? '<th class="sem-ordem">Motivo provável (se houver diferença)</th>' : '') + '</tr></thead><tbody>' +
+      linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td><td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
+        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + esc(K.cont[r.k] == null ? '' : K.cont[r.k]) + '"></td>' +
+        (etapa === 2 ? '<td><input type="text" style="width:100%" data-just="' + esc(r.k) + '" value="' + esc(K.just[r.k] || '') + '"></td>' : '') + '</tr>').join('') +
+      '</tbody></table></div>' +
+      (etapa === 1 ? '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista?</summary>' + dlMateriais() +
+        '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
+        '<div class="campo"><label>Endereço onde foi encontrado</label>' + selLocal('xLoc', '', { soAtivos: true }) + '</div><button class="btn" type="button" id="xAdd">Incluir na contagem</button></div></details>' : '');
+    $$('[data-cont]', el).forEach(i => i.oninput = () => { K.cont[i.dataset.cont] = i.value; });
+    $$('[data-just]', el).forEach(i => i.oninput = () => { K.just[i.dataset.just] = i.value; });
+    $('#kVoltar').onclick = () => { UI.invCont = null; renderInventario(); };
     if ($('#xAdd')) $('#xAdd').onclick = () => {
       const m = matDoTexto($('#xMat').value), loc = $('#xLoc').value;
-      if (!m || !loc) { toast('Escolha o material e o local.', 'erro'); return; }
-      guarda(); I.extras.push({ cod: m.cod, loc }); renderInventario();
+      if (!m || !loc) { toast('Escolha o material e o endereço.', 'erro'); return; }
+      if (linhas.some(r => r.k === m.cod + '|' + loc)) { toast('Este item já está na lista.', 'erro'); return; }
+      K.extras.push({ cod: m.cod, loc }); renderInventario();
     };
-    $$('[data-cont]', el).forEach(i => i.oninput = () => {
-      I.contagem[i.dataset.cont] = i.value;
-      const td = el.querySelector('[data-dif="' + i.dataset.cont.replace(/"/g, '\\"') + '"]');
-      if (td) { const r = linhasInv.find(x => x.k === i.dataset.cont); const dif = i.value === '' ? null : Math.round((num(i.value) - r.sis) * 1000) / 1000; td.innerHTML = dif == null ? '' : dif === 0 ? '<span class="selo ok">OK</span>' : '<strong style="color:var(--red)">' + (dif > 0 ? '+' : '') + qtd(dif) + '</strong>'; }
-    });
-    $$('[data-just]', el).forEach(i => i.oninput = () => { I.just[i.dataset.just] = i.value; });
-    if ($('#vConf')) $('#vConf').onclick = () => {
-      guarda();
-      if (!Object.keys(I.contagem).some(k => I.contagem[k] !== '')) { toast('Digite a contagem de pelo menos um item.', 'erro'); return; }
-      I.conferido = true; renderInventario();
+    $('#kGravar').onclick = async e => {
+      const falta = linhas.filter(r => K.cont[r.k] === undefined || K.cont[r.k] === '');
+      if (falta.length) { toast('Faltam ' + falta.length + ' itens sem contagem. Digite 0 para o que não foi encontrado.', 'erro'); return; }
+      const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
+      const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]) }));
+      if (!confirmar('Registrar a ' + etapa + 'ª contagem de ' + linhas.length + ' itens? Depois de registrada, a contagem não pode ser alterada.')) return;
+      const r = await gravar('contarInventario', { id: inv.id, itens: lista, extras }, e.target,
+        r => r.status === 'Concluído' ? 'Contagem registrada: sem diferenças. Inventário concluído.' : r.status === 'Recontagem' ? r.divergencias + ' itens com diferença: faça a 2ª contagem deles.' : 'Contagem registrada. ' + r.divergencias + ' diferenças aguardando a aprovação do administrador.');
+      if (r) { UI.invCont = null; renderInventario(); }
     };
-    if ($('#vVoltar')) $('#vVoltar').onclick = () => { guarda(); I.conferido = false; renderInventario(); };
-    if ($('#vGravar')) $('#vGravar').onclick = async e => {
-      guarda();
-      const lista = linhasInv.filter(r => I.contagem[r.k] !== undefined && I.contagem[r.k] !== '')
-        .map(r => ({ codigo: r.m.cod, local: r.loc, contado: num(I.contagem[r.k]), justificativa: I.just[r.k] || '', sis: r.sis }));
-      const semJust = lista.filter(x => Math.round((x.contado - x.sis) * 1000) && !x.justificativa.trim());
-      if (semJust.length) { toast('Justifique as divergências (' + semJust.length + ' linhas).', 'erro'); return; }
-      const r = await gravar('inventario', { data: I.data || C.hoje, familia: I.fam || 'Todas', locais: I.local || 'Todos', observacao: I.obs || '', itens: lista.map(x => ({ codigo: x.codigo, local: x.local, contado: x.contado, justificativa: x.justificativa })) }, e.target,
-        r => 'Inventário ' + r.id + ' registrado · acuracidade ' + qtd(r.acuracidade) + '% · ' + r.divergencias + ' ajustes.');
-      if (r) { UI.inv = { fam: I.fam, local: I.local, cega: I.cega, conferido: false, contagem: {}, just: {}, extras: [] }; renderInventario(); }
+  }
+
+  function abrirAprovacaoInv(inv) {
+    const itens = itensDoInv(inv.id);
+    const dif = itens.filter(x => num(x['Diferença']));
+    const tot = dif.reduce((s, x) => s + num(x['Valor da diferença']), 0);
+    abrirModal('Aprovar ajustes · ' + inv.id,
+      '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br>' + qtd(itens.length) + ' itens contados, <strong>' + dif.length + ' com diferença</strong>, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
+      'Aprovando, o sistema lança A01 (sobra) e A02 (falta) com o documento IV e libera os itens.</p>' +
+      '<div class="tab-wrap" style="max-height:360px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo</th></tr></thead><tbody>' +
+      dif.map(x => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+        '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td><td>' + esc(x['Justificativa']) + '</td></tr>').join('') +
+      '</tbody></table></div><div class="campo" style="margin-top:12px"><label>Observação / motivo (obrigatório para rejeitar)</label><input type="text" id="apMot"></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="apRej">Rejeitar (não ajusta)</button><button class="btn prim" type="button" id="apOk">Aprovar e lançar ajustes</button></div>');
+    $('#apOk').onclick = async e => { if (await gravar('decidirInventario', { id: inv.id, aprovar: true, motivo: $('#apMot').value.trim() }, e.target, 'Ajustes lançados. Inventário concluído.')) { fecharModal(); renderInventario(); } };
+    $('#apRej').onclick = async e => {
+      if (!$('#apMot').value.trim()) { toast('Informe o motivo da rejeição.', 'erro'); return; }
+      if (await gravar('decidirInventario', { id: inv.id, aprovar: false, motivo: $('#apMot').value.trim() }, e.target, 'Inventário rejeitado: nenhum ajuste lançado, itens liberados.')) { fecharModal(); renderInventario(); }
     };
-    ligarTabela($('#tInv'), hist);
+  }
+
+  function imprimirFolhaInv(inv) {
+    const etapa = inv.status === 'Em contagem' ? 1 : 2;
+    const itens = itensDoInv(inv.id).filter(x => etapa === 1 || precisaRecontar(x)).sort((a, b) => String(a['Local']).localeCompare(String(b['Local']), 'pt-BR', { numeric: true }) || String(a['Código']).localeCompare(String(b['Código'])));
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Folha de contagem ' + esc(inv.id) + '</title><style>@page{size:A4;margin:10mm}body{font-family:Raleway,Arial,sans-serif;font-size:10pt;color:#1d1d1b}' +
+      'h1{font-size:14pt;color:#0047bb;margin:0}table{width:100%;border-collapse:collapse;margin-top:8px}th{background:#0047bb;color:#fff;text-align:left;padding:4px}td{border-bottom:1px solid #ccc;padding:6px 4px}td.q{width:28mm;border:1px solid #999}</style></head><body>' +
+      '<h1>Folha de contagem · ' + esc(inv.id) + ' · ' + etapa + 'ª contagem</h1><p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · contagem cega (sem saldo do sistema)</p>' +
+      '<table><thead><tr><th>Endereço</th><th>Código</th><th>Material</th><th>UN</th><th>Contado</th>' + (etapa === 2 ? '<th>Motivo</th>' : '') + '</tr></thead><tbody>' +
+      itens.map(x => '<tr><td>' + esc(x['Local']) + '</td><td>' + esc(x['Código']) + '</td><td>' + esc(x['Material']) + '</td><td>' + esc((C.mapa[x['Código']] || {}).un || '') + '</td><td class="q"></td>' + (etapa === 2 ? '<td class="q" style="width:50mm"></td>' : '') + '</tr>').join('') +
+      '</tbody></table><p style="margin-top:14px">Itens encontrados fora da lista: ____________________________________________</p><p>Contado por: ______________________ Data: ___/___/______</p>' +
+      '<script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>');
+    w.document.close();
   }
 
   function abrirInv(inv) {
-    const itens = C.invItens.filter(i => i['Inventário'] === inv.id);
+    const itens = itensDoInv(inv.id);
     abrirModal('Inventário ' + inv.id + ' · ' + fmtD(inv.data),
-      '<p>' + esc((inv.locais && inv.locais !== 'Todos' ? 'Local ' + inv.locais + ' · ' : '') + inv.fam) + ' · responsável ' + esc(inv.resp) + ' · acuracidade <strong>' + qtd(inv.acur) + '%</strong> · ajuste ' + brl(inv.valor) + (inv.obs ? '<br><span class="nota">' + esc(inv.obs) + '</span>' : '') + '</p>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Local</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">Contado</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
-      itens.map(i => '<tr><td>' + esc(i['Local'] || '') + '</td><td><strong>' + esc(i['Código']) + '</strong> ' + esc(i['Material']) + '</td><td class="num">' + qtd(i['Saldo no sistema']) + '</td><td class="num">' + qtd(i['Contado']) + '</td><td class="num">' + (num(i['Diferença']) ? '<strong style="color:var(--red)">' + (num(i['Diferença']) > 0 ? '+' : '') + qtd(i['Diferença']) + '</strong>' : '<span class="selo ok">OK</span>') + '</td><td>' + esc(i['Justificativa']) + '</td></tr>').join('') +
+      '<p>' + esc(rotEscopoInv(inv)) + ' · ' + seloInv(inv.status) + ' · aberto por ' + esc(inv.resp) + (inv.c1 ? ' · 1ª contagem ' + esc(inv.c1) : '') + (inv.c2 ? ' · 2ª ' + esc(inv.c2) : '') +
+      (inv.decPor ? ' · decidido por ' + esc(inv.decPor) : '') + ' · acuracidade <strong>' + qtd(inv.acur) + '%</strong> · ajuste ' + brl(inv.valor) +
+      (inv.motivo ? '<br><span class="nota">Motivo: ' + esc(inv.motivo) + '</span>' : '') + (inv.obs ? '<br><span class="nota">' + esc(inv.obs) + '</span>' : '') + '</p>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
+      itens.map(i => '<tr><td>' + esc(i['Local'] || '') + '</td><td><strong>' + esc(i['Código']) + '</strong> ' + esc(i['Material']) + '</td><td class="num">' + qtd(i['Saldo no sistema']) + '</td><td class="num">' + (i['Contagem 1'] === '' || i['Contagem 1'] == null ? qtd(i['Contado']) : qtd(i['Contagem 1'])) + '</td><td class="num">' + (i['Contagem 2'] === '' || i['Contagem 2'] == null ? '—' : qtd(i['Contagem 2'])) + '</td><td class="num">' +
+        (num(i['Diferença']) ? '<strong style="color:var(--red)">' + (num(i['Diferença']) > 0 ? '+' : '') + qtd(i['Diferença']) + '</strong>' : '<span class="selo ok">OK</span>') + '</td><td class="num">' + (num(i['Valor da diferença']) ? brl(i['Valor da diferença']) : '') + '</td><td>' + esc(i['Justificativa']) + '</td></tr>').join('') +
       '</tbody></table></div>');
   }
 
@@ -1971,7 +2223,9 @@
   function renderCadastros() {
     const el = $('#aba-cadastros');
     const sub = UI.cad;
-    const subs = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Locais', pessoas: 'Pessoas', destinos: 'Destinos', familias: 'Famílias' };
+    const subs = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', destinos: 'Centros de custo', familias: 'Famílias' };
+    if (sub === 'locais') return renderCadLocais(el, subs);
+    if (sub === 'destinos') return renderCadCC(el, subs);
     let corpo = '';
     let t = null;
     const E = UI.edit && UI.edit.tipo === sub ? UI.edit.reg : null;
@@ -2142,12 +2396,194 @@
     };
   }
 
+  function subAbasCad(subs) {
+    return '<h2 class="secao">Cadastros</h2><div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === UI.cad ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>';
+  }
+  function ligarSubAbasCad(el) { $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); }); }
+
+  // ---- Centros de custo: não se excluem; renomear e inativar pedem justificativa e ficam no histórico
+  function renderCadCC(el, subs) {
+    const E = UI.edit && UI.edit.tipo === 'destinos' ? UI.edit.reg : null;
+    const ed = pode('destinos');
+    const uso = {}; C.movs.forEach(m => { if (m.ativo && m.cc) uso[m.cc] = (uso[m.cc] || 0) + (m.tipo === 'Saída' || m.tipo === 'Entrega histórica' ? m.vt : 0); });
+    const t = tabela('cadCC', [
+      { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+      { t: 'Centro de custo', k: r => r.nome, h: r => esc(r.nome) },
+      { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
+      { t: 'Consumo total', num: 1, k: r => uso[r.cod] || 0, h: r => brl(uso[r.cod] || 0) },
+      { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+    ], C.destinos, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'destinos', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } : null });
+    const hist = C.ccHist.filter(h => !E || h['Código'] === E.cod).slice().reverse().slice(0, 60);
+    el.innerHTML = subAbasCad(subs) +
+      (ed ? '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo centro de custo') + '</h3><div class="form-grade">' +
+        '<div class="campo largo"><label>Nome <span class="obr">*</span></label><input type="text" id="ccNome" value="' + esc(E ? E.nome : '') + '" placeholder="Equipamento, área ou atividade"></div>' +
+        '<div class="campo"><label>Tipo</label><select id="ccTipo">' + ['Equipamento', 'Área', 'Atividade'].map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="ccAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
+          '<div class="campo largo"><label>Justificativa <span class="nota">(obrigatória para renomear ou inativar)</span></label><input type="text" id="ccJust"></div>' : '') +
+        '</div><p class="nota">O código (CC-001…) é gerado pelo sistema e não muda. Centro de custo não é excluído: inative quando não for mais usado. O histórico de lançamentos continua ligado ao código.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="ccSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar') + '</button></div></div>' : '') +
+      '<div style="margin-top:16px" id="tCad">' + t.html + '</div>' +
+      (hist.length ? '<h3 style="margin-top:22px">Histórico de alterações' + (E ? ' · ' + esc(E.cod) : '') + '</h3><div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Quando</th><th class="sem-ordem">Código</th><th class="sem-ordem">Alteração</th><th class="sem-ordem">De → para</th><th class="sem-ordem">Por</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
+        hist.map(h => '<tr><td>' + fmtD(dataStr(h['Registrado em'])) + '</td><td>' + esc(h['Código']) + '</td><td>' + esc(h['Alteração']) + '</td><td>' + esc((h['De'] !== '' ? h['De'] + ' → ' : '') + h['Para']) + '</td><td>' + esc(h['Por']) + '</td><td>' + esc(h['Justificativa']) + '</td></tr>').join('') + '</tbody></table></div>' : '');
+    ligarSubAbasCad(el);
+    ligarTabela($('#tCad'), t);
+    if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
+    if ($('#ccSalvar')) $('#ccSalvar').onclick = async e => {
+      const dados = { codigo: E ? E.cod : '', nome: $('#ccNome').value.trim(), tipo: $('#ccTipo').value, ativo: E ? $('#ccAtivo').checked : true, justificativa: E ? $('#ccJust').value.trim() : '' };
+      if (!dados.nome) { toast('Informe o nome.', 'erro'); return; }
+      const r = await gravar('salvarCentroCusto', dados, e.target, r => 'Centro de custo ' + r.codigo + ' salvo.');
+      if (r) { UI.edit = null; renderCadastros(); }
+    };
+  }
+
+  // ---- Endereços: Área-Prateleira-Nível (ex.: ALM-P02-N3), áreas, geração em lote, etiquetas
+  const TIPOS_LOCAL = ['Armazenagem', 'Higienização', 'Quarentena', 'Sucata', 'Outros'];
+  function codEnd(area, p, n) { return area + '-P' + String(p).padStart(2, '0') + (n ? '-N' + n : ''); }
+  function renderCadLocais(el, subs) {
+    const V = UI.locV = UI.locV || { vista: 'enderecos', area: '' };
+    const ed = pode('locais');
+    let corpo = '', t;
+    if (V.vista === 'areas') {
+      const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
+      const nEnd = {}; C.locais.forEach(l => { if (l.area) nEnd[l.area] = (nEnd[l.area] || 0) + 1; });
+      t = tabela('cadArea', [
+        { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Endereços', num: 1, k: r => nEnd[r.cod] || 0, h: r => qtd(nEnd[r.cod] || 0) },
+        { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.areas, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areas', reg: r }; renderCadastros(); } : null });
+      corpo = ed ? '<div class="painel"><h3>' + (E ? 'Editar área ' + esc(E.cod) : 'Nova área') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label>Código da área <span class="obr">*</span></label><input type="text" id="arCod" maxlength="12" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ALM, EPI, PATIO"></div>' +
+        '<div class="campo largo"><label>Descrição</label><input type="text" id="arDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Almoxarifado principal"></div>' +
+        '<div class="campo"><label>Tipo</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="arAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
+        '</div><p class="nota">A área é o primeiro nível do endereço. Locais especiais (HIGIENIZACAO, SUCATA, QUARENTENA) podem ser só a área, sem prateleira.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar área</button></div></div>' : '';
+    } else {
+      const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
+      const nMat = {}; C.mats.forEach(m => { if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1; });
+      const nSaldo = {}, valor = {};
+      C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } }));
+      const lista = C.locais.filter(l => !V.area || l.area === V.area);
+      t = tabela('cadLoc', [
+        { t: 'Endereço', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Área', k: r => r.area, h: r => esc(r.area) },
+        { t: 'Prat.', num: 1, k: r => r.prat === '' ? -1 : r.prat, h: r => r.prat === '' ? '—' : qtd(r.prat) },
+        { t: 'Nível', num: 1, k: r => r.nivel === '' ? -1 : r.nivel, h: r => r.nivel === '' ? '—' : qtd(r.nivel) },
+        { t: 'Tipo', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
+        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Valor', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
+        { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
+      ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } : null });
+      const areasAt = C.areas.filter(a => a.ativo);
+      const selArea = (id, v) => '<select id="' + id + '"><option value="">Selecione…</option>' + areasAt.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select>';
+      const selTipo = (id, v) => '<select id="' + id + '"><option value="">Tipo da área</option>' + TIPOS_LOCAL.map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>';
+      corpo = '<div class="linha-acoes"><span class="nota">Filtrar área: <select id="locArea"><option value="">Todas</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
+        '<button class="btn" type="button" id="locEtq">Imprimir etiquetas (' + lista.filter(l => l.ativo).length + ')</button></div>';
+      if (ed && E) {
+        corpo += '<div class="painel"><h3>Editar endereço ' + esc(E.cod) + '</h3><div class="form-grade">' +
+          '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E.desc) + '"></div>' +
+          '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', E.tipoLoc) + '</div>' +
+          '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
+          (pode('config') ? '<div class="campo"><label>Renomear para <span class="nota">(admin)</span></label><input type="text" id="lcNovoCod" style="text-transform:uppercase" placeholder="Ex.: ALM-P01-N1"></div>' +
+            '<div class="campo"><label>&nbsp;</label><button class="btn" type="button" id="lcRenomear">Renomear em todo o sistema</button></div>' : '') +
+          '</div><p class="nota">Para inativar, transfira antes o saldo do endereço (Transferência → Esvaziar um local). Renomear troca o código em todas as movimentações, materiais e ferramentas.</p>' +
+          '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
+      } else if (ed) {
+        corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
+          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', V.area) + '</div>' +
+          '<div class="campo"><label>Prateleira</label><input type="number" min="1" max="99" step="1" id="lcPrat" placeholder="1 a 99"></div>' +
+          '<div class="campo"><label>Nível</label><input type="number" min="1" max="20" step="1" id="lcNivel" placeholder="1 a 20 (opcional)"></div>' +
+          '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', '') + '</div>' +
+          '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc"></div>' +
+          '<div class="campo"><label>Código</label><input type="text" id="lcPrev" readonly></div>' +
+          '</div><p class="nota">Endereço = Área-Prateleira-Nível (ex.: ALM-P02-N3 é área ALM, prateleira 02, nível 3). Sem prateleira, o local é a própria área (para locais especiais como HIGIENIZACAO).</p>' +
+          '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>' +
+          '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
+          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', V.area) + '</div>' +
+          '<div class="campo"><label>Prateleira de</label><input type="number" id="gPi" min="1" max="99" value="1"></div>' +
+          '<div class="campo"><label>até</label><input type="number" id="gPf" min="1" max="99" value="1"></div>' +
+          '<div class="campo"><label>Nível de</label><input type="number" id="gNi" min="1" max="20" value="1"></div>' +
+          '<div class="campo"><label>até</label><input type="number" id="gNf" min="1" max="20" value="4"></div>' +
+          '<div class="campo"><label>Tipo</label>' + selTipo('gTipo', '') + '</div>' +
+          '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
+          '</div><p class="nota" id="gPrev"></p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar">Gerar endereços</button></div></details>';
+      }
+    }
+    el.innerHTML = subAbasCad(subs) +
+      '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Áreas']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+      corpo + '<div style="margin-top:16px" id="tCad">' + t.html + '</div>';
+    ligarSubAbasCad(el);
+    ligarTabela($('#tCad'), t);
+    $$('[data-locv]', el).forEach(b => b.onclick = () => { V.vista = b.dataset.locv; UI.edit = null; renderCadastros(); });
+    $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
+    if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
+    if ($('#locArea')) $('#locArea').onchange = e => { V.area = e.target.value; renderCadastros(); };
+    if ($('#locEtq')) $('#locEtq').onclick = () => imprimirEtiquetasEnd(C.locais.filter(l => l.ativo && (!V.area || l.area === V.area)));
+    if ($('#arSalvar')) $('#arSalvar').onclick = async e => {
+      const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
+      const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true };
+      if (!dados.area) { toast('Informe o código da área.', 'erro'); return; }
+      if (await gravar('salvarArea', dados, e.target, 'Área ' + dados.area + ' salva.')) { UI.edit = null; renderCadastros(); }
+    };
+    const prev = () => { if (!$('#lcPrev')) return; const a = $('#lcArea').value, p = $('#lcPrat').value, n = $('#lcNivel').value; $('#lcPrev').value = a ? (p ? codEnd(a, p, n) : a) : ''; };
+    ['lcArea', 'lcPrat', 'lcNivel'].forEach(id => { if ($('#' + id)) $('#' + id).oninput = prev; });
+    if ($('#lcArea')) $('#lcArea').onchange = prev;
+    const prevG = () => {
+      if (!$('#gPrev')) return;
+      const a = $('#gArea').value, pi = num($('#gPi').value), pf = num($('#gPf').value), ni = num($('#gNi').value), nf = num($('#gNf').value);
+      const n = a && pf >= pi && nf >= ni ? (pf - pi + 1) * (nf - ni + 1) : 0;
+      $('#gPrev').textContent = n ? n + ' endereços: ' + codEnd(a, pi, ni) + ' … ' + codEnd(a, pf, nf) : 'Escolha a área e as faixas.';
+    };
+    ['gArea', 'gPi', 'gPf', 'gNi', 'gNf'].forEach(id => { if ($('#' + id)) { $('#' + id).oninput = prevG; $('#' + id).onchange = prevG; } });
+    prevG();
+    if ($('#gGerar')) $('#gGerar').onclick = async e => {
+      const dados = { area: $('#gArea').value, pIni: $('#gPi').value, pFim: $('#gPf').value, nIni: $('#gNi').value, nFim: $('#gNf').value, tipo: $('#gTipo').value, descricao: $('#gDesc').value.trim() };
+      if (!dados.area) { toast('Escolha a área.', 'erro'); return; }
+      const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
+      if (r) { V.area = dados.area; renderCadastros(); }
+    };
+    if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
+      const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
+      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), tipo: $('#lcTipo').value, ativo: $('#lcAtivo').checked }
+        : { novo: true, area: $('#lcArea').value, prateleira: $('#lcPrat').value, nivel: $('#lcNivel').value, tipo: $('#lcTipo').value, descricao: $('#lcDesc').value.trim() };
+      if (!E && !dados.area) { toast('Escolha a área.', 'erro'); return; }
+      if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
+    };
+    if ($('#lcRenomear')) $('#lcRenomear').onclick = async e => {
+      const E = UI.edit.reg, para = $('#lcNovoCod').value.trim().toUpperCase();
+      if (!para) { toast('Informe o novo código.', 'erro'); return; }
+      if (!confirmar('Renomear ' + E.cod + ' para ' + para + ' em todas as movimentações, materiais e ferramentas?')) return;
+      if (await gravar('renomearLocal', { de: E.cod, para }, e.target, r => 'Local renomeado para ' + r.codigo + ' (' + r.movimentacoes + ' movimentações).')) { UI.edit = null; renderCadastros(); }
+    };
+  }
+  function imprimirEtiquetasEnd(lista) {
+    if (!lista.length) { toast('Nenhum endereço no filtro.', 'erro'); return; }
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const logo = new URL('assets/tpc-logo-branco.png', location.href).href;
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de endereço · TPC</title><style>' +
+      '@page{size:A4;margin:8mm}body{font-family:Raleway,Arial,sans-serif;margin:0;color:#1d1d1b}.g{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}' +
+      '.e{border:1px solid #0047bb;height:42mm;display:flex;flex-direction:column;break-inside:avoid;overflow:hidden}.t{background:#0047bb;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:1.5mm 2.5mm;border-bottom:1.2mm solid #80e0a7}' +
+      '.t img{height:5mm}.t span{font-size:7pt;font-weight:700;letter-spacing:.06em}.c{padding:1.5mm 2.5mm 0;font-size:22pt;font-weight:800;color:#0047bb;letter-spacing:.03em}.d{padding:0 2.5mm;font-size:8pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.b{padding:1mm 2.5mm 0}p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + lista.length + ' etiqueta(s). Imprima em A4 (100%) e cole na frente de cada prateleira/nível.</p><div class="g">' +
+      lista.map(l => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>ENDEREÇO · ALMOXARIFADO</span></div><div class="c">' + esc(l.cod) + '</div><div class="d">' +
+        esc([l.area ? 'Área ' + l.area : '', l.prat !== '' ? 'Prateleira ' + l.prat : '', l.nivel !== '' ? 'Nível ' + l.nivel : '', l.desc].filter(Boolean).join(' · ')) + '</div><div class="b">' + code39(l.cod) + '</div></div>').join('') +
+      '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
+  }
+
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
   const ROT_PERM = {
     consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais', descartar: 'Descartar material (sucata/lixo)',
     ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Entregas históricas de EPI (H01)', carga: 'Carga inicial (E05)',
     emprestar: 'Emprestar e receber ferramentas (F01–F03) e cadastrar patrimônios', liberarAtraso: 'Liberar empréstimo para quem está com atraso', solicitar: 'Pedir material (requisição com aprovação)', aprovar: 'Aprovar requisições',
-    pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar destinos', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
+    pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar centros de custo', contar: 'Digitar contagem de inventário (cega)', aprovarInventario: 'Aprovar ajustes de inventário',
+    fechar: 'Fechar e reabrir períodos (fechamento mensal)', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
     alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
   };
 
@@ -2219,11 +2655,17 @@
         ['Requisição exige aprovação', 'simnao', 'Sim = a requisição (S01) vira solicitação: alguém pede, o aprovador aprova e o almoxarifado atende. Não = o almoxarifado lança direto.'],
         ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
         ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
-        ['Bloquear empréstimo com atraso', 'simnao', 'Sim = quem está com ferramenta atrasada não retira outra até devolver; o administrador pode liberar com justificativa']
+        ['Bloquear empréstimo com atraso', 'simnao', 'Sim = quem está com ferramenta atrasada não retira outra até devolver; o administrador pode liberar com justificativa'],
+        ['Tipo de fechamento', 'opcoes:Período de medição|Mês civil', 'Período de medição: do dia de início até a véspera dele no mês seguinte. Mês civil: dia 1 ao último dia.'],
+        ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],
+        ['Inventário: aprovar ajustes acima de (R$)', 'number0', '0 = todo ajuste de inventário precisa da aprovação do administrador'],
+        ['Inventário rotativo: dias entre contagens A/B/C', 'text', 'Curva ABC pelo valor consumido em 12 meses. Ex.: 30/90/180']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
-        (c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
+        (c[1].startsWith('opcoes:') ? '<select data-cfg="' + esc(c[0]) + '">' + c[1].slice(7).split('|').map(o => '<option' + (String(C.cfg[c[0]] || c[1].slice(7).split('|')[0]) === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>' :
+          c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? 0 : C.cfg[c[0]]) + '">' :
+        c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
           : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
         '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
         '</div><div class="rodape-form"><button class="btn prim" type="button" id="aSalvar">Salvar configurações</button></div></div>';
@@ -2301,19 +2743,20 @@
     painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas,
-    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin
+    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
   };
   const VISIVEL = {
-    painel: () => true, estoque: () => true, movimentacoes: () => true,
+    painel: () => pode('consultar'), estoque: () => pode('consultar'), movimentacoes: () => pode('consultar'),
     entradas: () => podeTela('entradas'), epi: () => podeTela('epi'), descarte: () => podeTela('descarte'), transferencia: () => podeTela('transferencia'),
     requisicao: () => exigeAprovacao() ? ['solicitar', 'aprovar', 'saida'].some(pode) : podeTela('requisicao'),
     ferramentas: () => pode('emprestar') || (C && C.emprestimos.some(e => e.q > 1e-9)),
-    inventario: () => pode('inventario'), cadastros: () => true,
+    inventario: () => pode('inventario') || pode('contar') || pode('aprovarInventario'), cadastros: () => pode('consultar'),
+    fechamento: () => pode('consultar'),
     administracao: () => ['usuarios', 'alertas', 'config'].some(pode) || podeLancar()
   };
   function montarNav() {
     $$('nav.abas button').forEach(b => b.classList.toggle('oculto', !VISIVEL[b.dataset.aba]()));
-    if (!VISIVEL[UI.aba]()) UI.aba = 'painel';
+    if (!VISIVEL[UI.aba]()) UI.aba = Object.keys(VISIVEL).find(a => VISIVEL[a]()) || 'painel';
     $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === UI.aba));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
     $$('nav.abas .grupo-nav').forEach(g => { const bs = $$('nav.abas button[data-grupo="' + g.dataset.grupo + '"]'); g.classList.toggle('oculto', !bs.some(b => !b.classList.contains('oculto'))); });
