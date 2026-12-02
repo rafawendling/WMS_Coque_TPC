@@ -287,6 +287,17 @@
     }));
     movs.forEach(m => { m.movNome = MOVS[m.mov] ? MOVS[m.mov][0] : m.tipo; if (!m.doc) m.doc = m.id; });
     movs.forEach(m => { m.ativo = m.status !== 'Estornado'; });
+    // saldo de abertura (movimentações antigas arquivadas na planilha)
+    const r3 = n => Math.round(n * 1000) / 1000;
+    let dataBase = '';
+    (DB.saldoBase || []).forEach(b => {
+      const it = mapa[String(b['Código'])]; if (!it) return;
+      dataBase = dataStr(b['Data base']) || dataBase;
+      if (num(b['Custo médio'])) it.cm = num(b['Custo médio']);
+      const q = num(b['Saldo']);
+      if (q) { const l = String(b['Local'] || '').trim().toUpperCase() || '(sem local)'; it.saldo = r3(it.saldo + q); it.locs[l] = r3((it.locs[l] || 0) + q); it.base = r3((it.base || 0) + q); }
+      const u = dataStr(b['Última movimentação']); if (u > it.ultMov) it.ultMov = u;
+    });
     const ordem = movs.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
 
     ordem.forEach(m => {
@@ -431,7 +442,7 @@
         sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
     }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
     const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
-    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -881,9 +892,10 @@
 
   function abrirKardex(it) {
     const movs = C.movs.filter(m => m.cod === it.cod).sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
-    let s = 0;
+    let s = it.base || 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
-    const lotes = it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '';
+    const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão na aba MovArquivo da planilha).</p>' : '';
+    const lotes = abertura + (it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="kpis" style="margin-top:0">' +
       kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, it.local ? 'local padrão: ' + it.local : 'sem local padrão', it.sit === 'Zerado' ? 'alerta' : '') +
@@ -1980,12 +1992,22 @@
         '</div>' + (p.fim >= C.hoje ? '<p class="msg erro" style="box-shadow:none">Este período termina em ' + fmtD(p.fim) + ': só pode ser fechado depois disso.</p>' : '') +
         (C.invAbertos.some(i => i.data <= p.fim) ? '<p class="msg erro" style="box-shadow:none">Há inventário em andamento com data dentro do período. Conclua ou cancele antes.</p>' : '') +
         '<div class="rodape-form">' + (ult ? '<button class="btn" type="button" id="fReabrir">Reabrir ' + esc(ult.comp.slice(5) + '/' + ult.comp.slice(0, 4)) + '</button>' : '') + '<button class="btn prim" type="button" id="fFechar"' + (p.fim >= C.hoje ? ' disabled' : '') + '>Fechar ' + esc(sug.slice(5) + '/' + sug.slice(0, 4)) + '</button></div></div>' : '') +
-      '<div style="margin-top:16px" id="tFech">' + t.html + '</div><p class="nota">Clique numa competência para ver o consumo por centro de custo e o saldo do fechamento (com exportação CSV).</p>';
+      '<div style="margin-top:16px" id="tFech">' + t.html + '</div><p class="nota">Clique numa competência para ver o consumo por centro de custo e o saldo do fechamento (com exportação CSV).</p>' +
+      (pode('config') ? '<div class="painel" style="margin-top:16px"><h3>Arquivar movimentações antigas</h3><p class="nota">Deixa o site e a planilha leves: as movimentações até o fim de uma competência fechada há mais de ' + esc(C.cfg['Meses mantidos no site'] || 12) +
+        ' meses vão para a aba <strong>MovArquivo</strong>, e o saldo daquela data vira o saldo de abertura. Nada é apagado. ' + (C.dataBase ? 'Já arquivado até <strong>' + fmtD(C.dataBase) + '</strong>.' : 'Nada arquivado ainda.') + '</p>' +
+        '<div class="form-grade"><div class="campo"><label>Arquivar até a competência</label><select id="arqComp"><option value="">Selecione…</option>' +
+        fech.filter(f => (!C.dataBase || f.fim > C.dataBase) && f.fim <= somaDias(C.hoje, -30 * (num(C.cfg['Meses mantidos no site']) || 12))).map(f => '<option value="' + f.comp + '">' + f.comp.slice(5) + '/' + f.comp.slice(0, 4) + ' (até ' + fmtD(f.fim) + ')</option>').join('') +
+        '</select></div></div><div class="rodape-form"><button class="btn" type="button" id="arqOk">Arquivar</button></div></div>' : '');
     ligarTabela($('#tFech'), t);
     if ($('#fComp') && !ult) $('#fComp').onchange = e => { UI.fechComp = e.target.value; renderFechamento(); };
     if ($('#fFechar')) $('#fFechar').onclick = async e => {
       if (!confirmar('Fechar ' + sug + ' (' + fmtD(p.ini) + ' a ' + fmtD(p.fim) + ')? Lançamentos com data até ' + fmtD(p.fim) + ' ficarão bloqueados.')) return;
       if (await gravar('fecharPeriodo', { competencia: sug }, e.target, r => 'Período ' + r.competencia + ' fechado: estoque ' + brl(r.valorEstoque) + ', consumo ' + brl(r.consumo) + '.')) { UI.fechComp = null; renderFechamento(); }
+    };
+    if ($('#arqOk')) $('#arqOk').onclick = async e => {
+      const c = $('#arqComp').value; if (!c) { toast('Escolha a competência.', 'erro'); return; }
+      if (!confirmar('Arquivar as movimentações até o fim de ' + c + '? Elas saem do site (continuam na aba MovArquivo) e o período não poderá mais ser reaberto.')) return;
+      if (await gravar('arquivar', { competencia: c }, e.target, r => r.linhas + ' movimentações arquivadas até ' + fmtD(r.ate) + '.')) renderFechamento();
     };
     if ($('#fReabrir')) $('#fReabrir').onclick = async e => {
       const j = window.prompt('Justificativa para reabrir ' + ult.comp + ':');
@@ -2659,7 +2681,8 @@
         ['Tipo de fechamento', 'opcoes:Período de medição|Mês civil', 'Período de medição: do dia de início até a véspera dele no mês seguinte. Mês civil: dia 1 ao último dia.'],
         ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],
         ['Inventário: aprovar ajustes acima de (R$)', 'number0', '0 = todo ajuste de inventário precisa da aprovação do administrador'],
-        ['Inventário rotativo: dias entre contagens A/B/C', 'text', 'Curva ABC pelo valor consumido em 12 meses. Ex.: 30/90/180']
+        ['Inventário rotativo: dias entre contagens A/B/C', 'text', 'Curva ABC pelo valor consumido em 12 meses. Ex.: 30/90/180'],
+        ['Meses mantidos no site', 'number', 'Arquivamento (Gestão → Fechamento): só períodos fechados há mais que isto podem ir para a aba MovArquivo']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +

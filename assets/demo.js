@@ -610,6 +610,7 @@
       Object.assign(fech[fech.length - 1], { 'Status': 'Reaberto', 'Reaberto em': hojeIso(), 'Reaberto por': eu.nome, 'Justificativa da reabertura': d.justificativa });
       return { ok: true, competencia: d.competencia };
     },
+    arquivar() { erro('No modo demonstração o arquivamento não grava nada. Na planilha real, as movimentações vão para a aba MovArquivo.'); },
     fechamento(d) { return { ok: true, competencia: d.competencia, saldo: DB.fechSaldo.filter(x => x['Competência'] === d.competencia), consumo: DB.fechCons.filter(x => x['Competência'] === d.competencia) }; },
     salvarFamilia(d) {
       if (!/^[A-Z]{2,4}$/.test(d.prefixo)) erro('Prefixo deve ter de 2 a 4 letras.');
@@ -664,7 +665,7 @@
       ok: true, geradoEm: hoje + 'T08:00:00',
       config: { 'Nome da operação': 'TPC · REFAP — Almoxarifado (demonstração)', 'Dias sem saída para item parado': 90, 'Janela do consumo médio (dias)': 90, 'Alerta de validade (dias)': 30, 'Prazo de reposição padrão (dias)': 15, 'Endereço do site': '',
         'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim',
-        'Tipo de fechamento': 'Período de medição', 'Dia de início do período de medição': 26, 'Inventário: aprovar ajustes acima de (R$)': 0, 'Inventário rotativo: dias entre contagens A/B/C': '30/90/180' },
+        'Tipo de fechamento': 'Período de medição', 'Dia de início do período de medição': 26, 'Inventário: aprovar ajustes acima de (R$)': 0, 'Inventário rotativo: dias entre contagens A/B/C': '30/90/180', 'Meses mantidos no site': 12 },
       usuarios: [['admin', 'Carlos Almeida', 'carlos.almeida@exemplo.com', 'Administrador'], ['almox', 'Fernanda Rocha', 'fernanda.rocha@exemplo.com', 'Entrada e saída'], ['inventario', 'Marcos Vieira', '', 'Inventário'], ['consulta', 'Juliana Prado', 'juliana.prado@exemplo.com', 'Consulta'], ['aprovador', 'Paulo Mendes', '', 'Aprovador'], ['solicitante', 'Ana Lima', '', 'Solicitante'], ['contador', 'Tiago Nunes', '', 'Contador']]
         .map(u => ({ 'Usuário': u[0], 'Nome': u[1], 'E-mail': u[2], 'Perfil': u[3], 'Ativo': 'Sim', 'Trocar senha': 'Não', senha: 'tpc123', 'Criado em': '', 'Último acesso': '' })),
       destinatarios: [{ 'Nome': 'Carlos Almeida', 'E-mail': 'carlos.almeida@exemplo.com', 'Alerta imediato': 'Sim', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }, { 'Nome': 'Compras', 'E-mail': 'compras@exemplo.com', 'Alerta imediato': 'Não', 'Resumo diário': 'Sim', 'Ativo': 'Sim' }],
@@ -816,7 +817,7 @@
   }
 
   const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', decidirInventario: 'aprovarInventario',
-    salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
+    salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', arquivar: 'config', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
     solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
 
