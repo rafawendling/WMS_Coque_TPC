@@ -258,6 +258,7 @@
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
       caPadrao: String(m['CA padrão'] || '').trim(), epi: ehEPI(m['Família']),
+      uc: num(m['Último custo']), ucData: dataStr(m['Data do último custo']), ucOrigem: m['Origem do custo'] || '',
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
@@ -315,6 +316,13 @@
       if (m.data >= iniJanela) it.consJan += consumoMov(m) * m.q;
     });
 
+    // valorização: último custo do cadastro → custo médio das entradas → preço de referência do CA
+    const precoCA = {}; (DB.cas || []).forEach(c => { precoCA[String(c['CA']).trim()] = num(c['Preço de referência']); });
+    mats.forEach(it => {
+      it.cmMedio = it.cm;
+      it.cm = it.uc > 0 ? it.uc : (it.cmMedio > 0 ? it.cmMedio : (precoCA[it.caPadrao] || 0));
+      it.baseCusto = it.uc > 0 ? 'último custo' : (it.cmMedio > 0 ? 'custo médio' : (precoCA[it.caPadrao] ? 'preço de referência do CA' : 'sem custo'));
+    });
     const lotesAlerta = [];
     mats.forEach(it => {
       it.consDia = Math.max(it.consJan, 0) / janela;
@@ -795,7 +803,7 @@
       { t: 'Ponto rep.', num: 1, k: r => r.ponto, h: r => qtd(r.ponto) },
       { t: 'Consumo/dia', num: 1, k: r => r.consDia, h: r => r.consDia ? qtd(Math.round(r.consDia * 100) / 100) : '—', csv: r => Math.round(r.consDia * 1000) / 1000 },
       { t: 'Cobertura (dias)', num: 1, k: r => r.cobertura == null ? 1e9 : r.cobertura, h: r => r.cobertura == null ? '—' : qtd(Math.floor(r.cobertura)), csv: r => r.cobertura == null ? '' : Math.floor(r.cobertura) },
-      { t: 'Custo médio', num: 1, k: r => r.cm, h: r => brl(r.cm), csv: r => Math.round(r.cm * 100) / 100 },
+      { t: 'Último custo', num: 1, k: r => r.cm, h: r => r.uc > 0 ? brl(r.cm) : '<span class="nota" title="' + esc(r.baseCusto) + '">' + brl(r.cm) + '*</span>', csv: r => Math.round(r.cm * 100) / 100 },
       { t: 'Valor', num: 1, k: r => r.valor, h: r => brl(r.valor), csv: r => Math.round(r.valor * 100) / 100 },
       { t: 'Última saída', k: r => r.ultSaida, h: r => fmtD(r.ultSaida) || '—', csv: r => fmtD(r.ultSaida) },
       { t: 'Situação', k: r => r.sit, h: r => seloSit(r.sit) + (r.parado ? ' ' + seloSit('Parado') : ''), csv: r => r.sit + (r.parado ? ' / Parado' : '') }
@@ -842,7 +850,7 @@
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="kpis" style="margin-top:0">' +
       kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, it.local ? 'local padrão: ' + it.local : 'sem local padrão', it.sit === 'Zerado' ? 'alerta' : '') +
-      kpi('Custo médio', brl(it.cm), 'valor ' + brl(it.valor), '') +
+      kpi('Último custo', brl(it.cm), (it.uc > 0 ? (fmtD(it.ucData) || '') + (it.ucOrigem ? ' · ' + it.ucOrigem : '') : it.baseCusto) + ' · valor ' + brl(it.valor) + ' · médio ' + brl(it.cmMedio), '') +
       kpi('Consumo médio', it.consDia ? qtd(Math.round(it.consDia * 100) / 100) + ' /dia' : '—', 'últimos ' + C.janela + ' dias', '') +
       kpi('Mín. · Máx. · Ponto', qtd(it.min) + ' · ' + qtd(it.max) + ' · ' + qtd(it.ponto), 'prazo de reposição ' + it.prazo + ' dias', '') +
       '</div>' +
@@ -1029,8 +1037,15 @@
       if (!$('#iCaWrap')) return;
       $('#iCaWrap').classList.toggle('oculto', !(m && m.epi));
       if (!m || !m.epi) { $('#iCaBox').innerHTML = ''; return; }
-      const lista = C.cas.filter(c => (c.ativo && c.tipo === m.fam) || c.ca === m.caPadrao);
-      const outros = C.cas.filter(c => c.ativo && c.tipo !== m.fam && c.ca !== m.caPadrao);
+      if (m.caPadrao) {
+        const c = C.mapaCA[m.caPadrao] || { fab: '' };
+        $('#iCaBox').innerHTML = '<select id="iCa"><option value="' + esc(m.caPadrao) + '" selected>' + esc(m.caPadrao + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option></select>' +
+          '<span class="nota">CA do material. Outro CA ou fabricante = outro material (Cadastros → Materiais).</span>';
+        return;
+      }
+      const usados = new Set(C.mats.filter(x => x.caPadrao).map(x => x.caPadrao));
+      const lista = C.cas.filter(c => c.ativo && c.tipo === m.fam && !usados.has(c.ca));
+      const outros = C.cas.filter(c => c.ativo && c.tipo !== m.fam && !usados.has(c.ca));
       const opt = c => '<option value="' + esc(c.ca) + '"' + (c.ca === m.caPadrao ? ' selected' : '') + '>' + esc(c.ca + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option>';
       $('#iCaBox').innerHTML = '<select id="iCa"><option value="">Selecione o CA…</option>' + lista.map(opt).join('') +
         (outros.length ? '<optgroup label="Outros tipos de EPI">' + outros.map(opt).join('') + '</optgroup>' : '') + '</select>';
@@ -1055,7 +1070,7 @@
       const loc = semLocal ? '' : $('#iLoc').value;
       $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
-        ' · local padrão ' + (m.local || '—') + ' · custo médio ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+        ' · local padrão ' + (m.local || '—') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
     };
     iMat.oninput = atualizaLocal;
     if ($('#iTudo')) $('#iTudo').onclick = () => {
@@ -1748,6 +1763,7 @@
       if (it.tipo === 'Entrada' && it.mat && it.mat.val && (!it.validade || it.validade === 'inválida')) e.push('informe a validade');
       if (it.loc && !C.mapaLoc[it.loc]) e.push('local "' + it.loc + '" não cadastrado');
       if (it.mat && it.mat.epi && (it.tipo === 'Entrada' || it.tipo === 'Saída')) {
+        if (it.ca && it.mat.caPadrao && it.ca !== it.mat.caPadrao) e.push('CA ' + it.ca + ' não é o CA do material (' + it.mat.caPadrao + '): outro CA = outro código');
         it.ca = it.ca || it.mat.caPadrao;
         if (!it.ca) e.push('EPI sem CA');
         else if (!C.mapaCA[it.ca]) e.push('CA ' + it.ca + ' não cadastrado');
@@ -1970,6 +1986,7 @@
         { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
         { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
         { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
+        { t: 'Último custo', num: 1, k: r => r.uc, h: r => r.uc > 0 ? brl(r.uc) : '<span class="nota">—</span>' },
         { t: 'Prazo', num: 1, k: r => r.prazo, h: r => r.prazoProprio == null ? '<span class="nota">' + r.prazo + ' (padrão)</span>' : qtd(r.prazo) },
         { t: 'Validade', k: r => r.val, h: r => r.val ? 'Sim' : 'Não' },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
@@ -1980,6 +1997,7 @@
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Último custo (R$)</label><input type="number" min="0" step="0.01" id="cUC" value="' + (E && E.uc > 0 ? E.uc : '') + '" placeholder="Atualiza sozinho nas entradas"><span class="nota">' + (E && E.uc > 0 ? esc((fmtD(E.ucData) || '') + (E.ucOrigem ? ' · ' + E.ucOrigem : '')) : '') + '</span></div>' +
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
@@ -2098,7 +2116,7 @@
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
         dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
-          minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
+          minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';

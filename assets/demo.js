@@ -154,6 +154,7 @@
         const mat = DB.materiais.find(m => m['Código'] === it.codigo);
         if (!mat) { err('Material não encontrado: ' + it.codigo); return; }
         if (ehEPI(mat['Família']) && ['Entrada', 'Saída', 'Entrega histórica'].includes(g.tipo)) {
+          if (it.ca && mat['CA padrão'] && it.ca !== mat['CA padrão']) err(mat['Descrição'] + ' é do CA ' + mat['CA padrão'] + ' (não ' + it.ca + '). Cada CA / fabricante é um material próprio: cadastre outro código.');
           it.ca = it.ca || mat['CA padrão'];
           const c = DB.cas.find(x => x['CA'] === it.ca);
           if (!c) err('CA ' + (it.ca || '?') + ' não cadastrado.');
@@ -195,11 +196,15 @@
     grupos.forEach(d => (d.itens || []).forEach(i => {
       const mat = DB.materiais.find(m => m['Código'] === i.codigo);
       const e = est[i.codigo] = est[i.codigo] || { saldo: 0, cm: 0 };
-      let cm = e.cm;
+      let cm = Number(mat['Último custo']) > 0 ? Number(mat['Último custo']) : e.cm;
       if (!cm && i.ca) { const c = DB.cas.find(x => x['CA'] === i.ca); if (c) cm = c['Preço de referência']; }
       const vu = d.tipo === 'Entrada' ? Number(i.valorUnitario || 0) : cm;
       if (d.tipo === 'Entrada') { const b = Math.max(e.saldo, 0); e.cm = (b * e.cm + i.quantidade * vu) / (b + i.quantidade || 1); }
       e.saldo += SINAL[d.tipo] * i.quantidade;
+      if (d.tipo === 'Entrada' && ['E01', 'E02', 'E05'].includes(d.mov) && vu > 0 && (!mat['Data do último custo'] || d.data >= mat['Data do último custo'])) {
+        mat['Último custo'] = Math.round(vu * 100) / 100; mat['Data do último custo'] = d.data;
+        mat['Origem do custo'] = (d.nf ? 'NF ' + d.nf : MOV[d.mov][0]) + (d.fornecedor ? ' ' + d.fornecedor : '') + ' [' + d._doc + ']';
+      }
       const id = 'M' + String(++seqMov).padStart(6, '0');
       ids.push(id);
       DB.movimentacoes.push({
@@ -263,6 +268,14 @@
           'Cód. mov.': 'X01', 'Movimento': 'Estorno', 'Documento': docEst, 'Doc. origem': m['Documento'] }));
       });
       alvos.forEach(m => { const u = m['Patrimônio'] && unidade(m['Patrimônio']); if (u && ['F03', 'D01'].includes(m['Cód. mov.'])) Object.assign(u, { 'Situação': 'Disponível', 'Motivo da situação': 'Baixa estornada (' + docEst + ')' }); });
+      // o último custo que veio do documento estornado volta para a entrada anterior com valor
+      alvos.forEach(m => {
+        const mat = DB.materiais.find(x => x['Código'] === m['Código']);
+        if (!mat || m['Tipo'] !== 'Entrada' || String(mat['Origem do custo'] || '').indexOf('[' + m['Documento'] + ']') < 0) return;
+        const ant = DB.movimentacoes.filter(x => x['Código'] === m['Código'] && x['Status'] !== 'Estornado' && x['Tipo'] === 'Entrada' && ['E01', 'E02', 'E05'].includes(x['Cód. mov.']) && x['Valor unitário'] > 0)
+          .sort((a, b) => String(a['Data']).localeCompare(String(b['Data'])) || String(a['ID']).localeCompare(String(b['ID']))).pop();
+        if (ant) Object.assign(mat, { 'Último custo': ant['Valor unitário'], 'Data do último custo': ant['Data'], 'Origem do custo': (ant['NF'] ? 'NF ' + ant['NF'] : ant['Movimento']) + (ant['Fornecedor'] ? ' ' + ant['Fornecedor'] : '') + ' [' + ant['Documento'] + ']' });
+      });
       return { ok: true, documento: docEst };
     },
     salvarFerramenta(d, eu) {
@@ -350,9 +363,17 @@
       DB.inventarios.push({ 'ID': id, 'Data': d.data, 'Responsável': eu.nome, 'Família': d.familia, 'Itens contados': d.itens.length, 'Itens com divergência': div, 'Acuracidade (%)': acur, 'Valor ajustado': Math.round(valor * 100) / 100, 'Observação': d.observacao || '', 'Locais': d.locais || 'Todos' });
       return { ok: true, id, acuracidade: acur, divergencias: div };
     },
-    salvarMaterial(d) {
+    salvarMaterial(d, eu) {
       if (d.local && !DB.locais.some(l => l['Código'] === d.local)) erro('Local não cadastrado: ' + d.local);
-      const val = { 'Descrição': d.descricao, 'Família': d.familia, 'Unidade': d.unidade, 'Local': d.local, 'Estoque mínimo': d.minimo, 'Estoque máximo': d.maximo, 'Prazo de reposição (dias)': d.prazo === '' ? '' : Number(d.prazo), 'Controla validade': d.validade ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Observação': d.observacao };
+      const val = { 'Descrição': d.descricao, 'Família': d.familia, 'Unidade': d.unidade, 'Local': d.local, 'Estoque mínimo': d.minimo, 'Estoque máximo': d.maximo, 'Prazo de reposição (dias)': d.prazo === '' ? '' : Number(d.prazo), 'Controla validade': d.validade ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Observação': d.observacao, 'CA padrão': d.ca || '' };
+      const atual = d.codigo ? DB.materiais.find(m => m['Código'] === d.codigo) : null;
+      if (atual && ehEPI(d.familia) && (atual['CA padrão'] || '') !== val['CA padrão']) {
+        const outro = DB.movimentacoes.find(m => m['Código'] === d.codigo && m['Status'] !== 'Estornado' && m['CA'] && m['CA'] !== val['CA padrão']);
+        if (outro) erro('Este material já tem movimentações com o CA ' + outro['CA'] + '. Cada CA / fabricante é um material próprio: cadastre outro código.');
+      }
+      if (d.ultimoCusto !== undefined && d.ultimoCusto !== '' && Math.abs(Number(d.ultimoCusto) - Number((atual || {})['Último custo'] || 0)) > 0.004) {
+        val['Último custo'] = Math.round(Number(d.ultimoCusto) * 100) / 100; val['Data do último custo'] = new Date().toISOString().slice(0, 10); val['Origem do custo'] = 'Informado no cadastro por ' + eu.nome;
+      }
       if (DB.materiais.some(m => m['Código'] !== d.codigo && m['Descrição'].toLowerCase() === d.descricao.toLowerCase())) erro('Já existe material com essa descrição.');
       if (d.codigo) { Object.assign(DB.materiais.find(m => m['Código'] === d.codigo), val); return { ok: true, codigo: d.codigo }; }
       const pre = DB.familias.find(f => f['Família'] === d.familia)['Prefixo'];
@@ -518,18 +539,21 @@
       ['EPI - Respirador PFF', 'PFF', 'RESPIRADOR PFF2', 'UN', [['38955', 'SBPR (Air Safety)', 3.88, 4]]],
       ['EPI - Óculos de segurança', 'OCU', 'ÓCULOS DE SEGURANÇA', 'UN', [['11268', 'Kalipso', 4.52, 25], ['39190', '3M do Brasil', 56.55, 60]]],
       ['EPI - Botina', 'BOT', 'BOTINA TAM 41', 'PAR', [['47225', 'Marluvas', 142.35, 120]]]];
+    // um material por CA / fabricante (cada um tem seu custo e seu saldo)
     EPIF.forEach(([fam, pre, desc, un, cas]) => {
       DB.familias.push({ 'Família': fam, 'Prefixo': pre, 'Ativo': 'Sim' });
-      cas.forEach(c => DB.cas.push({ 'CA': c[0], 'Tipo de EPI': fam, 'Fabricante': c[1], 'Descrição': desc, 'Validade do CA': c[0] === '39773' ? addD(hoje, 20) : '', 'Preço de referência': c[2], 'Base do preço': 'Pesquisa online', 'Ativo': 'Sim' }));
-      DB.materiais.push({ 'Código': pre + '-0001', 'Descrição': desc, 'Família': fam, 'Unidade': un, 'Local': 'E-02', 'Estoque mínimo': 5, 'Estoque máximo': 30, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': cas[0][0] });
+      cas.forEach((c, k) => {
+        DB.cas.push({ 'CA': c[0], 'Tipo de EPI': fam, 'Fabricante': c[1], 'Descrição': desc, 'Validade do CA': c[0] === '39773' ? addD(hoje, 20) : '', 'Preço de referência': c[2], 'Base do preço': 'Pesquisa online', 'Ativo': 'Sim' });
+        DB.materiais.push({ 'Código': pre + '-000' + (k + 1), 'Descrição': desc + ' ' + c[1].split(' ')[0].toUpperCase(), 'Família': fam, 'Unidade': un, 'Local': 'E-02', 'Estoque mínimo': 5, 'Estoque máximo': 30, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': c[0], 'Último custo': c[2], 'Data do último custo': addD(hoje, -40), 'Origem do custo': 'Pesquisa online' });
+      });
     });
     const funcEPI = ['Rafael Souza', 'Diego Martins', 'Lucas Pereira', 'Bruno Costa', 'Paulo Henrique'];
     EPIF.forEach(([fam, pre, desc, un, cas]) => funcEPI.forEach((p, pi) => {
-      const c = cas[pi % cas.length];
+      const kc = pi % cas.length, c = cas[kc];
       let d = addD(ini, pi);
       let k = 0;
       while (d < hoje) {
-        movimentar({ tipo: 'Entrega histórica', data: d, pessoa: p, destino: 'Uso individual (EPI)', motivo: k === 0 ? 'Kit de admissão' : 'Troca por desgaste', aceite: 'Ficha física RE0492', itens: [{ codigo: pre + '-0001', quantidade: 1, ca: c[0] }] }, { nome: 'Carga histórica' });
+        movimentar({ tipo: 'Entrega histórica', data: d, pessoa: p, destino: 'Uso individual (EPI)', motivo: k === 0 ? 'Kit de admissão' : 'Troca por desgaste', aceite: 'Ficha física RE0492', itens: [{ codigo: pre + '-000' + (kc + 1), quantidade: 1, ca: c[0] }] }, { nome: 'Carga histórica' });
         k++;
         d = addD(d, Math.max(2, Math.round(c[3] * (0.6 + rnd() * 0.9) * (pi === 0 ? 0.6 : 1))));
       }
