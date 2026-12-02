@@ -239,3 +239,13 @@ details.painel summary::-webkit-details-marker { color: var(--blue-2728); }
 .assin-linha { position: absolute; left: 6%; right: 6%; bottom: 18px; border-top: 1px solid #b9c4d8; font-size: 11px; color: var(--gray-500); padding-top: 2px; pointer-events: none; }
 .assin-img { height: 38px; width: auto; display: block; }
 .ficha-epi h2 { margin: 0; }
+
+/* navegação agrupada (Consultar · Lançar · Gestão) */
+nav.abas .grupo-nav { align-self: center; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gray-ink, #626261);
+  padding: 0 6px 0 14px; margin-left: 6px; border-left: 1px solid #d8dde6; white-space: nowrap; }
+nav.abas .grupo-nav:first-child { border-left: 0; margin-left: 0; padding-left: 0; }
+nav.abas button { white-space: nowrap; }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; background: #b3261e; color: #fff; font-size: 11px; line-height: 18px; text-align: center; border-radius: 9px; }
+.tipos button strong { font-weight: 800; }
+nav.abas button { padding: 14px 7px 12px; }
+nav.abas .grupo-nav { padding-left: 10px; margin-left: 4px; }

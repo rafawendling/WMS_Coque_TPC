@@ -34,13 +34,21 @@
   <div id="app" class="oculto">
   <nav class="abas" aria-label="Seções">
     <div class="inner">
-      <button data-aba="painel" class="ativa">Painel</button>
-      <button data-aba="estoque">Estoque</button>
-      <button data-aba="movimentacoes">Movimentações</button>
-      <button data-aba="lancar">Lançar</button>
-      <button data-aba="inventario">Inventário</button>
-      <button data-aba="cadastros">Cadastros</button>
-      <button data-aba="administracao">Administração</button>
+      <span class="grupo-nav" data-grupo="c">Consultar</span>
+      <button data-aba="painel" data-grupo="c" class="ativa">Painel</button>
+      <button data-aba="estoque" data-grupo="c">Estoque</button>
+      <button data-aba="movimentacoes" data-grupo="c">Movimentações</button>
+      <span class="grupo-nav" data-grupo="l">Lançar</span>
+      <button data-aba="entradas" data-grupo="l">Entradas</button>
+      <button data-aba="requisicao" data-grupo="l">Requisição</button>
+      <button data-aba="epi" data-grupo="l">Entrega EPI</button>
+      <button data-aba="descarte" data-grupo="l">Descarte</button>
+      <button data-aba="transferencia" data-grupo="l">Transferência</button>
+      <button data-aba="ferramentas" data-grupo="l">Ferramentas</button>
+      <button data-aba="inventario" data-grupo="l">Inventário</button>
+      <span class="grupo-nav" data-grupo="g">Gestão</span>
+      <button data-aba="cadastros" data-grupo="g">Cadastros</button>
+      <button data-aba="administracao" data-grupo="g">Administração</button>
     </div>
   </nav>
 
@@ -48,7 +56,12 @@
     <section class="aba ativa" id="aba-painel"></section>
     <section class="aba" id="aba-estoque"></section>
     <section class="aba" id="aba-movimentacoes"></section>
-    <section class="aba" id="aba-lancar"></section>
+    <section class="aba" id="aba-entradas"></section>
+    <section class="aba" id="aba-requisicao"></section>
+    <section class="aba" id="aba-epi"></section>
+    <section class="aba" id="aba-descarte"></section>
+    <section class="aba" id="aba-transferencia"></section>
+    <section class="aba" id="aba-ferramentas"></section>
     <section class="aba" id="aba-inventario"></section>
     <section class="aba" id="aba-cadastros"></section>
     <section class="aba" id="aba-administracao"></section>

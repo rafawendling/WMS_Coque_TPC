@@ -11,7 +11,8 @@
     est: { busca: '', fam: '', sit: '', local: '' },
     mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
-    lanc: { tipo: 'Saída', itens: [] },
+    lanc: { itens: [] }, lancs: {}, lancTela: '',
+    solic: { itens: [] }, ferr: { busca: '' },
     inv: { fam: '', local: '', cega: true, conferido: false, contagem: {}, just: {}, extras: [] },
     cad: 'materiais', edit: null,
     sort: {}
@@ -60,13 +61,48 @@
   function rotMes(ym) { return MESES[+ym.slice(5, 7) - 1] + '/' + ym.slice(2, 4); }
   function selPreset(id, atual) { return '<select id="' + id + '">' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === atual ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>'; }
   function pode(p) { return !!(C && C.eu && C.eu.permissoes.includes(p)); }
-  const podeLancar = () => ['entrada', 'saida', 'devolucao', 'ajuste', 'transferir'].some(pode);
-  const PERM_TIPO = { 'Entrada': 'entrada', 'Saída': 'saida', 'Devolução': 'devolucao', 'Ajuste +': 'ajuste', 'Ajuste -': 'ajuste', 'Transferência': 'transferir',
-    'Descarte': 'descartar', 'Devolução p/ descarte': 'devolucao', 'Entrega histórica': 'historico' };
-  const TIPOS_LANC = ['Entrada', 'Saída', 'Devolução', 'Devolução p/ descarte', 'Transferência', 'Descarte', 'Ajuste +', 'Ajuste -'];
+  // Códigos de movimento — código: [nome, tipo-base (regra de saldo), permissão, prefixo do documento] (igual ao Code.gs)
+  const MOVS = {
+    E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'],
+    E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'], E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
+    E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
+    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'saida', 'EP'],
+    D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
+    T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
+    A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
+    H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'], X01: ['Estorno', 'Estorno', 'estornar', 'ES'],
+    F01: ['Empréstimo de ferramenta', 'Empréstimo', 'emprestar', 'EM'], F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
+    F03: ['Baixa de ferramenta emprestada (perda/extravio)', 'Baixa de empréstimo', 'emprestar', 'BX']
+  };
+  const GRUPOS_MOV = [['E', 'Entradas'], ['S', 'Saídas'], ['D', 'Sucata / descarte'], ['T', 'Transferência'], ['A', 'Inventário'], ['F', 'Ferramentas'], ['H', 'Histórico'], ['X', 'Estorno']];
+  // telas de lançamento: quais códigos cada uma lança
+  const TELAS = {
+    entradas: { titulo: 'Entradas', codigos: ['E01', 'E02', 'E03', 'E04'] },
+    requisicao: { titulo: 'Requisição de material', codigos: ['S01'] },
+    epi: { titulo: 'Entrega de EPI', codigos: ['S02'] },
+    descarte: { titulo: 'Sucata / descarte', codigos: ['D01', 'D02'] },
+    transferencia: { titulo: 'Transferência entre locais', codigos: ['T01'] },
+    ferramentas: { titulo: 'Novo empréstimo de ferramenta', codigos: ['F01'] }
+  };
+  const podeTela = tela => TELAS[tela].codigos.some(c => pode(MOVS[c][2]));
+  const podeLancar = () => Object.keys(TELAS).some(podeTela);
+  const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
+  const ehFerramenta = fam => /^ferrament/i.test(String(fam || '').trim());
+  const rotMov = c => c + ' · ' + (MOVS[c] ? MOVS[c][0] : '');
+  /** código de linhas antigas (sem "Cód. mov."), deduzido pelo tipo — mesma regra do Code.gs */
+  function codMovDe(m) {
+    const c = String(m['Cód. mov.'] || '').trim().toUpperCase();
+    if (MOVS[c]) return c;
+    const tp = m['Tipo'];
+    if (tp === 'Entrada') return /saldo inicial|carga inicial/i.test(String(m['Fornecedor'] || '') + ' ' + String(m['Justificativa'] || '')) ? 'E05' : (String(m['NF'] || '').trim() ? 'E01' : 'E02');
+    if (tp === 'Saída') return ehEPI(m['Família']) ? 'S02' : 'S01';
+    if (tp === 'Devolução') return String(m['Local'] || '').trim().toUpperCase() === 'HIGIENIZACAO' ? 'E04' : 'E03';
+    return { 'Ajuste +': 'A01', 'Ajuste -': 'A02', 'Transferência': 'T01', 'Descarte': 'D01', 'Devolução p/ descarte': 'D02', 'Entrega histórica': 'H01',
+      'Estorno': 'X01', 'Empréstimo': 'F01', 'Retorno de empréstimo': 'F02', 'Baixa de empréstimo': 'F03' }[tp] || '';
+  }
   const MOTIVOS_EPI = ['Kit de admissão', 'Troca por desgaste', 'Perda', 'Dano', 'Outro'];
   const DESTINO_EPI = 'Uso individual (EPI)';
-  const ehEPI = fam => /^EPI\b/i.test(String(fam || '').trim());
+  function ehEPI(fam) { return /^EPI\b/i.test(String(fam || '').trim()); }
   // tipos de EPI com kit de rodízio no início (não contam como durabilidade nos 30 primeiros dias)
   const RODIZIO = /macac|jaqueta/i;
 
@@ -80,7 +116,8 @@
 
   function tipoClasse(t) {
     return { 'Entrada': 't-entrada', 'Saída': 't-saida', 'Devolução': 't-devolucao', 'Ajuste +': 't-ajuste', 'Ajuste -': 't-ajuste', 'Transferência': 't-transf',
-      'Descarte': 't-ajuste', 'Devolução p/ descarte': 't-devolucao', 'Entrega histórica': 't-saida' }[t] || '';
+      'Descarte': 't-ajuste', 'Devolução p/ descarte': 't-devolucao', 'Entrega histórica': 't-saida', 'Estorno': 't-ajuste',
+      'Empréstimo': 't-transf', 'Retorno de empréstimo': 't-entrada', 'Baixa de empréstimo': 't-ajuste' }[t] || '';
   }
   function seloSit(s) {
     const cls = { 'OK': 'ok', 'Repor': 'repor', 'Abaixo do mínimo': 'minimo', 'Zerado': 'zerado', 'Acima do máximo': 'maximo', 'Inativo': 'inativo', 'Parado': 'parado', 'Vencido': 'vencido', 'Vencendo': 'repor' }[s] || '';
@@ -139,7 +176,7 @@
       '<button class="btn prim" type="button" id="lgOk" style="width:100%;margin-top:18px">Entrar</button>' +
       '<p class="nota" style="margin-top:14px">Esqueceu a senha? Peça ao administrador do almoxarifado para redefinir.</p>' +
       (DEMO ? '<div class="demo-users"><strong>Demonstração</strong> · usuários de teste (senha <code>tpc123</code>):<br>' +
-        [['admin', 'Administrador'], ['almox', 'Entrada e saída'], ['inventario', 'Inventário'], ['consulta', 'Consulta']].map(u => '<button type="button" class="btn peq" data-demo="' + u[0] + '">' + u[0] + ' · ' + u[1] + '</button>').join(' ') + '</div>' : '') +
+        [['admin', 'Administrador'], ['almox', 'Entrada e saída'], ['inventario', 'Inventário'], ['aprovador', 'Aprovador'], ['solicitante', 'Solicitante'], ['consulta', 'Consulta']].map(u => '<button type="button" class="btn peq" data-demo="' + u[0] + '">' + u[0] + ' · ' + u[1] + '</button>').join(' ') + '</div>' : '') +
       '</div>';
     const ok = async () => {
       const b = $('#lgOk'); b.disabled = true; b.textContent = 'Entrando…';
@@ -224,7 +261,7 @@
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
-    const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0 };
+    const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Empréstimo': -1, 'Retorno de empréstimo': 1 };
     const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: l['Área'] || '', ativo: sim(l['Ativo']) }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
     const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
@@ -237,8 +274,10 @@
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
+      mov: codMovDe(m), doc: String(m['Documento'] || '').trim(), docOrig: String(m['Doc. origem'] || '').trim(), prevista: dataStr(m['Devolução prevista']),
       sinal: SINAL[m['Tipo']] || 0
     }));
+    movs.forEach(m => { m.movNome = MOVS[m.mov] ? MOVS[m.mov][0] : m.tipo; if (!m.doc) m.doc = m.id; });
     movs.forEach(m => { m.ativo = m.status !== 'Estornado'; });
     const ordem = movs.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
 
@@ -318,7 +357,27 @@
       .sort((a, b) => String(a.tipo).localeCompare(String(b.tipo)) || a.ca.localeCompare(b.ca, 'pt-BR', { numeric: true }));
     const mapaCA = {}; cas.forEach(c => { mapaCA[c.ca] = c; });
     const destinatarios = (DB.destinatarios || []).map(d => ({ nome: d['Nome'], email: d['E-mail'], imediato: sim(d['Alerta imediato']), resumo: sim(d['Resumo diário']), ativo: sim(d['Ativo']) }));
-    C = { cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    // empréstimos de ferramentas em aberto (por documento EM + ferramenta)
+    const abertos = {};
+    movs.forEach(m => {
+      if (!m.ativo || m.mov !== 'F01') return;
+      const k = m.doc + '|' + m.cod;
+      if (!abertos[k]) abertos[k] = { k, doc: m.doc, cod: m.cod, desc: m.desc, un: m.un, pessoa: m.pessoa, data: m.data, prevista: m.prevista, loc: m.loc, dest: m.dest, aceite: m.aceite, emprestado: 0, q: 0, voltou: 0, baixado: 0 };
+      abertos[k].emprestado += m.q; abertos[k].q += m.q;
+    });
+    movs.forEach(m => {
+      if (!m.ativo || (m.mov !== 'F02' && m.mov !== 'F03')) return;
+      const a = abertos[m.docOrig + '|' + m.cod]; if (!a) return;
+      a.q = Math.round((a.q - m.q) * 1000) / 1000;
+      if (m.mov === 'F02') a.voltou += m.q; else a.baixado += m.q;
+    });
+    const emprestimos = Object.values(abertos).map(a => Object.assign(a, { atraso: a.q > 1e-9 && a.prevista && a.prevista < hoje ? dias(a.prevista, hoje) : 0 }));
+    const solicitacoes = (DB.solicitacoes || []).map(s => {
+      let itens = []; try { itens = JSON.parse(s['Itens'] || '[]'); } catch (e) { itens = []; }
+      return { num: s['Nº'], criada: s['Criada em'], solicitante: s['Solicitante'], pessoa: s['Retirar por'], dest: s['Destino'], itens, obs: s['Observação'] || '',
+        status: s['Status'], aprovador: s['Aprovador'] || '', decidida: s['Decidida em'] || '', motivo: s['Motivo da decisão'] || '', atendPor: s['Atendida por'] || '', atendEm: s['Atendida em'] || '', doc: s['Documento'] || '' };
+    }).sort((a, b) => String(b.num).localeCompare(String(a.num)));
+    C = { emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mats, mapa, movs, lotesAlerta, invs, invItens, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -793,13 +852,14 @@
     const b = f.busca.trim().toLowerCase();
     const linhas = C.movs.filter(m =>
       (f.estornados || m.ativo) && (!f.de || m.data >= f.de) && (!f.ate || m.data <= f.ate) &&
-      (!f.tipo || (f.tipo === 'Ajuste' ? m.tipo.startsWith('Ajuste') : m.tipo === f.tipo)) && (!f.fam || m.fam === f.fam) &&
+      (!f.tipo || (f.tipo.length === 1 ? m.mov.startsWith(f.tipo) : m.mov === f.tipo)) && (!f.fam || m.fam === f.fam) &&
       (!f.local || m.loc === f.local || m.locDest === f.local) &&
-      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest].join(' ').toLowerCase().includes(b)));
+      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov].join(' ').toLowerCase().includes(b)));
     const cols = [
       { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data), csv: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => '<span class="nota" data-dica="' + esc('Registrado em ' + fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16)) + '">' + esc(r.id) + '</span>' },
-      { t: 'Tipo', k: r => r.tipo, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '">' + esc(r.tipo) + '</span>', csv: r => r.tipo },
+      { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' + (r.docOrig ? '<br><span class="nota">ref. ' + esc(r.docOrig) + '</span>' : ''), csv: r => r.doc },
+      { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '" data-dica="' + esc(r.movNome) + '">' + esc(r.mov || r.tipo) + '</span> <span class="nota">' + esc(r.movNome) + '</span>', csv: r => r.mov },
       { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc), csv: r => r.cod + ' - ' + r.desc },
       { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un), csv: r => r.q },
       { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc), csv: r => r.tipo === 'Transferência' ? r.loc + ' -> ' + r.locDest : r.loc },
@@ -807,12 +867,13 @@
       { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
       { t: 'Entregue a / devolvido por', k: r => r.pessoa, h: r => esc(r.pessoa) },
       { t: 'Destino', k: r => r.dest, h: r => esc(r.dest) },
-      { t: 'Documento', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
+      { t: 'NF / pedido', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
       { t: 'CA', k: r => r.ca, h: r => esc(r.ca) },
       { t: 'Aceite', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite), csv: r => r.aceite },
       { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
       { t: 'Justificativa / obs.', k: r => r.just, h: r => esc([r.just, r.obs].filter(Boolean).join(' · ')), csv: r => [r.just, r.obs].filter(Boolean).join(' / ') },
-      { t: '', h: r => r.ativo ? (pode('estornar') ? '<button class="btn peq perigo" data-estorno="' + esc(r.id) + '" type="button">Estornar</button>' : '') : '<span class="selo inativo">Estornado</span>', cls: 'st' }
+      { t: 'Devolução prevista', k: r => r.prevista, h: r => fmtD(r.prevista), csv: r => fmtD(r.prevista) },
+      { t: '', h: r => r.ativo ? (pode('estornar') && r.mov !== 'X01' ? '<button class="btn peq perigo" data-estorno="' + esc(r.id) + '" type="button">Estornar</button>' : '') : '<span class="selo inativo">Estornado</span>', cls: 'st' }
     ];
     const t = tabela('mov', cols, linhas, { ordem: { c: 0, d: -1 }, cls: r => r.ativo ? '' : 'estornado' });
     const somaQ = linhas.filter(m => m.ativo).reduce((s, m) => s + consumoMov(m) * m.vt, 0);
@@ -821,10 +882,11 @@
       '<div class="campo"><label>Intervalo</label><select id="mPreset"><option value="">Escolha…</option>' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === f.preset ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>De</label><input type="date" id="mDe" value="' + esc(f.de) + '"></div>' +
       '<div class="campo"><label>Até</label><input type="date" id="mAte" value="' + esc(f.ate) + '"></div>' +
-      '<div class="campo"><label>Tipo</label><select id="mTipo"><option value="">Todos</option>' + ['Entrada', 'Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte', 'Transferência', 'Descarte', 'Ajuste'].map(x => '<option' + (x === f.tipo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>Movimento</label><select id="mTipo"><option value="">Todos</option>' + GRUPOS_MOV.map(g => '<optgroup label="' + esc(g[1]) + '"><option value="' + g[0] + '"' + (g[0] === f.tipo ? ' selected' : '') + '>' + g[0] + '** · todos de ' + esc(g[1].toLowerCase()) + '</option>' +
+        Object.keys(MOVS).filter(x => x[0] === g[0]).map(x => '<option value="' + x + '"' + (x === f.tipo ? ' selected' : '') + '>' + esc(rotMov(x)) + '</option>').join('') + '</optgroup>').join('') + '</select></div>' +
       '<div class="campo"><label>Local</label>' + selLocal('mLocal', f.local, { todos: 'Todos' }) + '</div>' +
       '<div class="campo"><label>Família</label><select id="mFam"><option value="">Todas</option>' + C.familias.map(x => '<option' + (x.nome === f.fam ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
-      '<div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="mBusca" placeholder="Material, pessoa, destino, NF…" value="' + esc(f.busca) + '"></div>' +
+      '<div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="mBusca" placeholder="Documento, material, pessoa, NF…" value="' + esc(f.busca) + '"></div>' +
       '<label class="check"><input type="checkbox" id="mEst"' + (f.estornados ? ' checked' : '') + '> Mostrar estornados</label>' +
       '<button class="btn" id="mLimpar" type="button">Limpar</button>' +
       '<button class="btn" id="mCsv" type="button">Exportar CSV</button>' +
@@ -841,29 +903,29 @@
     const busca = $('#mBusca');
     busca.oninput = () => { f.busca = busca.value; const pos = busca.selectionStart; renderMov(); const nb = $('#mBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
     $('#mLimpar').onclick = () => { UI.mov = { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false }; renderMov(); };
-    $('#mCsv').onclick = () => csv('movimentacoes', cols.slice(0, -1).concat([{ t: 'Registrado em', csv: r => fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16) }, { t: 'Status', csv: r => r.status }]), t.todas);
+    $('#mCsv').onclick = () => csv('movimentacoes', cols.slice(0, -1).concat([{ t: 'Nome do movimento', csv: r => r.movNome }, { t: 'Registrado em', csv: r => fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16) }, { t: 'Status', csv: r => r.status }]), t.todas);
     ligarTabela($('#tMov'), t);
     $$('[data-estorno]', el).forEach(bt => bt.onclick = () => abrirEstorno(C.movs.find(m => m.id === bt.dataset.estorno)));
-    $$('[data-assin]', el).forEach(bt => bt.onclick = async () => {
-      const r = await enviar('assinaturas', { ids: [bt.dataset.assin] });
-      const a = r.ok && r.assinaturas[bt.dataset.assin];
-      if (!a) { toast('Assinatura não encontrada.', 'erro'); return; }
-      abrirModal('Aceite ' + bt.dataset.assin, '<p style="font-size:13px">' + esc(a.declaracao) + '</p><div class="assin-box"><img src="' + a.imagem + '" style="width:100%" alt="assinatura"></div><p class="nota">Assinado por ' + esc(a.pessoa) + ' em ' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + ' · registrado por ' + esc(a.registradoPor) + '</p>');
-    });
+    $$('#tMov tbody tr', el).forEach(tr => { const d = tr.querySelector('td:nth-child(3) strong'); if (d) { d.style.cursor = 'pointer'; d.title = 'Filtrar este documento'; d.onclick = () => { f.busca = d.textContent; renderMov(); }; } });
+    $$('[data-assin]', el).forEach(bt => bt.onclick = () => verAssinatura(bt.dataset.assin));
   }
 
   function abrirEstorno(m) {
-    abrirModal('Estornar lançamento ' + m.id,
-      '<p>' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span> ' + fmtD(m.data) + ' · <strong>' + esc(m.cod + ' · ' + m.desc) + '</strong> · ' + qtd(m.q) + ' ' + esc(m.un) + '</p>' +
-      '<p class="nota">O lançamento continua no histórico, riscado, e deixa de contar no saldo. Use para corrigir lançamentos errados.</p>' +
+    const linhas = C.movs.filter(x => x.ativo && (m.doc && m.doc !== m.id ? x.doc === m.doc : x.id === m.id));
+    const dep = C.movs.filter(x => x.ativo && x.docOrig === m.doc && ['F02', 'F03'].includes(x.mov));
+    abrirModal('Estornar documento ' + m.doc,
+      '<p><span class="selo ' + tipoClasse(m.tipo) + '">' + esc(rotMov(m.mov)) + '</span> ' + fmtD(m.data) + (m.pessoa ? ' · ' + esc(m.pessoa) : '') + '</p>' +
+      '<div class="tab-wrap"><table><tbody>' + linhas.map(x => '<tr><td class="nota">' + esc(x.id) + '</td><td><strong>' + esc(x.cod) + '</strong> ' + esc(x.desc) + '</td><td class="num">' + qtd(x.q) + ' ' + esc(x.un) + '</td><td>' + esc(x.tipo === 'Transferência' ? x.loc + ' → ' + x.locDest : x.loc) + '</td></tr>').join('') + '</tbody></table></div>' +
+      (dep.length ? '<p class="msg erro" style="box-shadow:none">Este empréstimo já tem devolução/baixa (' + esc(dep.map(x => x.doc).join(', ')) + '). Estorne essa antes.</p>' : '') +
+      '<p class="nota">O documento inteiro (' + linhas.length + ' ' + (linhas.length > 1 ? 'linhas' : 'linha') + ') é estornado: as linhas continuam no histórico, riscadas, deixam de contar no saldo, e é gravado um documento de estorno (X01) apontando para ' + esc(m.doc) + '.</p>' +
       '<div class="form-grade"><div class="campo largo"><label>Motivo <span class="obr">*</span></label><textarea id="xJust"></textarea></div></div>' +
       '<p class="nota">Estorno registrado em nome de ' + esc(C.eu.nome) + '.</p>' +
-      '<div class="rodape-form"><button class="btn" type="button" id="xCanc">Cancelar</button><button class="btn prim" type="button" id="xOk">Confirmar estorno</button></div>', 'peq');
+      '<div class="rodape-form"><button class="btn" type="button" id="xCanc">Cancelar</button><button class="btn prim" type="button" id="xOk"' + (dep.length ? ' disabled' : '') + '>Confirmar estorno</button></div>', 'peq');
     $('#xCanc').onclick = fecharModal;
     $('#xOk').onclick = async e => {
-      const d = { id: m.id, justificativa: $('#xJust').value.trim() };
+      const d = { documento: m.doc !== m.id ? m.doc : '', id: m.id, justificativa: $('#xJust').value.trim() };
       if (!d.justificativa) { toast('Informe o motivo do estorno.', 'erro'); return; }
-      const r = await gravar('estornar', d, e.target, 'Lançamento ' + m.id + ' estornado.');
+      const r = await gravar('estornar', d, e.target, r => 'Documento ' + m.doc + ' estornado (estorno ' + r.documento + ').');
       if (r) fecharModal();
     };
   }
@@ -878,50 +940,55 @@
     C.destinos.filter(d => d.ativo).forEach(d => { (grupos[d.tipo || 'Outros'] = grupos[d.tipo || 'Outros'] || []).push(d); });
     return '<select id="' + id + '"><option value="">Selecione…</option>' + Object.keys(grupos).map(g => '<optgroup label="' + esc(g) + '">' + grupos[g].map(d => '<option' + (d.nome === valor ? ' selected' : '') + '>' + esc(d.nome) + '</option>').join('') + '</optgroup>').join('') + '</select>';
   }
-  function dlMateriais() {
-    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un) + '</option>').join('') + '</datalist>';
+  function dlMateriais(filtro) {
+    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un) + '</option>').join('') + '</datalist>';
   }
   function matDoTexto(v) { const cod = String(v || '').split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] || null; }
 
-  function renderLancar() {
-    const el = $('#aba-lancar');
-    const L = UI.lanc;
-    const tiposOk = TIPOS_LANC.filter(x => pode(PERM_TIPO[x]));
-    if (!tiposOk.includes(L.tipo)) { L.tipo = tiposOk[0]; L.itens = []; }
-    const t = L.tipo;
-    const semPessoas = !C.pessoas.some(p => p.ativo) && tiposOk.some(x => x === 'Saída' || x === 'Devolução');
+  function renderLancar(tela, alvo) {
+    const el = alvo || $('#aba-' + tela);
+    UI.lancTela = tela;
+    const L = UI.lanc = UI.lancs[tela] = UI.lancs[tela] || { itens: [] };
+    const codsOk = TELAS[tela].codigos.filter(x => pode(MOVS[x][2]));
+    if (!codsOk.includes(L.mov)) { L.mov = codsOk[0]; L.itens = []; }
+    const c = L.mov;
+    const t = L.tipo = MOVS[c][1];
+    const semPessoas = !C.pessoas.some(p => p.ativo) && ['S01', 'S02', 'E03', 'E04', 'F01', 'D02'].includes(c);
+    const prazoEmp = num(C.cfg['Prazo padrão de empréstimo (dias)']) || 1;
     const ajuda = {
-      'Entrada': 'Recebimento de material (compra). Informe o local onde o material foi guardado. O valor unitário forma o custo médio.',
-      'Saída': 'Entrega de material para uso. Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
-      'Devolução': 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido, pelo custo médio.',
-      'Transferência': 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
-      'Ajuste +': 'Correção para mais (sobra encontrada) no local escolhido. Exige justificativa. Prefira fazer pelo Inventário.',
-      'Ajuste -': 'Correção para menos (erro de contagem) no local escolhido. Exige justificativa. Para material avariado ou vencido, use Descarte.',
-      'Descarte': 'Material do estoque que vai para sucata ou lixo (avariado, vencido, contaminado). Sai do saldo do local, sem contar como consumo.',
-      'Devolução p/ descarte': 'O funcionário devolve um item (ex.: EPI usado) que vai para o lixo. Registra a devolução, mas não volta ao saldo. Se o item for higienizado e reaproveitado, use Devolução com o local HIGIENIZACAO.'
-    }[t];
+      E01: 'Recebimento de compra com nota fiscal. Informe NF, fornecedor e o local onde o material foi guardado. O valor unitário forma o custo médio.',
+      E02: 'Entrada sem nota fiscal (bonificação, doação, material vindo de outra unidade). Informe a origem na observação.',
+      E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido, pelo custo médio.',
+      E04: 'EPI devolvido pelo funcionário para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
+      S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
+      S02: 'Entrega de EPI ao funcionário, com CA e assinatura na tela. Vale como ficha de EPI (NR-6).',
+      D01: 'Material do estoque que vai para sucata ou lixo (avariado, vencido, contaminado, obsoleto). Sai do saldo do local, sem contar como consumo.',
+      D02: 'O funcionário devolve um EPI/material usado que vai para o lixo. Registra a devolução, mas não volta ao saldo.',
+      T01: 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
+      F01: 'Saída de ferramenta emprestada. Ela sai do saldo disponível até voltar (F02) ou ser baixada por perda (F03) na lista de empréstimos em aberto.'
+    }[c];
     const semLocal = t === 'Devolução p/ descarte';
     const ent = t === 'Entrada', transf = t === 'Transferência';
-    el.innerHTML = '<div class="linha-acoes" style="margin:0 0 6px"><span></span><span>' +
-      '<button class="btn peq" type="button" id="lBaixarMat">Baixar lista de materiais</button> ' +
-      '<button class="btn peq prim" type="button" id="lImportar">Importar planilha de lançamentos manuais</button></span></div>' +
-      '<h2 class="secao">Novo lançamento</h2>' +
+    el.innerHTML = '<h2 class="secao">' + esc(TELAS[tela].titulo) + '</h2>' +
       (semPessoas ? '<p class="msg erro" style="box-shadow:none">Cadastre as pessoas que recebem material (aba Cadastros → Pessoas) antes de lançar saídas.</p>' : '') +
       (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em Cadastros → Locais.</p>' : '') +
-      '<div class="tipos">' + tiposOk.map(x => '<button type="button" data-tipo="' + x + '" class="' + (x === t ? 'ativa' : '') + '">' + x + '</button>').join('') + '</div>' +
+      (codsOk.length > 1 ? '<div class="tipos">' + codsOk.map(x => '<button type="button" data-mov="' + x + '" class="' + (x === c ? 'ativa' : '') + '"><strong>' + x + '</strong> · ' + esc(MOVS[x][0]) + '</button>').join('') + '</div>' :
+        '<p><span class="selo t-transf">' + esc(rotMov(c)) + '</span></p>') +
       '<p class="nota">' + esc(ajuda) + '</p>' +
       '<div class="painel"><div class="form-grade">' +
       '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '" value="' + esc(L.data || C.hoje) + '"></div>' +
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
-      (t === 'Saída' || t.startsWith('Devolução') ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
-      (t === 'Saída' || t === 'Devolução' ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (t === 'Saída' ? ' <span class="obr">*</span> <span class="nota">(EPI: automático)</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
-      (t === 'Saída' ? '<div class="campo"><label>Motivo da entrega <span class="nota">(obrigatório para EPI)</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
-      (ent ? '<div class="campo"><label>Nota fiscal</label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div><div class="campo"><label>Fornecedor</label><input type="text" id="lForn" value="' + esc(L.forn || '') + '"></div>' : '') +
-      (ent || t === 'Saída' ? '<div class="campo"><label>' + (ent ? 'Pedido de compra' : 'Requisição') + '</label><input type="text" id="lReq" value="' + esc(L.req || '') + '"></div>' : '') +
-      '<div class="campo largo"><label>' + (transf ? 'Motivo da transferência' : t === 'Descarte' ? 'Motivo do descarte' : 'Justificativa') + (t.startsWith('Ajuste') || t === 'Descarte' ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"' + (transf ? ' placeholder="Ex.: reorganização da prateleira B"' : '') + '></div>' +
+      (t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
+      (['S01', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Destino (equipamento / área / atividade)' + (c === 'S01' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
+      (c === 'S02' ? '<div class="campo"><label>Motivo da entrega <span class="obr">*</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
+      (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + C.hoje + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
+      (c === 'E01' ? '<div class="campo"><label>Nota fiscal <span class="obr">*</span></label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div>' : '') +
+      (ent ? '<div class="campo"><label>' + (c === 'E01' ? 'Fornecedor <span class="obr">*</span>' : 'Origem / fornecedor') + '</label><input type="text" id="lForn" value="' + esc(L.forn || '') + '"></div>' : '') +
+      (ent || c === 'S01' ? '<div class="campo"><label>' + (ent ? 'Pedido de compra' : 'Requisição em papel (se houver)') + '</label><input type="text" id="lReq" value="' + esc(L.req || '') + '"></div>' : '') +
+      '<div class="campo largo"><label>' + (transf ? 'Motivo da transferência' : t === 'Descarte' ? 'Motivo do descarte' : c === 'D02' ? 'Motivo (rasgado, contaminado…)' : 'Justificativa') + (t.startsWith('Ajuste') || t === 'Descarte' ? ' <span class="obr">*</span>' : '') + '</label><input type="text" id="lJust" value="' + esc(L.just || '') + '"' + (transf ? ' placeholder="Ex.: reorganização da prateleira B"' : '') + '></div>' +
       '<div class="campo largo"><label>Observação</label><input type="text" id="lObs" value="' + esc(L.obs || '') + '"></div>' +
       '</div></div>' +
-      '<h3 style="margin-top:20px">Itens</h3>' + dlMateriais() +
+      '<h3 style="margin-top:20px">Itens</h3>' + dlMateriais(filtroMat(c)) +
       '<div class="painel">' +
       '<div class="itens-add2">' +
       '<div class="campo mat"><label>Material</label><input type="text" id="iMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
@@ -944,10 +1011,10 @@
         '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' : '') +
       '<div id="tItens" style="margin-top:12px"></div>' +
       '</div>' +
-      '<div class="rodape-form"><button class="btn" type="button" id="lLimpar">Limpar</button><button class="btn prim" type="button" id="lGravar">Registrar ' + esc(t.toLowerCase()) + '</button></div>';
+      '<div class="rodape-form"><button class="btn" type="button" id="lLimpar">Limpar</button><button class="btn prim" type="button" id="lGravar">Registrar ' + esc(c + ' · ' + MOVS[c][0].toLowerCase()) + '</button></div>';
 
     renderItensLanc();
-    $$('.tipos button', el).forEach(b => b.onclick = () => { guardaLanc(); L.tipo = b.dataset.tipo; L.itens = []; renderLancar(); });
+    $$('.tipos button', el).forEach(b => b.onclick = () => { guardaLanc(); L.mov = b.dataset.mov; L.itens = []; renderLancar(tela, alvo); });
     const iMat = $('#iMat');
     const atualizaCA = m => {
       if (!$('#iCaWrap')) return;
@@ -964,7 +1031,8 @@
       atualizaCA(m);
       if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
-      if (SIN_T[t] > 0) $('#iLocBox').innerHTML = selLocal('iLoc', m.local, { soAtivos: true });
+      if (c === 'E04') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="HIGIENIZACAO">HIGIENIZACAO</option></select>';
+      else if (SIN_T[t] > 0) $('#iLocBox').innerHTML = selLocal('iLoc', m.local, { soAtivos: true });
       else {
         const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
         const pref = m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
@@ -1000,15 +1068,23 @@
       toast(n ? n + ' item(ns) de ' + o + ' adicionados. Confira e registre.' : 'O local ' + o + ' não tem saldo.', n ? 'ok' : 'erro');
       renderItensLanc();
     };
-    $('#lLimpar').onclick = () => { UI.lanc = { tipo: L.tipo, itens: [] }; renderLancar(); };
-    $('#lGravar').onclick = e => gravarLanc(e.target);
-    $('#lImportar').onclick = abrirImportacao;
-    $('#lBaixarMat').onclick = () => csv('lista_materiais', [
+    $('#lLimpar').onclick = () => { UI.lanc = UI.lancs[tela] = { mov: c, itens: [] }; renderLancar(tela, alvo); };
+    $('#lGravar').onclick = e => gravarLanc(e.target, tela, alvo);
+  }
+  function baixarListaMateriais() {
+    csv('lista_materiais', [
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
       { t: 'Unidade', csv: r => r.un }, { t: 'Local padrão', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Saldo por local', csv: r => r.locsTxt }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
-  const SIN_T = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0 };
+  /** quais materiais cada código aceita */
+  function filtroMat(c) {
+    if (c === 'S02' || c === 'E04') return m => m.epi;
+    if (c === 'S01') return m => !m.epi;
+    if (c === 'F01') return m => ehFerramenta(m.fam);
+    return null;
+  }
+  const SIN_T = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0, 'Empréstimo': -1 };
 
   /** Saldo do material no local, já descontando/somando o que está na lista do lançamento em andamento. */
   function dispLocal(cod, loc) {
@@ -1026,13 +1102,15 @@
   function guardaLanc() {
     const L = UI.lanc, v = id => { const x = $('#' + id); return x ? x.value : undefined; };
     L.data = v('lData'); L.pessoa = v('lPessoa'); L.dest = v('lDest');
-    L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs'); L.motivo = v('lMotivo');
+    L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs'); L.motivo = v('lMotivo'); L.prev = v('lPrev');
   }
 
   function adicionarItem() {
     const L = UI.lanc, t = L.tipo;
     const m = matDoTexto($('#iMat').value);
     if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
+    const f = filtroMat(L.mov);
+    if (f && !f(m)) { toast(L.mov === 'S01' ? 'EPI se entrega na tela Entrega de EPI (S02).' : L.mov === 'F01' ? 'Empréstimo só de materiais de famílias de ferramentas.' : 'Este lançamento aceita só EPI.', 'erro'); return; }
     const loc = $('#iLoc').value;
     if (!loc) { toast(SIN_T[t] > 0 ? 'Escolha o local.' : 'Este material não tem saldo no local escolhido.', 'erro'); return; }
     const q = num($('#iQ').value);
@@ -1093,28 +1171,215 @@
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
   }
 
-  async function gravarLanc(botao) {
+  async function gravarLanc(botao, tela, alvo) {
     guardaLanc();
-    const L = UI.lanc, t = L.tipo;
-    const epiItens = L.itens.filter(i => C.mapa[i.codigo] && C.mapa[i.codigo].epi);
-    const soEPI = L.itens.length && epiItens.length === L.itens.length;
+    const L = UI.lanc, t = L.tipo, c = L.mov;
     const falta = [];
     if (!L.data) falta.push('data');
-    if ((t === 'Saída' || t.startsWith('Devolução')) && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : 'devolvido por');
-    if (t === 'Saída' && !L.dest && !soEPI) falta.push('destino');
-    if (t === 'Saída' && epiItens.length && !L.motivo) falta.push('motivo da entrega (EPI)');
+    if ((t === 'Saída' || t.startsWith('Devolução') || c === 'F01') && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : c === 'F01' ? 'retirado por' : 'devolvido por');
+    if (c === 'S01' && !L.dest) falta.push('destino');
+    if (c === 'S02' && !L.motivo) falta.push('motivo da entrega');
+    if (c === 'E01' && (!String(L.nf || '').trim() || !String(L.forn || '').trim())) falta.push('nota fiscal e fornecedor');
+    if (c === 'F01' && !L.prev) falta.push('devolução prevista');
     if ((t.startsWith('Ajuste') || t === 'Descarte') && !String(L.just || '').trim()) falta.push(t === 'Descarte' ? 'motivo do descarte' : 'justificativa');
     if (!L.itens.length) falta.push('itens');
     if (falta.length) { toast('Preencha: ' + falta.join(', ') + '.', 'erro'); return; }
-    const dados = { tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || (soEPI && t === 'Saída' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
-      justificativa: L.just || '', observacao: L.obs || '', motivo: t === 'Saída' ? (L.motivo || '') : '', itens: L.itens };
-    if (t === 'Saída' && epiItens.length) {
-      const ass = await coletarAssinatura(L.pessoa, epiItens, L.data, L.motivo);
+    const dados = { mov: c, tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || (c === 'S02' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
+      justificativa: L.just || '', observacao: L.obs || '', motivo: c === 'S02' ? (L.motivo || '') : '', prevista: c === 'F01' ? L.prev : '', itens: L.itens };
+    if (c === 'S02' || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
+      const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
     }
-    const r = await gravar('movimentar', dados, botao, r => 'Lançamento de ' + t.toLowerCase() + ' registrado: ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + ' (' + r.ids[0] + (r.ids.length > 1 ? ' a ' + r.ids[r.ids.length - 1] : '') + ')' + (dados.assinatura ? ' com assinatura do funcionário.' : '.'));
-    if (r) { UI.lanc = { tipo: t, itens: [], data: L.data }; renderLancar(); }
+    const r = await gravar('movimentar', dados, botao, r => 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
+    if (r) { UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data }; if (UI.aba === tela) renderAba(tela); }
+  }
+
+  async function verAssinatura(id) {
+    const r = await enviar('assinaturas', { ids: [id] });
+    const a = r.ok && r.assinaturas[id];
+    if (!a) { toast('Assinatura não encontrada.', 'erro'); return; }
+    abrirModal('Aceite ' + id, '<p style="font-size:13px">' + esc(a.declaracao) + '</p><div class="assin-box"><img src="' + a.imagem + '" style="width:100%" alt="assinatura"></div><p class="nota">Assinado por ' + esc(a.pessoa) + ' em ' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + ' · registrado por ' + esc(a.registradoPor) + '</p>');
+  }
+
+  // ------------------------------------------------------------------ REQUISIÇÃO (com ou sem aprovação)
+  function renderRequisicao() {
+    const el = $('#aba-requisicao');
+    if (!exigeAprovacao()) { if (podeTela('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
+    const S = C.solicitacoes, Q = UI.solic;
+    const pend = S.filter(s => s.status === 'Pendente'), aprov = S.filter(s => s.status === 'Aprovada');
+    const hist = S.filter(s => !['Pendente', 'Aprovada'].includes(s.status)).slice(0, 60);
+    const podeCanc = s => s.solicitante === C.eu.nome || pode('aprovar');
+    const itensTxt = s => s.itens.map(i => {
+      const v = s.status !== 'Pendente' && i.aprovada != null ? i.aprovada : i.q;
+      return qtd(v) + ' ' + esc(i.un) + ' · <strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + (v !== i.q ? ' <span class="nota">(pedido ' + qtd(i.q) + ')</span>' : '');
+    }).join('<br>');
+    const corSt = { Atendida: 'ok', Rejeitada: 'zerado', Cancelada: 'inativo', Pendente: 'repor', Aprovada: 'maximo' };
+    const tab = (titulo, lista, acoes, vazio) => '<h3 style="margin-top:22px">' + titulo + ' <span class="nota">(' + lista.length + ')</span></h3>' + (lista.length ?
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Nº</th><th class="sem-ordem">Pedido por</th><th class="sem-ordem">Retirar por · destino</th><th class="sem-ordem">Itens</th><th class="sem-ordem"></th></tr></thead><tbody>' +
+      lista.map(s => '<tr><td><strong>' + esc(s.num) + '</strong><br><span class="nota">' + fmtD(s.criada) + ' ' + String(s.criada || '').slice(11, 16) + '</span></td><td>' + esc(s.solicitante) + '</td>' +
+        '<td>' + esc(s.pessoa) + '<br><span class="nota">' + esc(s.dest) + '</span></td><td>' + itensTxt(s) + (s.obs ? '<br><span class="nota">Obs.: ' + esc(s.obs) + '</span>' : '') + '</td><td>' + acoes(s) + '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="vazio">' + vazio + '</div>');
+    el.innerHTML = '<h2 class="secao">Requisição de material</h2>' +
+      '<p class="nota">Aprovação ligada: quem precisa pede → o aprovador aprova (pode reduzir quantidades) → o almoxarifado atende e o sistema grava a saída S01 com o mesmo número RQ. ' +
+      'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>' +
+      (pode('solicitar') ? '<div class="painel"><h3>Nova solicitação</h3><div class="form-grade">' +
+        '<div class="campo"><label>Retirar por <span class="obr">*</span></label>' + selPessoas('sPessoa', Q.pessoa) + '</div>' +
+        '<div class="campo"><label>Destino <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
+        '<div class="campo largo"><label>Observação</label><input type="text" id="sObs" value="' + esc(Q.obs || '') + '"></div></div>' +
+        dlMateriais(m => !m.epi) + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="sMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
+        '<div class="campo"><label>Quantidade</label><input type="number" id="sQ" min="0" step="any"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div>' +
+        '<div class="info-saldo" id="sInfo"></div><div id="sItens" style="margin-top:10px">' + (Q.itens.length ? '<div class="tab-wrap"><table><tbody>' + Q.itens.map((i, k) => {
+          const m = C.mapa[i.codigo];
+          return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td><td class="nota">saldo ' + qtd(m.saldo) + '</td><td><button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum item.</div>') + '</div>' +
+        '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">Enviar solicitação</button></div></div>' : '') +
+      tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
+        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') +
+      tab('Aprovadas · aguardando atendimento', aprov, s => '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> ' : '') +
+        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nada para atender.') +
+      tab('Histórico recente', hist, s => '<span class="selo ' + (corSt[s.status] || '') + '">' + esc(s.status) + '</span>' + (s.aprovador ? '<br><span class="nota">' + esc(s.aprovador) + '</span>' : '') +
+        (s.motivo ? '<br><span class="nota">' + esc(s.motivo) + '</span>' : '') + (s.atendPor ? '<br><span class="nota">atendida por ' + esc(s.atendPor) + ' · ' + esc(s.doc) + '</span>' : ''), 'Sem histórico.');
+    const guarda = () => { if ($('#sPessoa')) { Q.pessoa = $('#sPessoa').value; Q.dest = $('#sDest').value; Q.obs = $('#sObs').value; } };
+    if ($('#sAdd')) {
+      $('#sMat').oninput = () => { const m = matDoTexto($('#sMat').value); $('#sInfo').textContent = m ? 'Saldo ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') : ''; };
+      const add = () => {
+        const m = matDoTexto($('#sMat').value), q = num($('#sQ').value);
+        if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
+        if (m.epi) { toast('EPI é entregue na tela Entrega de EPI.', 'erro'); return; }
+        if (!(q > 0)) { toast('Informe a quantidade.', 'erro'); return; }
+        guarda(); Q.itens.push({ codigo: m.cod, quantidade: q }); renderRequisicao(); $('#sMat').focus();
+      };
+      $('#sAdd').onclick = add; $('#sQ').onkeydown = e => { if (e.key === 'Enter') add(); };
+      $$('[data-srm]', el).forEach(b => b.onclick = () => { guarda(); Q.itens.splice(+b.dataset.srm, 1); renderRequisicao(); });
+      $('#sEnviar').onclick = async e => {
+        guarda();
+        if (!Q.pessoa || !Q.dest || !Q.itens.length) { toast('Preencha quem retira, o destino e pelo menos um item.', 'erro'); return; }
+        const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => 'Solicitação ' + r.numero + ' enviada para aprovação.');
+        if (r) { UI.solic = { itens: [] }; renderRequisicao(); }
+      };
+    }
+    const achar = n => S.find(s => s.num === n);
+    $$('[data-scanc]', el).forEach(b => b.onclick = async () => {
+      const motivo = window.prompt('Cancelar a solicitação ' + b.dataset.scanc + '? Motivo (opcional):', '');
+      if (motivo === null) return;
+      await gravar('cancelarSolicitacao', { numero: b.dataset.scanc, motivo }, b, 'Solicitação ' + b.dataset.scanc + ' cancelada.');
+    });
+    $$('[data-decidir]', el).forEach(b => b.onclick = () => {
+      const s = achar(b.dataset.decidir);
+      abrirModal('Analisar solicitação ' + s.num, '<p>Pedido por <strong>' + esc(s.solicitante) + '</strong> · retirar por ' + esc(s.pessoa) + ' · ' + esc(s.dest) + (s.obs ? '<br><span class="nota">' + esc(s.obs) + '</span>' : '') + '</p>' +
+        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Pedido</th><th class="sem-ordem num">Saldo</th><th class="sem-ordem num">Aprovar</th></tr></thead><tbody>' +
+        s.itens.map((i, k) => { const m = C.mapa[i.codigo] || { saldo: 0 }; return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.q) + ' ' + esc(i.un) + '</td><td class="num">' + qtd(m.saldo) + '</td>' +
+          '<td class="num"><input type="number" data-apr="' + k + '" min="0" max="' + i.q + '" step="any" value="' + i.q + '" style="width:90px"></td></tr>'; }).join('') + '</tbody></table></div>' +
+        '<div class="campo" style="margin-top:10px"><label>Comentário (obrigatório para rejeitar)</label><textarea id="dMot"></textarea></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="dCanc">Fechar</button><button class="btn perigo" type="button" id="dRej">Rejeitar</button><button class="btn prim" type="button" id="dApr">Aprovar</button></div>');
+      $('#dCanc').onclick = fecharModal;
+      $('#dRej').onclick = async e => { const r = await gravar('decidirSolicitacao', { numero: s.num, aprovar: false, motivo: $('#dMot').value.trim() }, e.target, 'Solicitação ' + s.num + ' rejeitada.'); if (r) fecharModal(); };
+      $('#dApr').onclick = async e => {
+        const itens = $$('[data-apr]').map(x => ({ codigo: s.itens[+x.dataset.apr].codigo, aprovada: num(x.value) }));
+        const r = await gravar('decidirSolicitacao', { numero: s.num, aprovar: true, motivo: $('#dMot').value.trim(), itens }, e.target, 'Solicitação ' + s.num + ' aprovada. O almoxarifado já pode atender.');
+        if (r) fecharModal();
+      };
+    });
+    $$('[data-atender]', el).forEach(b => b.onclick = () => {
+      const s = achar(b.dataset.atender);
+      const linhas = s.itens.filter(i => i.aprovada > 0);
+      abrirModal('Atender solicitação ' + s.num, '<p>Entregar para <strong>' + esc(s.pessoa) + '</strong> · ' + esc(s.dest) + '. A saída é gravada como <strong>S01 · ' + esc(s.num) + '</strong>.</p>' +
+        '<div class="campo" style="max-width:200px"><label>Data</label><input type="date" id="atData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
+        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Aprovado</th><th class="sem-ordem">Sai do local</th><th class="sem-ordem num">Entregar</th></tr></thead><tbody>' +
+        linhas.map((i, k) => {
+          const m = C.mapa[i.codigo];
+          const com = m ? Object.keys(m.locs).filter(x => m.locs[x] > 1e-9) : [];
+          const pref = m && m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
+          return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.aprovada) + ' ' + esc(i.un) + '</td><td>' + (m && com.length ? selLocal('atL' + k, pref, { saldoDe: m }) : '<span class="selo zerado">sem saldo</span>') + '</td>' +
+            '<td class="num"><input type="number" data-atq="' + k + '" min="0" max="' + i.aprovada + '" step="any" value="' + (com.length ? Math.min(i.aprovada, m.saldo) : 0) + '" style="width:90px"></td></tr>';
+        }).join('') + '</tbody></table></div><p class="nota">Pode entregar menos que o aprovado (fica registrado como atendimento parcial).</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="atCanc">Cancelar</button><button class="btn prim" type="button" id="atOk">Registrar entrega</button></div>');
+      $('#atCanc').onclick = fecharModal;
+      $('#atOk').onclick = async e => {
+        const itens = linhas.map((i, k) => ({ codigo: i.codigo, quantidade: num(($('[data-atq="' + k + '"]') || {}).value), local: $('#atL' + k) ? $('#atL' + k).value : '' })).filter(i => i.quantidade > 0);
+        if (!itens.length) { toast('Informe a quantidade entregue.', 'erro'); return; }
+        if (itens.some(i => !i.local)) { toast('Escolha o local de onde sai cada item.', 'erro'); return; }
+        const r = await gravar('atenderSolicitacao', { numero: s.num, data: $('#atData').value, itens }, e.target, r => 'Solicitação ' + s.num + ' atendida' + (r.parcial ? ' (parcial)' : '') + '. Saída S01 gravada.');
+        if (r) fecharModal();
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ FERRAMENTAS (empréstimo)
+  function renderFerramentas() {
+    const el = $('#aba-ferramentas');
+    const F = UI.ferr, b = F.busca.trim().toLowerCase();
+    const ab = C.emprestimos.filter(e => e.q > 1e-9);
+    const atr = ab.filter(e => e.atraso > 0);
+    const totFer = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
+    const lista = ab.filter(e => !b || [e.doc, e.cod, e.desc, e.pessoa].join(' ').toLowerCase().includes(b));
+    const ed = pode('emprestar');
+    const t = tabela('empr', [
+      { t: 'Documento', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' },
+      { t: 'Ferramenta', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) },
+      { t: 'Com', k: r => r.pessoa, h: r => esc(r.pessoa) + (r.dest ? '<br><span class="nota">' + esc(r.dest) + '</span>' : '') },
+      { t: 'Retirada', k: r => r.data, h: r => fmtD(r.data) },
+      { t: 'Devolver até', k: r => r.prevista, h: r => fmtD(r.prevista) + (r.atraso ? ' <span class="selo zerado">' + r.atraso + ' dia(s) de atraso</span>' : '') },
+      { t: 'Em aberto', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un) + (r.q < r.emprestado ? '<br><span class="nota">de ' + qtd(r.emprestado) + '</span>' : '') },
+      { t: 'Termo', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite) },
+      { t: '', h: r => ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '' }
+    ], lista, { ordem: { c: 4, d: 1 } });
+    el.innerHTML = '<h2 class="secao">Ferramentas · empréstimos</h2>' +
+      '<div class="kpis" style="margin-top:0">' +
+      kpi('Ferramentas cadastradas', String(totFer.length), 'famílias que começam com "Ferrament"') +
+      kpi('Emprestadas agora', qtd(ab.reduce((s, e) => s + e.q, 0)), ab.length + ' ' + (ab.length === 1 ? 'item em aberto' : 'itens em aberto')) +
+      kpi('Devolução atrasada', String(atr.length), atr.length ? 'cobre a devolução' : 'nenhuma em atraso', atr.length ? 'alerta' : '') +
+      '</div>' +
+      '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="fBusca" placeholder="Documento, ferramenta, pessoa…" value="' + esc(F.busca) + '"></div>' +
+      '<button class="btn" type="button" id="fHist">Ver histórico (F01–F03) em Movimentações</button></div>' +
+      '<h3>Empréstimos em aberto</h3><div id="tEmpr">' + t.html + '</div>' +
+      (ed ? '<div id="lancFerr" style="margin-top:26px"></div>' : '');
+    ligarTabela($('#tEmpr'), t);
+    const busca = $('#fBusca');
+    busca.oninput = () => { F.busca = busca.value; const pos = busca.selectionStart; renderFerramentas(); const nb = $('#fBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
+    $('#fHist').onclick = () => { UI.mov = Object.assign(UI.mov, { tipo: 'F', busca: '', preset: 'tudo' }); irPara('movimentacoes'); };
+    $$('[data-assin]', el).forEach(bt => bt.onclick = () => verAssinatura(bt.dataset.assin));
+    const achar = k => C.emprestimos.find(e => e.k === k);
+    $$('[data-dev]', el).forEach(bt => bt.onclick = () => {
+      const e = achar(bt.dataset.dev);
+      abrirModal('Devolução de empréstimo · ' + e.doc, '<p><strong>' + esc(e.cod + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · em aberto ' + qtd(e.q) + ' ' + esc(e.un) + '</p>' +
+        '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="dvData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
+        '<div class="campo"><label>Quantidade devolvida</label><input type="number" id="dvQ" min="0" max="' + e.q + '" step="any" value="' + e.q + '"></div>' +
+        '<div class="campo"><label>Volta para o local</label>' + selLocal('dvLoc', e.loc, { soAtivos: true }) + '</div>' +
+        '<div class="campo"><label>Condição</label><select id="dvCond">' + ['Em bom estado', 'Avariada', 'Precisa de manutenção'].map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo largo"><label>Observação</label><input type="text" id="dvObs"></div></div>' +
+        '<p class="nota">Grava F02 com referência a ' + esc(e.doc) + '. Se a ferramenta não tiver conserto, depois lance o descarte (D01) em Sucata/descarte.</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução</button></div>', 'peq');
+      $('#dvCanc').onclick = fecharModal;
+      $('#dvOk').onclick = async ev => {
+        const q = num($('#dvQ').value), loc = $('#dvLoc').value;
+        if (!(q > 0) || q > e.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(e.q) + '.', 'erro'); return; }
+        if (!loc) { toast('Escolha o local.', 'erro'); return; }
+        const r = await gravar('movimentar', { mov: 'F02', data: $('#dvData').value, docOrigem: e.doc, pessoa: e.pessoa, motivo: $('#dvCond').value, observacao: $('#dvObs').value.trim(),
+          itens: [{ codigo: e.cod, quantidade: q, local: loc }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.');
+        if (r) fecharModal();
+      };
+    });
+    $$('[data-bx]', el).forEach(bt => bt.onclick = () => {
+      const e = achar(bt.dataset.bx);
+      abrirModal('Baixa de ferramenta emprestada · ' + e.doc, '<p><strong>' + esc(e.cod + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · em aberto ' + qtd(e.q) + ' ' + esc(e.un) + '</p>' +
+        '<p class="nota">Use quando a ferramenta não vai voltar (perda, extravio, quebra em uso). Encerra o empréstimo sem devolver ao estoque (F03).</p>' +
+        '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="bxData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
+        '<div class="campo"><label>Quantidade</label><input type="number" id="bxQ" min="0" max="' + e.q + '" step="any" value="' + e.q + '"></div>' +
+        '<div class="campo largo"><label>Motivo <span class="obr">*</span></label><input type="text" id="bxMot" placeholder="Ex.: extraviada na área do descoque"></div></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="bxCanc">Cancelar</button><button class="btn perigo" type="button" id="bxOk">Registrar baixa</button></div>', 'peq');
+      $('#bxCanc').onclick = fecharModal;
+      $('#bxOk').onclick = async ev => {
+        const q = num($('#bxQ').value), mot = $('#bxMot').value.trim();
+        if (!(q > 0) || q > e.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(e.q) + '.', 'erro'); return; }
+        if (!mot) { toast('Informe o motivo.', 'erro'); return; }
+        const r = await gravar('movimentar', { mov: 'F03', data: $('#bxData').value, docOrigem: e.doc, pessoa: e.pessoa, justificativa: mot,
+          itens: [{ codigo: e.cod, quantidade: q }] }, ev.target, r => 'Baixa ' + r.documento + ' registrada.');
+        if (r) fecharModal();
+      };
+    });
+    if (ed) renderLancar('ferramentas', $('#lancFerr'));
   }
 
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
@@ -1123,10 +1388,15 @@
       (motivo ? ' (motivo: ' + motivo.toLowerCase() + ')' : '') + ': ' + itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.desc + ' (CA ' + i.ca + ')'; }).join('; ') +
       '. Comprometo-me a usá-los apenas para a finalidade a que se destinam, responsabilizar-me por sua guarda e conservação, comunicar qualquer alteração que os torne impróprios ao uso e devolvê-los quando solicitado, conforme a NR-6.';
   }
-  function coletarAssinatura(pessoa, itens, data, motivo) {
+  function textoTermo(pessoa, itens, data, prevista) {
+    return 'Eu, ' + pessoa + ', declaro que recebi em ' + fmtD(data) + ' da Pronto Express Logística S.A. (TPC), por empréstimo, as ferramentas abaixo, que devolverei até ' + fmtD(prevista) + ': ' +
+      itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.cod + ' ' + m.desc; }).join('; ') +
+      '. Comprometo-me a usá-las somente no trabalho, zelar pela sua guarda e conservação e comunicar imediatamente qualquer dano, perda ou extravio.';
+  }
+  function coletarAssinatura(pessoa, itens, data, motivo, textoPronto) {
     return new Promise(res => {
-      const decl = textoDeclaracao(pessoa, itens, data, motivo);
-      abrirModal('Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
+      const decl = textoPronto || textoDeclaracao(pessoa, itens, data, motivo);
+      abrirModal(textoPronto ? 'Termo de responsabilidade · empréstimo de ferramenta' : 'Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
         '<p class="nota">Peça para <strong>' + esc(pessoa) + '</strong> assinar com o dedo (ou caneta) no quadro abaixo.</p>' +
         '<div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha">Assinatura de ' + esc(pessoa) + '</span></div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="assLimpar">Limpar</button><button class="btn" type="button" id="assCanc">Cancelar</button><button class="btn prim" type="button" id="assOk">Confirmar entrega</button></div>', 'assin', true);
@@ -1235,6 +1505,7 @@
     return m ? m[0] : 'inválida';
   }
 
+  const IMPORTAVEIS = ['E01', 'E02', 'E03', 'E04', 'S01', 'S02', 'D01', 'D02', 'T01'];
   function prepararImportacao(planilhas) {
     const norm = s => String(s == null ? '' : s).trim().toLowerCase();
     let linhas = null;
@@ -1264,7 +1535,8 @@
       const ficha = txt(ix.ficha);
       if (!l || (!ficha && !txt(ix.cod) && !txt(ix.desc) && !txt(ix.q))) return;
       if (norm(ficha) === 'exemplo') return;
-      const it = { linha: linhas.base + k, ficha, data: dataImp(g(ix.data)), tipo: tiposOk[norm(g(ix.tipo))] || txt(ix.tipo), q: num(g(ix.q)),
+      const codTxt = txt(ix.tipo).slice(0, 3).toUpperCase();
+      const it = { linha: linhas.base + k, ficha, data: dataImp(g(ix.data)), tipo: MOVS[codTxt] ? MOVS[codTxt][1] : (tiposOk[norm(g(ix.tipo))] || txt(ix.tipo)), mov: MOVS[codTxt] ? codTxt : '', q: num(g(ix.q)),
         pessoa: txt(ix.pessoa), dest: txt(ix.dest), atend: txt(ix.atend), nf: txt(ix.nf), forn: txt(ix.forn), vu: num(g(ix.vu)),
         lote: txt(ix.lote), validade: dataImp(g(ix.val)), just: txt(ix.just), obs: txt(ix.obs), erros: [],
         loc: txt(ix.loc).toUpperCase(), locDest: txt(ix.locDest).toUpperCase(), ca: txt(ix.ca), motivo: txt(ix.motivo) };
@@ -1272,7 +1544,12 @@
       const e = it.erros;
       if (!ficha) e.push('sem Nº da ficha');
       if (!it.data || it.data === 'inválida') e.push('data inválida'); else if (it.data > C.hoje) e.push('data futura');
-      if (!PERM_TIPO[it.tipo]) e.push('tipo inválido'); else if (!pode(PERM_TIPO[it.tipo])) e.push('seu perfil não lança ' + it.tipo);
+      if (it.mat && !it.mov) it.mov = codMovDe({ 'Tipo': it.tipo, 'NF': it.nf, 'Fornecedor': it.forn, 'Justificativa': it.just, 'Família': it.mat.fam, 'Local': it.loc });
+      if (!IMPORTAVEIS.includes(it.mov)) e.push('tipo inválido (use E01, E02, E03, E04, S01, S02, D01, D02 ou T01)'); else if (!pode(MOVS[it.mov][2])) e.push('seu perfil não lança ' + it.mov);
+      if (it.mov === 'E01' && (!it.nf || !it.forn)) e.push('E01 exige NF e fornecedor');
+      if (it.mov === 'S01' && it.mat && it.mat.epi) e.push('EPI é S02');
+      if ((it.mov === 'S02' || it.mov === 'E04') && it.mat && !it.mat.epi) e.push(it.mov + ' só para EPI');
+      if (it.mov === 'E04') it.loc = 'HIGIENIZACAO';
       if (!it.mat) e.push(txt(ix.cod) ? 'código ' + txt(ix.cod) + ' não existe' : 'material não encontrado: "' + txt(ix.desc) + '"');
       else if (!it.mat.ativo && it.tipo !== 'Ajuste -') e.push('material inativo');
       if (!(it.q > 0)) e.push('quantidade inválida');
@@ -1308,8 +1585,8 @@
     // agrupa por ficha (mesma ficha, data, tipo, pessoa, destino...)
     const grupos = [], mapa = {};
     itens.forEach(it => {
-      const k = [it.ficha, it.data, it.tipo, it.pessoa, it.dest, it.atend, it.nf, it.forn, it.just, it.obs, it.motivo].join('|');
-      if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, motivo: it.motivo, itens: [] }; grupos.push(mapa[k]); }
+      const k = [it.ficha, it.data, it.mov, it.pessoa, it.dest, it.atend, it.nf, it.forn, it.just, it.obs, it.motivo].join('|');
+      if (!mapa[k]) { mapa[k] = { ficha: it.ficha, data: it.data, tipo: it.tipo, mov: it.mov, pessoa: it.pessoa, dest: it.dest, atend: it.atend, nf: it.nf, forn: it.forn, just: it.just, obs: it.obs, motivo: it.motivo, itens: [] }; grupos.push(mapa[k]); }
       mapa[k].itens.push(it);
     });
     const SIN = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Devolução p/ descarte': 0 };
@@ -1358,7 +1635,7 @@
       box.innerHTML = (P.erros ? '<p class="msg erro" style="box-shadow:none">' + P.erros + ' linha(s) com problema. Corrija na planilha e escolha o arquivo de novo. Nada foi gravado.</p>'
         : '<p class="msg ok" style="box-shadow:none">Tudo certo: ' + nFichas + ' ficha(s), ' + P.itens.length + ' item(ns). Confira e confirme.</p>') +
         '<div class="tab-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th class="sem-ordem">Linha</th><th class="sem-ordem">Ficha</th><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Material</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Pessoa / destino</th><th class="sem-ordem num">Saldo no local após</th><th class="sem-ordem">Situação</th></tr></thead><tbody>' +
-        P.grupos.map(g => g.itens.map(it => '<tr><td class="nota">' + it.linha + '</td><td>' + esc(g.ficha) + '</td><td>' + fmtD(g.data) + '</td><td><span class="selo ' + tipoClasse(g.tipo) + '">' + esc(g.tipo) + '</span></td>' +
+        P.grupos.map(g => g.itens.map(it => '<tr><td class="nota">' + it.linha + '</td><td>' + esc(g.ficha) + '</td><td>' + fmtD(g.data) + '</td><td><span class="selo ' + tipoClasse(g.tipo) + '">' + esc(g.mov ? rotMov(g.mov) : g.tipo) + '</span></td>' +
           '<td>' + (it.mat ? '<strong>' + esc(it.mat.cod) + '</strong> ' + esc(it.mat.desc) : '—') + '</td><td>' + esc(g.tipo === 'Transferência' ? (it.loc || '?') + ' → ' + (it.locDest || '?') : (it.loc || '—')) + '</td><td class="num">' + qtd(it.q) + (it.mat ? ' ' + esc(it.mat.un) : '') + '</td>' +
           '<td>' + esc([g.pessoa, g.dest].filter(Boolean).join(' · ')) + '</td><td class="num">' + (it.saldoApos == null ? '—' : qtd(it.saldoApos)) + '</td>' +
           '<td>' + (it.erros.length ? '<span style="color:var(--red);font-weight:600">⚠ ' + esc(it.erros.join('; ')) + '</span>' : '<span class="selo ok">OK</span>') + '</td></tr>').join('')).join('') +
@@ -1368,7 +1645,7 @@
       $('#impCanc').onclick = fecharModal;
       $('#impOk').onclick = async ev => {
         const grupos = P.grupos.map(g => ({
-          tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
+          mov: g.mov, tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
           justificativa: g.just, observacao: ['Lançamento manual', g.atend && 'atendido por ' + g.atend, g.obs].filter(Boolean).join(' · '),
           motivo: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? (g.motivo || 'Troca por desgaste') : '',
           aceite: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? 'Ficha física nº ' + g.ficha : '',
@@ -1664,14 +1941,16 @@
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
   const ROT_PERM = {
     consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais', descartar: 'Descartar material (sucata/lixo)',
-    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Importar entregas históricas',
+    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Entregas históricas de EPI (H01)', carga: 'Carga inicial (E05)',
+    emprestar: 'Emprestar e receber ferramentas (F01–F03)', solicitar: 'Pedir material (requisição com aprovação)', aprovar: 'Aprovar requisições',
     pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar destinos', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
     alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
   };
 
   function renderAdmin() {
     const el = $('#aba-administracao');
-    const subs = [['usuarios', 'Usuários', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config']].filter(x => pode(x[2]));
+    const subs = [['usuarios', 'Usuários', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['importar', 'Importação de lançamentos', '*']]
+      .filter(x => x[2] === '*' ? podeLancar() : pode(x[2]));
     if (!subs.length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs.some(x => x[0] === UI.adm)) UI.adm = subs[0][0];
     const E = UI.edit && UI.edit.tipo === 'adm-' + UI.adm ? UI.edit.reg : null;
@@ -1732,13 +2011,26 @@
         ['Prazo de reposição padrão (dias)', 'number', 'Usado quando o material não tem prazo próprio'],
         ['Janela do consumo médio (dias)', 'number', 'Base do consumo médio, da cobertura e do ponto de reposição'],
         ['Dias sem saída para item parado', 'number', 'Acima disso, item com saldo aparece como parado'],
-        ['Alerta de validade (dias)', 'number', 'Lotes que vencem dentro deste prazo entram no alerta']
+        ['Alerta de validade (dias)', 'number', 'Lotes que vencem dentro deste prazo entram no alerta'],
+        ['Requisição exige aprovação', 'simnao', 'Sim = a requisição (S01) vira solicitação: alguém pede, o aprovador aprova e o almoxarifado atende. Não = o almoxarifado lança direto.'],
+        ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
+        ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
-        '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label><input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '><span class="nota">' + esc(c[2]) + '</span></div>').join('') +
+        '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
+        (c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + ((sim(C.cfg[c[0]]) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
+          : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
+        '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
         '</div><div class="rodape-form"><button class="btn prim" type="button" id="aSalvar">Salvar configurações</button></div></div>';
     }
 
+    if (UI.adm === 'importar') {
+      corpo = '<div class="painel"><p>Lance de uma vez as fichas preenchidas à mão na planilha <strong>TPC_Solicitacao_Material.xlsx</strong> (aba Lançamentos). ' +
+        'Na coluna <em>Tipo</em> use o código do movimento (E01, E02, E03, E04, S01, S02, D01, D02 ou T01). Nada é gravado antes de você conferir a prévia.</p>' +
+        '<p class="nota">A carga inicial do estoque (E05) é feita pela própria planilha Google: menu Almoxarifado TPC → 3. Importar carga inicial.</p>' +
+        '<div class="rodape-form" style="justify-content:flex-start"><button class="btn" type="button" id="admBaixar">Baixar lista de materiais</button>' +
+        '<button class="btn prim" type="button" id="admImportar">Importar planilha de lançamentos manuais</button></div></div>';
+    }
     el.innerHTML = '<h2 class="secao">Administração</h2>' +
       '<div class="sub-abas">' + subs.map(x => '<button type="button" data-adm="' + x[0] + '" class="' + (x[0] === UI.adm ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
       corpo + (t ? '<div style="margin-top:16px" id="tAdm">' + t.html + '</div><p class="nota">Clique numa linha para editar.</p>' : '');
@@ -1763,7 +2055,8 @@
         if (r) fecharModal();
       };
     };
-    $('#aSalvar').onclick = async e => {
+    if ($('#admImportar')) { $('#admImportar').onclick = abrirImportacao; $('#admBaixar').onclick = baixarListaMateriais; }
+    if ($('#aSalvar')) $('#aSalvar').onclick = async e => {
       let r;
       if (UI.adm === 'usuarios') {
         const d = { usuario: $('#uLogin').value.trim().toLowerCase(), nome: $('#uNome').value.trim(), email: $('#uEmail').value.trim(), perfil: $('#uPerfil').value, ativo: E ? $('#uAtivo').checked : true };
@@ -1799,16 +2092,31 @@
   function fecharModal() { $('#modal').innerHTML = ''; }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal [data-travado]')) fecharModal(); });
 
-  const RENDER = { painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov, lancar: renderLancar, inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin };
+  const RENDER = {
+    painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
+    entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
+    transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas,
+    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin
+  };
   const VISIVEL = {
-    painel: () => true, estoque: () => true, movimentacoes: () => true, lancar: podeLancar, inventario: () => pode('inventario'),
-    cadastros: () => true, administracao: () => ['usuarios', 'alertas', 'config'].some(pode)
+    painel: () => true, estoque: () => true, movimentacoes: () => true,
+    entradas: () => podeTela('entradas'), epi: () => podeTela('epi'), descarte: () => podeTela('descarte'), transferencia: () => podeTela('transferencia'),
+    requisicao: () => exigeAprovacao() ? ['solicitar', 'aprovar', 'saida'].some(pode) : podeTela('requisicao'),
+    ferramentas: () => pode('emprestar') || (C && C.emprestimos.some(e => e.q > 1e-9)),
+    inventario: () => pode('inventario'), cadastros: () => true,
+    administracao: () => ['usuarios', 'alertas', 'config'].some(pode) || podeLancar()
   };
   function montarNav() {
     $$('nav.abas button').forEach(b => b.classList.toggle('oculto', !VISIVEL[b.dataset.aba]()));
     if (!VISIVEL[UI.aba]()) UI.aba = 'painel';
     $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === UI.aba));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
+    $$('nav.abas .grupo-nav').forEach(g => { const bs = $$('nav.abas button[data-grupo="' + g.dataset.grupo + '"]'); g.classList.toggle('oculto', !bs.some(b => !b.classList.contains('oculto'))); });
+    const nPend = exigeAprovacao() ? C.solicitacoes.filter(s => (s.status === 'Pendente' && pode('aprovar')) || (s.status === 'Aprovada' && pode('saida'))).length : 0;
+    const nAtr = C.emprestimos.filter(e => e.atraso > 0).length;
+    const bReq = $('nav.abas button[data-aba="requisicao"]'), bFer = $('nav.abas button[data-aba="ferramentas"]');
+    if (bReq) bReq.innerHTML = 'Requisição' + (nPend ? ' <span class="badge">' + nPend + '</span>' : '');
+    if (bFer) bFer.innerHTML = 'Ferramentas' + (nAtr ? ' <span class="badge">' + nAtr + '</span>' : '');
     $('#usuarioTopo').innerHTML = '<span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span>' +
       '<button class="btn peq" type="button" id="btnSenha">Trocar senha</button><button class="btn peq" type="button" id="btnSair">Sair</button>';
     $('#btnAtualizar').classList.remove('oculto');
@@ -1823,7 +2131,8 @@
   }
   function irPara(a) {
     if (!VISIVEL[a]()) return;
-    if (UI.aba === 'lancar' && $('#lData')) guardaLanc();
+    if ($('#lData')) guardaLanc();
+    if (UI.aba !== a && $('#aba-' + UI.aba)) $('#aba-' + UI.aba).innerHTML = ''; // evita ids repetidos entre telas
     UI.aba = a; UI.edit = null;
     $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === a));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + a));
@@ -1832,6 +2141,7 @@
     window.scrollTo(0, 0);
   }
   $$('nav.abas button').forEach(b => b.onclick = () => irPara(b.dataset.aba));
+  if (location.hash === '#lancar') history.replaceState(null, '', '#entradas');
   $('#btnAtualizar').onclick = async () => { if (!C) return; const b = $('#btnAtualizar'); b.disabled = true; await recarregar(); toast('Dados atualizados.'); b.disabled = false; };
 
   // dicas (tooltip)
