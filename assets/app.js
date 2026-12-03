@@ -411,6 +411,8 @@
     const areas = (DB.areas || []).map(a => ({ cod: String(a['Área']).trim().toUpperCase(), desc: a['Descrição'] || '', tipo: a['Tipo'] || 'Armazenagem', ativo: sim(a['Ativo']),
       est: String(a['Estrutura'] || '').split('|').map(x => { const p = x.split(':'); return { nome: String(p[0] || '').trim(), dig: parseInt(p[1], 10) || 0 }; }).filter(x => x.nome && x.dig) }))
       .sort((a, b) => a.cod.localeCompare(b.cod));
+    // o tipo do endereço é sempre o da área
+    locais.forEach(l => { const ar = areas.find(x => x.cod === l.area); if (ar) l.tipoLoc = ar.tipo; });
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
       ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
@@ -2574,36 +2576,34 @@
       ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } : null });
       const areasAt = C.areas.filter(a => a.ativo);
       const selArea = (id, v) => '<select id="' + id + '"><option value="">Selecione…</option>' + areasAt.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select>';
-      const selTipo = (id, v) => '<select id="' + id + '"><option value="">Tipo da área</option>' + TIPOS_LOCAL.map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>';
+      const tipoDa = a => '<div class="campo"><label>Tipo <span class="nota">(vem da área)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
       corpo = '<div class="linha-acoes"><span class="nota">Filtrar área: <select id="locArea"><option value="">Todas</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
         '<button class="btn" type="button" id="locEtq">Imprimir etiquetas (' + lista.filter(l => l.ativo).length + ')</button></div>';
       if (ed && E) {
         corpo += '<div class="painel"><h3>Editar endereço ' + esc(E.cod) + '</h3><div class="form-grade">' +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E.desc) + '"></div>' +
-          '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', E.tipoLoc) + '</div>' +
+          tipoDa(areaDe(E.area)) +
           '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
-          (pode('config') ? '<div class="campo"><label>Renomear para <span class="nota">(admin)</span></label><input type="text" id="lcNovoCod" style="text-transform:uppercase" placeholder="Ex.: ALM-001-002-003"></div>' +
-            '<div class="campo"><label>&nbsp;</label><button class="btn" type="button" id="lcRenomear">Renomear em todo o sistema</button></div>' : '') +
-          '</div><p class="nota">Para inativar, transfira antes o saldo do endereço (Transferência → Esvaziar um local). Renomear troca o código em todas as movimentações, materiais e ferramentas.</p>' +
+          '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e depois inative este.</p>' +
           '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
       } else if (ed) {
         const aN = areaDe(V.novaArea || V.area || ''), estN = aN ? aN.est : [];
         corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
           '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
           estN.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' <span class="nota">(' + e.dig + ' díg.)</span></label><input type="text" data-parte="' + i + '" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + '0'.repeat(e.dig - 1) + '1"></div>').join('') +
-          '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', '') + '</div>' +
+          tipoDa(aN) +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc"></div>' +
           '<div class="campo"><label>Código</label><input type="text" id="lcPrev" readonly></div>' +
-          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura da área ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : 'A área ' + esc(aN.cod) + ' não tem estrutura: o local será a própria área (local especial).') : 'Escolha a área: os campos seguem a estrutura dela.') + '</p>' +
+          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura da área ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : '<b>A área ' + esc(aN.cod) + ' não tem estrutura de endereço</b>: o local será a própria área (local especial). Para criar endereços com partes (ex.: Rua e Box), defina a estrutura em Áreas → editar ' + esc(aN.cod) + '.') : 'Escolha a área: os campos seguem a estrutura dela.') + '</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>';
         const aG = areaDe(V.gerArea || V.area || ''), estG = aG ? aG.est : [];
         corpo += '<details class="painel" style="margin-top:12px"' + (V.gerAberto ? ' open' : '') + ' id="gDet"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
           '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
           estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gde="' + i + '" value="1"></div>' +
             '<div class="campo"><label>até</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
-          '<div class="campo"><label>Tipo</label>' + selTipo('gTipo', '') + '</div>' +
+          tipoDa(aG) +
           '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
-          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? 'A área ' + esc(aG.cod) + ' não tem estrutura de endereço: defina em Áreas.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
+          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>A área ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Áreas → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
       }
     }
     el.innerHTML = subAbasCad(subs) +
@@ -2625,7 +2625,7 @@
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
       const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true, estrutura: lerEst() };
       if (!dados.area) { toast('Informe o código da área.', 'erro'); return; }
-      if (await gravar('salvarArea', dados, e.target, 'Área ' + dados.area + ' salva.')) { UI.edit = null; renderCadastros(); }
+      if (await gravar('salvarArea', dados, e.target, r => 'Área ' + dados.area + ' salva.' + (r.enderecosAtualizados ? ' ' + r.enderecosAtualizados + ' endereço(s) passaram para o tipo ' + dados.tipo + '.' : ''))) { UI.edit = null; renderCadastros(); }
     };
     const aN = $('#lcArea') ? areaDe($('#lcArea').value) : null;
     const prev = () => { if (!$('#lcPrev')) return; const a = areaDe($('#lcArea').value); if (!a) { $('#lcPrev').value = ''; return; }
@@ -2651,24 +2651,18 @@
       const ja = l.filter(c => C.mapaLoc[c]), novos = l.filter(c => !C.mapaLoc[c]);
       if (!novos.length) { toast('Todos esses endereços já existem.', 'erro'); return; }
       if (!confirmar('Serão criados ' + novos.length + ' endereços:\n' + novos.join(', ') + (ja.length ? '\n\nJá existem (não mudam): ' + ja.join(', ') : '') + '\n\nConfirma?')) return;
-      const dados = { area: a.cod, faixas: faixas(), tipo: $('#gTipo').value, descricao: $('#gDesc').value.trim() };
+      const dados = { area: a.cod, faixas: faixas(), descricao: $('#gDesc').value.trim() };
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
       if (r) { V.area = a.cod; V.gerAberto = false; renderCadastros(); }
     };
     if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const a = E ? null : areaDe($('#lcArea').value);
-      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), tipo: $('#lcTipo').value, ativo: $('#lcAtivo').checked }
-        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], tipo: $('#lcTipo').value, descricao: $('#lcDesc').value.trim() };
+      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), ativo: $('#lcAtivo').checked }
+        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim() };
       if (!E && !a) { toast('Escolha a área.', 'erro'); return; }
       if (!E && dados.partes.some(x => !x)) { toast('Preencha ' + a.est.map(x => x.nome).join(', ') + '.', 'erro'); return; }
       if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
-    };
-    if ($('#lcRenomear')) $('#lcRenomear').onclick = async e => {
-      const E = UI.edit.reg, para = $('#lcNovoCod').value.trim().toUpperCase();
-      if (!para) { toast('Informe o novo código.', 'erro'); return; }
-      if (!confirmar('Renomear ' + E.cod + ' para ' + para + ' em todas as movimentações, materiais e ferramentas?')) return;
-      if (await gravar('renomearLocal', { de: E.cod, para }, e.target, r => 'Local renomeado para ' + r.codigo + ' (' + r.movimentacoes + ' movimentações).')) { UI.edit = null; renderCadastros(); }
     };
   }
   function imprimirEtiquetasEnd(lista) {

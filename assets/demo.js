@@ -472,7 +472,8 @@
       if (est.length > 4) erro('No máximo 4 partes depois da área.');
       const a = DB.areas.find(x => x['Área'] === area), reg = { 'Área': area, 'Descrição': d.descricao || '', 'Tipo': d.tipo || 'Armazenagem', 'Ativo': ativo, 'Estrutura': est.map(x => x.nome.trim() + ':' + x.digitos).join('|') };
       if (a) Object.assign(a, reg); else DB.areas.push(reg);
-      return { ok: true, area };
+      let mudou = 0; DB.locais.forEach(l => { if (l['Área'] === area && l['Tipo'] !== reg['Tipo']) { l['Tipo'] = reg['Tipo']; mudou++; } });
+      return { ok: true, area, enderecosAtualizados: mudou };
     },
     salvarLocal(d, eu) {
       let cod = String(d.codigo || '').trim().toUpperCase(), area = String(d.area || '').toUpperCase(), partes = [];
@@ -481,7 +482,7 @@
         const est = estruturaDemo(a);
         if (est.length) { const m = montarDemo(area, est, d.partes || []); cod = m.cod; partes = m.partes; } else cod = area;
         if (DB.locais.some(l => l['Código'] === cod)) erro('Já existe o local ' + cod + '.');
-        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': d.tipo || a['Tipo'],
+        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': a['Tipo'],
           'Posição 1': partes[0] || '', 'Posição 2': partes[1] || '', 'Posição 3': partes[2] || '', 'Posição 4': partes[3] || '' });
         return { ok: true, codigo: cod };
       }
@@ -491,7 +492,7 @@
         if (Object.keys(est).some(k => (est[k].locais[cod] || 0) > 1e-9)) erro('O local ' + cod + ' ainda tem saldo. Transfira antes de inativar.');
         if (DB.materiais.some(m => m['Local'] === cod && m['Ativo'] === 'Sim')) erro('O local ' + cod + ' é o local padrão de algum material ativo.');
       }
-      Object.assign(l, { 'Descrição': d.descricao || '', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Tipo': d.tipo || l['Tipo'] });
+      Object.assign(l, { 'Descrição': d.descricao || '', 'Ativo': d.ativo === false ? 'Não' : 'Sim' });
       return { ok: true, codigo: cod };
     },
     gerarEnderecos(d) {
@@ -502,11 +503,10 @@
       if (combos.length > 500) erro('No máximo 500 endereços por vez.');
       let n = 0, ja = 0;
       combos.forEach(c => { const m = montarDemo(area, est, c); if (DB.locais.some(l => l['Código'] === m.cod)) { ja++; return; }
-        DB.locais.push({ 'Código': m.cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': d.tipo || a['Tipo'],
+        DB.locais.push({ 'Código': m.cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': a['Tipo'],
           'Posição 1': m.partes[0] || '', 'Posição 2': m.partes[1] || '', 'Posição 3': m.partes[2] || '', 'Posição 4': m.partes[3] || '' }); n++; });
       return { ok: true, criados: n, existentes: ja };
     },
-    renomearLocal(d) { renomear(String(d.de).toUpperCase(), String(d.para).toUpperCase(), true); return { ok: true, codigo: String(d.para).toUpperCase(), movimentacoes: DB.movimentacoes.filter(m => m['Local'] === String(d.para).toUpperCase()).length }; },
     abrirInventario(d, eu) {
       if (fimFechado() && d.data <= fimFechado()) erro('Período fechado. Use uma data posterior.');
       const tipo = d.tipo === 'Rotativo' ? 'Rotativo' : 'Geral', locSel = d.locais || [], matSel = tipo === 'Rotativo' ? (d.materiais || []) : [];

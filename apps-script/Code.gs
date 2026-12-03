@@ -730,7 +730,7 @@ const ACOES = {
   cancelarInventario: { perm: 'inventario', fn: cancelarInventario_ },
   salvarArea: { perm: 'locais', fn: salvarArea_ },
   gerarEnderecos: { perm: 'locais', fn: gerarEnderecos_ },
-  renomearLocal: { perm: 'config', fn: renomearLocal_ },
+  // renomearLocal saiu (padrão WMS): crie o endereço novo e transfira o saldo (Transferência → Esvaziar um local)
   movimentar: { perm: null, fn: movimentar_ },
   importarLancamentos: { perm: null, fn: importarLancamentos_ },
   estornar: { perm: 'estornar', fn: estornar_ },
@@ -2108,7 +2108,18 @@ function montarEndereco_(area, est, partes) {
 }
 
 /** dados: { area, descricao, tipo, ativo, estrutura: [{ nome, digitos }] } */
+/** Acrescenta no fim da aba os títulos que faltam (planilha de versão anterior sem rodar o menu 1). */
+function garantirColunas_(aba) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(aba), cab = CAB[aba];
+  if (!sh || !cab) return;
+  const ult = Math.max(sh.getLastColumn(), 1), atual = sh.getRange(1, 1, 1, ult).getValues()[0].map(function (x) { return String(x).trim(); });
+  const falta = cab.filter(function (c) { return atual.indexOf(c) < 0; });
+  if (!falta.length) return;
+  const n = atual.filter(function (x) { return x !== ''; }).length;
+  sh.getRange(1, n + 1, 1, falta.length).setValues([falta]).setFontWeight('bold').setBackground('#0047BB').setFontColor('#FFFFFF');
+}
 function salvarArea_(d, eu) {
+  garantirColunas_(ABA.AREAS); garantirColunas_(ABA.LOCAIS);
   const area = String(d.area || '').trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9]{1,11}$/.test(area)) erro_('Código da área: de 2 a 12 letras ou números, começando por letra (ex.: ALM, EPI, PATIO).');
   const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : 'Armazenagem';
@@ -2121,11 +2132,16 @@ function salvarArea_(d, eu) {
   const l = linhaDe_(ABA.AREAS, area);
   if (l) l.gravar(campos);
   else anexar_(ABA.AREAS, [Object.assign({ 'Área': area }, campos)]);
-  return { ok: true, area: area };
+  // o tipo é da área: os endereços dela seguem
+  const shL = SpreadsheetApp.getActive().getSheetByName(ABA.LOCAIS), vL = shL.getDataRange().getValues(), cA = vL[0].indexOf('Área'), cT = vL[0].indexOf('Tipo');
+  let mudou = 0;
+  if (cA >= 0 && cT >= 0) for (let i = 1; i < vL.length; i++) if (String(vL[i][cA]).trim().toUpperCase() === area && vL[i][cT] !== tipo) { shL.getRange(i + 1, cT + 1).setValue(tipo); mudou++; }
+  return { ok: true, area: area, enderecosAtualizados: mudou };
 }
 
 /** dados: { codigo (edição), area, partes: [..], descricao, tipo, ativo, novo } */
 function salvarLocal_(d, eu) {
+  garantirColunas_(ABA.LOCAIS);
   let cod = String(d.codigo || '').trim().toUpperCase();
   const area = String(d.area || '').trim().toUpperCase();
   let partes = [];
@@ -2143,7 +2159,7 @@ function salvarLocal_(d, eu) {
   if (!d.novo && !l) erro_('Local não encontrado: ' + cod);
   const ativo = d.ativo !== false;
   const aTipo = areaDe_(area || String((l || {})['Área'] || '').toUpperCase());
-  const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : (aTipo ? aTipo['Tipo'] : 'Armazenagem');
+  const tipo = aTipo && TIPOS_LOCAL.indexOf(aTipo['Tipo']) >= 0 ? aTipo['Tipo'] : 'Armazenagem'; // o tipo vem sempre da área
   if (!ativo) {
     const est = estado_(ler_(ABA.MOV));
     const com = Object.keys(est).filter(function (k) { return (est[k].locais[cod] || 0) > 1e-9; });
@@ -2158,6 +2174,7 @@ function salvarLocal_(d, eu) {
 
 /** Cria vários endereços pela estrutura da área. dados: { area, faixas: [{ de, ate }] (uma por parte), tipo, descricao } */
 function gerarEnderecos_(d, eu) {
+  garantirColunas_(ABA.LOCAIS);
   const area = String(d.area || '').trim().toUpperCase();
   const a = areaDe_(area);
   if (!a) erro_('Área não cadastrada: ' + area);
@@ -2174,7 +2191,7 @@ function gerarEnderecos_(d, eu) {
   });
   if (total > 500) erro_('No máximo 500 endereços por vez (pedido: ' + total + ').');
   const existe = {}; ler_(ABA.LOCAIS).forEach(function (l) { existe[String(l['Código']).toUpperCase()] = true; });
-  const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : (a['Tipo'] || 'Armazenagem');
+  const tipo = TIPOS_LOCAL.indexOf(a['Tipo']) >= 0 ? a['Tipo'] : 'Armazenagem'; // o tipo vem sempre da área
   const novos = [], agora = new Date();
   let jaExistiam = 0;
   const combinar = function (i, atual) {
