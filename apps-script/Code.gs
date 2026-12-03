@@ -589,8 +589,9 @@ function atualizarUltimoCusto_(codigos, forcar) {
       if (!ult || d > ult.d || (d.getTime() === ult.d.getTime() && String(m['ID']) > String(ult.m['ID']))) ult = { d: d, m: m };
     });
     if (!ult) return;
+    // compara só o dia: entrada do mesmo dia (ou mais nova) que o custo gravado atualiza o último custo
     const gravada = parseData_(vals[i][iD]);
-    if (!forcar && gravada && ult.d < gravada) return;
+    if (!forcar && gravada && fmtData_(ult.d) < fmtData_(gravada)) return;
     const m = ult.m;
     const origem = (m['NF'] ? 'NF ' + m['NF'] : (m['Movimento'] || codMov_(m))) + (m['Fornecedor'] ? ' ' + m['Fornecedor'] : '') + ' [' + (m['Documento'] || m['ID']) + ']';
     sh.getRange(i + 1, iV + 1, 1, 1).setValue(Math.round(num_(m['Valor unitário']) * 100) / 100);
@@ -720,6 +721,7 @@ const ACOES = {
   arquivar: { perm: 'config', fn: arquivarMovimentos_ },
   abrirInventario: { perm: 'inventario', fn: abrirInventario_ },
   contarInventario: { perm: 'contar', fn: contarInventario_ },
+  justificarInventario: { perm: 'inventario', fn: justificarInventario_ },
   decidirInventario: { perm: 'aprovarInventario', fn: decidirInventario_ },
   cancelarInventario: { perm: 'inventario', fn: cancelarInventario_ },
   salvarArea: { perm: 'locais', fn: salvarArea_ },
@@ -775,7 +777,7 @@ function doPost(e) {
   try { lock.waitLock(20000); } catch (err) { return json_({ ok: false, erro: 'Planilha ocupada. Tente de novo em alguns segundos.' }); }
   try {
     const r = acao.fn(dados, eu, req.token);
-    if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
+    if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
       atualizarAbaSaldo();
       try { verificarAlertas_(); } catch (errEmail) { console.error('Alerta por e-mail: ' + errEmail); }
     }
@@ -2178,7 +2180,7 @@ function renomearLocal_(d, eu) {
 // ---------------------------------------------------------------------------
 // Inventário em etapas: abrir (bloqueia) → 1ª contagem cega → 2ª contagem das divergências → aprovação → ajustes
 // ---------------------------------------------------------------------------
-const INV_ABERTO = ['Em contagem', 'Recontagem', 'Aguardando aprovação'];
+const INV_ABERTO = ['Em contagem', 'Recontagem', 'Ajuste de diferenças', 'Aguardando aprovação'];
 
 function invAbertos_() {
   return ler_(ABA.INV).filter(function (i) { return INV_ABERTO.indexOf(i['Status']) >= 0; }).map(function (i) {
@@ -2257,7 +2259,17 @@ function itensInv_(id) {
   return { linhas: linhas, gravar: gravar };
 }
 
-/** Resumo e próximo status depois da contagem final. */
+/** Resumo depois da contagem final: sem diferença conclui; com diferença vai para o ajuste de diferenças (motivos). */
+function resumoContagem_(inv, it, eu) {
+  let diverg = 0, valor = 0;
+  it.linhas.forEach(function (o) { const dif = arred_(num_(o['Contado']) - num_(o['Saldo no sistema'])); if (dif) { diverg++; valor += dif * num_(o['Custo unitário']); } });
+  const n = it.linhas.length;
+  inv.gravar({ 'Itens contados': n, 'Itens com divergência': diverg, 'Acuracidade (%)': n ? Math.round((n - diverg) / n * 1000) / 10 : 100, 'Valor ajustado': Math.round(valor * 100) / 100 });
+  inv.gravar({ 'Status': diverg ? 'Ajuste de diferenças' : 'Concluído' });
+  return diverg ? 'Ajuste de diferenças' : 'Concluído';
+}
+
+/** Depois dos motivos: decide se precisa da aprovação do administrador ou se ajusta direto (abaixo do limite). */
 function fecharContagem_(inv, it, eu) {
   let diverg = 0, valor = 0, precisaAprov = false;
   const limite = num_(config_()['Inventário: aprovar ajustes acima de (R$)']);
@@ -2318,23 +2330,38 @@ function contarInventario_(d, eu) {
       it.gravar(o, igual ? { 'Contagem 1': c1, 'Contado': c1, 'Diferença': 0 } : { 'Contagem 1': c1 });
     });
     inv.gravar({ 'Contagem 1 por': eu.nome, 'Contagem 1 em': new Date() });
-    if (!diverg) return { ok: true, id: inv['ID'], status: fecharContagem_(inv, it, eu), divergencias: 0 };
+    if (!diverg) return { ok: true, id: inv['ID'], status: resumoContagem_(inv, it, eu) };
     inv.gravar({ 'Status': 'Recontagem' });
-    return { ok: true, id: inv['ID'], status: 'Recontagem', divergencias: diverg };
+    return { ok: true, id: inv['ID'], status: 'Recontagem' };
   }
   // 2ª contagem
   const recontar = it.linhas.filter(function (o) { return String(o['Contagem 2']) === '' && Math.abs(num_(o['Contagem 1']) - num_(o['Saldo no sistema'])) > 1e-9; });
   const faltam = recontar.filter(function (o) { return !dig[o.k]; });
   if (faltam.length) erro_('Faltam ' + faltam.length + ' itens da 2ª contagem (ex.: ' + faltam[0]['Código'] + ' em ' + faltam[0]['Local'] + ').');
-  const semJust = recontar.filter(function (o) { return Math.abs(num_(dig[o.k].contado) - num_(o['Saldo no sistema'])) > 1e-9 && !String(dig[o.k].justificativa || '').trim(); });
-  if (semJust.length) erro_('Justifique a diferença de ' + semJust[0]['Código'] + ' em ' + semJust[0]['Local'] + ' (' + semJust.length + ' itens sem justificativa).');
+  // contagem cega: a 2ª contagem só registra a quantidade; o motivo vem depois, no ajuste de diferenças
   recontar.forEach(function (o) {
     const c2 = num_(dig[o.k].contado), dif = arred_(c2 - num_(o['Saldo no sistema']));
-    it.gravar(o, { 'Contagem 2': c2, 'Contado': c2, 'Diferença': dif, 'Justificativa': dif ? String(dig[o.k].justificativa).trim() : '', 'Valor da diferença': Math.round(dif * num_(o['Custo unitário']) * 100) / 100 });
+    it.gravar(o, { 'Contagem 2': c2, 'Contado': c2, 'Diferença': dif, 'Valor da diferença': Math.round(dif * num_(o['Custo unitário']) * 100) / 100 });
   });
   inv.gravar({ 'Contagem 2 por': eu.nome, 'Contagem 2 em': new Date() });
+  return { ok: true, id: inv['ID'], status: resumoContagem_(inv, it, eu) };
+}
+
+/** Ajuste de diferenças (perfil Inventário): motivo de cada diferença; depois vai para a aprovação do administrador. dados: { id, itens: [{ codigo, local, justificativa }] } */
+function justificarInventario_(d, eu) {
+  const inv = linhaDe_(ABA.INV, d.id);
+  if (!inv) erro_('Inventário não encontrado: ' + d.id);
+  if (inv['Status'] !== 'Ajuste de diferenças') erro_('Este inventário não está no ajuste de diferenças (' + inv['Status'] + ').');
+  const it = itensInv_(inv['ID']);
+  const just = {};
+  (d.itens || []).forEach(function (x) { just[String(x.codigo) + '|' + String(x.local).toUpperCase()] = String(x.justificativa || '').trim(); });
+  const dif = it.linhas.filter(function (o) { return Math.abs(num_(o['Diferença'])) > 1e-9; });
+  const falta = dif.filter(function (o) { return !just[o.k]; });
+  if (falta.length) erro_('Informe o motivo de ' + falta[0]['Código'] + ' em ' + falta[0]['Local'] + ' (' + falta.length + ' diferença(s) sem motivo).');
+  dif.forEach(function (o) { it.gravar(o, { 'Justificativa': just[o.k] }); });
+  inv.gravar({ 'Observação': String(inv['Observação'] || '') + (inv['Observação'] ? ' | ' : '') + 'Diferenças justificadas por ' + eu.nome });
   const status = fecharContagem_(inv, it, eu);
-  return { ok: true, id: inv['ID'], status: status, divergencias: num_(inv['Itens com divergência']) };
+  return { ok: true, id: inv['ID'], status: status };
 }
 
 function aplicarAjustesInv_(inv, it, eu) {

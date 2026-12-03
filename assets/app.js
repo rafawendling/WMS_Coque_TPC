@@ -385,7 +385,7 @@
       c1: i['Contagem 1 por'] || '', c2: i['Contagem 2 por'] || '', decPor: i['Decidido por'] || '', decEm: i['Decidido em'] || '', motivo: i['Motivo da decisão'] || ''
     })).sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
     const invItens = (DB.inventarioItens || []);
-    const INV_ABERTO = ['Em contagem', 'Recontagem', 'Aguardando aprovação'];
+    const INV_ABERTO = ['Em contagem', 'Recontagem', 'Ajuste de diferenças', 'Aguardando aprovação'];
     const invAbertos = invs.filter(i => INV_ABERTO.includes(i.status));
     // curva ABC (valor consumido em 12 meses) e próxima contagem do inventário rotativo
     const ini12 = somaDias(hoje, -365);
@@ -594,7 +594,7 @@
       '</div>' +
       '<div class="kpis">' +
       kpi('Itens ativos', qtd(mats.length), C.familias.filter(f => f.ativo).length + ' famílias', '', 'estoque') +
-      kpi('Valor em estoque', brlCurto(valorEst), 'custo médio ponderado', '') +
+      kpi('Valor em estoque', brlCurto(valorEst), 'pelo último custo', '') +
       kpi('Consumo', brlCurto(consF), rotF.toLowerCase() + ' · saídas − devoluções', '', 'movimentacoes') +
       kpi('Repor / abaixo do mínimo', qtd(abaixo.length), 'itens com saldo baixo', abaixo.length ? 'atencao' : '', 'estoque:baixo') +
       kpi('Zerados', qtd(zerados.length), 'itens sem saldo', zerados.length ? 'alerta' : '', 'estoque:Zerado') +
@@ -606,7 +606,7 @@
       '<div class="painel"><h3>Consumo mensal (R$)</h3>' +
       (serie.some(s => s.v) ? '<div class="colunas">' + serie.map(s => '<div class="coluna' + (s.ym === C.hoje.slice(0, 7) ? ' atual' : '') + '" data-dica="' + esc(rotMes(s.ym) + ': ' + brl(s.v)) + '"><span class="v">' + brlCurto(s.v) + '</span><span class="enche" style="height:' + (s.v / maxS * 100) + '%"></span></div>').join('') +
         '</div><div class="rot-colunas">' + serie.map(s => '<span>' + rotMes(s.ym) + '</span>').join('') + '</div>' : '<div class="vazio">Sem consumo registrado.</div>') +
-      '<p class="nota">Saídas menos devoluções, pelo custo médio. Barra mais escura = mês atual.</p></div>' +
+      '<p class="nota">Saídas menos devoluções, pelo valor de cada saída (último custo). Barra mais escura = mês atual.</p></div>' +
       '<div class="painel"><h3>Consumo por centro de custo · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.dest), brl) + '</div>' +
       '<div class="painel"><h3>Consumo por família · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.fam), brl) + '</div>' +
       '<div class="painel"><h3>10 materiais mais consumidos · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(top, brl) + '</div>' +
@@ -810,7 +810,7 @@
       return '<tr><td>' + fmtD(m.data) + '</td><td>' + esc(m.tipo === 'Entrega histórica' ? 'Entrega' : m.tipo) + '</td><td>' + esc(m.desc) + '</td><td>' + esc(m.ca || '—') + '</td><td class="num">' + qtd(m.q) + ' ' + esc(m.un) + '</td><td>' + esc(m.motivo || '') + '</td><td>' + aceite + '</td></tr>';
     }).join('');
     const html = '<div class="ficha-epi">' +
-      '<div style="background:#0047bb;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:16px;border-bottom:3px solid #80e0a7"><img src="assets/tpc-logo-branco.png" style="height:34px" alt="TPC"><div><div style="font-weight:700;letter-spacing:.04em">FICHA DE CONTROLE DE ENTREGA DE EPI</div><div style="font-size:12px;opacity:.9">Pronto Express Logística S.A. · ' + esc(C.cfg['Nome da operação'] || '') + '</div></div></div>' +
+      '<div style="background:#fff;color:#0047bb;padding:12px 4px;display:flex;align-items:center;gap:16px;border-bottom:3px solid #80e0a7"><img src="assets/tpc-logo-azul.png" style="height:34px" alt="TPC"><div><div style="font-weight:700;letter-spacing:.04em">FICHA DE CONTROLE DE ENTREGA DE EPI</div><div style="font-size:12px;color:#1d1d1b">Pronto Express Logística S.A. · ' + esc(C.cfg['Nome da operação'] || '') + '</div></div></div>' +
       '<table style="margin:12px 0"><tbody><tr><td><strong>Funcionário:</strong> ' + esc(p.nome) + '</td><td><strong>Matrícula:</strong> ' + esc(p.matricula || '') + '</td><td><strong>Função:</strong> ' + esc(p.funcao || '') + '</td></tr></tbody></table>' +
       '<p class="nota">Declaração (NR-6): o funcionário declara ter recebido gratuitamente os EPIs abaixo, comprometendo-se a usá-los apenas para a finalidade a que se destinam, responsabilizar-se por sua guarda e conservação, comunicar qualquer alteração que os torne impróprios ao uso e devolvê-los quando solicitado. O aceite de cada entrega feita pelo sistema é a assinatura na tela, com data e hora; as entregas anteriores estão nas fichas físicas indicadas.</p>' +
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Movimento</th><th class="sem-ordem">EPI</th><th class="sem-ordem">CA</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem">Motivo</th><th class="sem-ordem">Aceite</th></tr></thead><tbody>' +
@@ -849,9 +849,9 @@
       { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
       { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
-      { t: UI.est.local ? 'Saldo em ' + UI.est.local : 'Saldo total', num: 1, k: r => UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo,
-        h: r => '<strong>' + qtd(UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo) + '</strong> ' + esc(r.un), csv: r => UI.est.local ? (r.locs[UI.est.local] || 0) : r.saldo },
-      { t: 'Saldo por local', k: r => r.locsTxt, h: r => '<span class="locs">' + esc(r.locsTxt || '—') + '</span>', csv: r => r.locsTxt },
+      { t: 'Saldo total', num: 1, k: r => r.saldo,
+        h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
+      { t: 'Saldo por local', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join(' · ') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
       { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
@@ -1032,7 +1032,7 @@
     const ajuda = {
       E01: 'Recebimento de compra com nota fiscal. Informe NF, fornecedor e o local onde o material foi guardado. O valor unitário forma o custo médio.',
       E02: 'Entrada sem nota fiscal (bonificação, doação, material vindo de outra unidade). Informe a origem na observação.',
-      E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido, pelo custo médio.',
+      E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido.',
       E04: 'EPI devolvido pelo funcionário para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
       S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
       S02: 'Entrega de EPI ao funcionário, com CA e assinatura na tela. Vale como ficha de EPI (NR-6).',
@@ -1055,7 +1055,7 @@
       (t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
       (['S01', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Centro de custo' + (c === 'S01' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
       (c === 'S02' ? '<div class="campo"><label>Motivo da entrega <span class="obr">*</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
-      (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + C.hoje + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
+      (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + esc(L.data || C.hoje) + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
       (c === 'E01' ? '<div class="campo"><label>Nota fiscal <span class="obr">*</span></label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div>' : '') +
       (ent ? '<div class="campo"><label>' + (c === 'E01' ? 'Fornecedor <span class="obr">*</span>' : 'Origem / fornecedor') + '</label><input type="text" id="lForn" value="' + esc(L.forn || '') + '"></div>' : '') +
       (ent || c === 'S01' ? '<div class="campo"><label>' + (ent ? 'Pedido de compra' : 'Requisição em papel (se houver)') + '</label><input type="text" id="lReq" value="' + esc(L.req || '') + '"></div>' : '') +
@@ -1136,6 +1136,7 @@
       $('#iQ').value = Math.max(dispLocal(m.cod, loc), 0);
     };
     $('#iAdd').onclick = adicionarItem;
+    if ($('#lPrev')) $('#lData').addEventListener('change', () => { $('#lPrev').min = $('#lData').value; if ($('#lPrev').value < $('#lData').value) $('#lPrev').value = $('#lData').value; });
     $('#iQ').onkeydown = e => { if (e.key === 'Enter') adicionarItem(); };
     if ($('#eAdd')) $('#eAdd').onclick = () => {
       const o = $('#eOrig').value, d = $('#eDest').value;
@@ -1248,7 +1249,7 @@
           (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
           '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
           '<td class="num">' + brl(vu * i.quantidade) + '</td><td><button class="btn peq perigo" type="button" data-rm="' + k + '">Remover</button></td></tr>';
-      }).join('') + '</tbody></table></div><p class="nota" style="text-align:right">' + L.itens.length + ' itens · ' + brl(total) + (ent ? '' : ' (pelo custo médio)') + '</p>';
+      }).join('') + '</tbody></table></div><p class="nota" style="text-align:right">' + L.itens.length + ' itens · ' + brl(total) + (ent ? '' : ' (pelo último custo)') + '</p>';
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
   }
 
@@ -1434,7 +1435,7 @@
         '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="nData" max="' + C.hoje + '" value="' + esc(N.data || C.hoje) + '"></div>' +
         '<div class="campo"><label>Retirado por <span class="obr">*</span></label>' + selPessoas('nPessoa', N.pessoa) + '</div>' +
         '<div class="campo"><label>Centro de custo</label>' + selDestinos('nDest', N.dest) + '</div>' +
-        '<div class="campo"><label>Devolver até <span class="obr">*</span></label><input type="date" id="nPrev" min="' + C.hoje + '" value="' + esc(N.prev || somaDias(C.hoje, prazo)) + '"></div>' +
+        '<div class="campo"><label>Devolver até <span class="obr">*</span></label><input type="date" id="nPrev" min="' + esc(N.data || C.hoje) + '" value="' + esc(N.prev || somaDias(C.hoje, prazo)) + '"></div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
@@ -1505,6 +1506,7 @@
     if (!$('#nGravar')) return;
     const N = UI.ferr.novo;
     $('#nPessoa').onchange = () => { guardaNovo(); renderFerramentas(); };
+    $('#nData').onchange = () => { $('#nPrev').min = $('#nData').value; if ($('#nPrev').value < $('#nData').value) $('#nPrev').value = $('#nData').value; };
     const add = () => {
       const p = String($('#nUn').value || '').split(' — ')[0].trim().toUpperCase();
       const u = C.mapaUn[p];
@@ -1612,34 +1614,40 @@
   }
 
   // etiquetas de patrimônio com código de barras Code 39 (lido por qualquer leitor)
-  const C39 = { '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn', '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn', '9': 'nnwwnnwnn',
-    A: 'wnnnnwnnw', B: 'nnwnnwnnw', C: 'wnwnnwnnn', D: 'nnnnwwnnw', E: 'wnnnwwnnn', F: 'nnwnwwnnn', G: 'nnnnnwwnw', H: 'wnnnnwwnn', I: 'nnwnnwwnn', J: 'nnnnwwwnn',
-    K: 'wnnnnnnww', L: 'nnwnnnnww', M: 'wnwnnnnwn', N: 'nnnnwnnww', O: 'wnnnwnnwn', P: 'nnwnwnnwn', Q: 'nnnnnnwww', R: 'wnnnnnwwn', S: 'nnwnnnwwn', T: 'nnnnwnwwn',
-    U: 'wwnnnnnnw', V: 'nwwnnnnnw', W: 'wwwnnnnnn', X: 'nwnnwnnnw', Y: 'wwnnwnnnn', Z: 'nwwnwnnnn', '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '*': 'nwnnwnwnn' };
-  function code39(txt) {
-    const s = '*' + String(txt).toUpperCase().replace(/[^0-9A-Z\-. ]/g, '') + '*';
-    let x = 0, barras = '';
-    const n = 2, w = 5;
-    for (const ch of s) {
-      const p = C39[ch];
-      for (let i = 0; i < 9; i++) { const l = p[i] === 'w' ? w : n; if (i % 2 === 0) barras += '<rect x="' + x + '" y="0" width="' + l + '" height="60"/>'; x += l; }
-      x += n;
-    }
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + x + ' 60" preserveAspectRatio="none" style="width:100%;height:16mm">' + barras + '</svg>';
+  // Code 128 (subconjunto B): a simbologia do "EAN-128", lida por qualquer leitor de código de barras
+  const C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132',
+    '221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113',
+    '231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411',
+    '431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241',
+    '114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412',
+    '211214','211232','2331112'];
+  function code128(txt) {
+    const s = String(txt).replace(/[^\x20-\x7e]/g, '');
+    const vals = [104].concat(Array.from(s).map(ch => ch.charCodeAt(0) - 32));
+    let soma = 104; vals.slice(1).forEach((v, i) => { soma += v * (i + 1); });
+    vals.push(soma % 103, 106);
+    let x = 10, barras = '';
+    vals.forEach(v => { const p = C128[v]; for (let i = 0; i < p.length; i++) { const l = +p[i]; if (i % 2 === 0) barras += '<rect x="' + x + '" y="0" width="' + l + '" height="40"/>'; x += l; } });
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (x + 10) + ' 40" preserveAspectRatio="none" style="width:100%;height:13mm" shape-rendering="crispEdges">' + barras + '</svg>';
+  }
+  /** Etiquetas TPC em A4, 3 por linha: logo azul, código grande, descrição e Code 128 (imprime bem mesmo sem "gráficos de fundo"). */
+  function imprimirEtiquetasTPC(titulo, rotulo, itens, nota) {
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + esc(titulo) + ' · TPC</title><style>' +
+      '@page{size:A4;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Raleway,Arial,sans-serif;margin:0;color:#1d1d1b}' +
+      '.g{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}.e{border:.3mm solid #0047bb;height:36mm;box-sizing:border-box;display:flex;flex-direction:column;break-inside:avoid;overflow:hidden;background:#fff}' +
+      '.t{display:flex;align-items:center;justify-content:space-between;gap:2mm;padding:1.6mm 2.2mm 1.2mm;border-bottom:.9mm solid #80e0a7}.t img{height:4.2mm}.t span{font-size:5.5pt;font-weight:700;letter-spacing:.06em;color:#0047bb;text-align:right}' +
+      '.c{padding:1.2mm 2.2mm 0;font-size:13pt;font-weight:800;color:#0047bb;letter-spacing:.02em;white-space:nowrap}.d{padding:0 2.2mm;font-size:6.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:2.6mm}' +
+      '.b{padding:.6mm 2.2mm 0;margin-top:auto;margin-bottom:1.4mm}.b svg{fill:#000}p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + itens.length + ' etiqueta(s) · ' + esc(nota) + '</p><div class="g">' +
+      itens.map(i => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>' + esc(rotulo) + '</span></div><div class="c">' + esc(i.cod) + '</div><div class="d">' + esc(i.desc || '') + '</div><div class="b">' + code128(i.cod) + '</div></div>').join('') +
+      '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
   }
   function imprimirEtiquetas(lista) {
     if (!lista.length) { toast('Nenhuma unidade no filtro.', 'erro'); return; }
-    const w = window.open('', '_blank');
-    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
-    const logo = new URL('assets/tpc-logo-branco.png', location.href).href;
-    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de patrimônio · TPC</title><style>' +
-      '@page{size:A4;margin:8mm}body{font-family:Raleway,Arial,sans-serif;margin:0;color:#1d1d1b}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}' +
-      '.e{border:1px solid #0047bb;height:38mm;display:flex;flex-direction:column;break-inside:avoid;overflow:hidden}.t{background:#0047bb;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:1.5mm 2.5mm;border-bottom:1.2mm solid #80e0a7}' +
-      '.t img{height:5mm}.t span{font-size:7pt;font-weight:700;letter-spacing:.06em}.c{padding:1.5mm 2.5mm 0;font-size:15pt;font-weight:800;color:#0047bb;letter-spacing:.03em}.d{padding:0 2.5mm;font-size:7pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.b{padding:1mm 2.5mm 0}p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + lista.length + ' etiqueta(s). Imprima em A4 (100%, sem ajustar à página) e cole na ferramenta.</p><div class="g">' +
-      lista.map(u => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>PATRIMÔNIO · ALMOXARIFADO</span></div><div class="c">' + esc(u.pat) + '</div><div class="d">' + esc(u.desc) + '</div><div class="b">' + code39(u.pat) + '</div></div>').join('') +
-      '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
-    w.document.close();
+    imprimirEtiquetasTPC('Etiquetas de patrimônio', 'PATRIMÔNIO · ALMOXARIFADO', lista.map(u => ({ cod: u.pat, desc: u.desc })), 'Imprima em A4 (100%, sem ajustar à página) e cole na ferramenta.');
   }
 
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
@@ -2052,7 +2060,7 @@
     return (ls.length ? (ls.length > 3 ? ls.slice(0, 2).join(', ') + ' … (' + ls.length + ' endereços)' : ls.join(', ')) : 'Todos os locais') + (i.fam && i.fam !== 'Todas' ? ' · ' + i.fam : '');
   }
   function seloInv(st) {
-    const cls = { 'Em contagem': 'repor', 'Recontagem': 'repor', 'Aguardando aprovação': 'maximo', 'Concluído': 'ok', 'Rejeitado': 'zerado', 'Cancelado': 'inativo' }[st] || 'ok';
+    const cls = { 'Em contagem': 'repor', 'Recontagem': 'repor', 'Ajuste de diferenças': 'repor', 'Aguardando aprovação': 'maximo', 'Concluído': 'ok', 'Rejeitado': 'zerado', 'Cancelado': 'inativo' }[st] || 'ok';
     return '<span class="selo ' + cls + '">' + esc(st) + '</span>';
   }
   function itensDoInv(id) { return C.invItens.filter(x => x['Inventário'] === id); }
@@ -2072,6 +2080,7 @@
       const acoes = [];
       if (i.status === 'Em contagem' && pode('contar')) acoes.push('<button class="btn peq prim" type="button" data-contar="' + esc(i.id) + '">Digitar 1ª contagem</button>');
       if (i.status === 'Recontagem' && pode('contar')) acoes.push('<button class="btn peq prim" type="button" data-contar="' + esc(i.id) + '">Digitar 2ª contagem (' + itens.filter(precisaRecontar).length + ')</button>');
+      if (i.status === 'Ajuste de diferenças' && pode('inventario')) acoes.push('<button class="btn peq prim" type="button" data-ajustar="' + esc(i.id) + '">Ajustar diferenças</button>');
       if (i.status === 'Aguardando aprovação' && pode('aprovarInventario')) acoes.push('<button class="btn peq prim" type="button" data-aprovar="' + esc(i.id) + '">Analisar e aprovar</button>');
       acoes.push('<button class="btn peq" type="button" data-folha="' + esc(i.id) + '">Folha de contagem</button>');
       if (pode('inventario')) acoes.push('<button class="btn peq" type="button" data-cancinv="' + esc(i.id) + '">Cancelar</button>');
@@ -2127,6 +2136,7 @@
       abrir + (pode('consultar') ? '<h2 class="secao" style="margin-top:28px">Inventários encerrados</h2><div id="tInv">' + hist.html + '</div>' : '');
     $$('[data-contar]', el).forEach(b => b.onclick = () => { UI.invCont = { id: b.dataset.contar, cont: {}, just: {}, extras: [] }; renderInventario(); window.scrollTo(0, 0); });
     $$('[data-aprovar]', el).forEach(b => b.onclick = () => abrirAprovacaoInv(C.invAbertos.find(i => i.id === b.dataset.aprovar)));
+    $$('[data-ajustar]', el).forEach(b => b.onclick = () => abrirAjusteInv(C.invAbertos.find(i => i.id === b.dataset.ajustar)));
     $$('[data-folha]', el).forEach(b => b.onclick = () => imprimirFolhaInv(C.invAbertos.find(i => i.id === b.dataset.folha)));
     $$('[data-cancinv]', el).forEach(b => b.onclick = async () => {
       const motivo = window.prompt('Motivo do cancelamento do inventário ' + b.dataset.cancinv + ':');
@@ -2169,14 +2179,13 @@
       .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, k: x.cod + '|' + x.loc, extra: true })))
       .sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.cod.localeCompare(b.cod));
     const feitos = linhas.filter(r => K.cont[r.k] !== undefined && K.cont[r.k] !== '').length;
-    el.innerHTML = '<h2 class="secao">' + esc(inv.id) + ' · ' + (etapa === 1 ? '1ª contagem' : '2ª contagem (só os itens com diferença)') + '</h2>' +
-      '<p class="nota">' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + '. Contagem cega: conte o que está fisicamente em cada endereço e digite a quantidade. Item não encontrado = 0. ' +
-      (etapa === 2 ? 'Estes itens não bateram na 1ª contagem: reconte com atenção e, se a diferença se confirmar, informe o motivo provável.' : '') + '</p>' +
+    el.innerHTML = '<h2 class="secao">' + esc(inv.id) + ' · ' + (etapa === 1 ? '1ª contagem' : '2ª contagem') + '</h2>' +
+      '<p class="nota">' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + '. Contagem cega: conte o que está fisicamente em cada endereço e digite a quantidade. Item não encontrado = 0.' +
+      (etapa === 2 ? ' Reconte estes itens com atenção.' : '') + '</p>' +
       '<div class="linha-acoes"><span class="nota">' + feitos + ' de ' + linhas.length + ' digitados · ordenado por endereço</span><span><button class="btn" type="button" id="kVoltar">Voltar</button> <button class="btn prim" type="button" id="kGravar">Registrar ' + etapa + 'ª contagem</button></span></div>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th>' + (etapa === 2 ? '<th class="sem-ordem">Motivo provável (se houver diferença)</th>' : '') + '</tr></thead><tbody>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th></tr></thead><tbody>' +
       linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td><td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
-        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + esc(K.cont[r.k] == null ? '' : K.cont[r.k]) + '"></td>' +
-        (etapa === 2 ? '<td><input type="text" style="width:100%" data-just="' + esc(r.k) + '" value="' + esc(K.just[r.k] || '') + '"></td>' : '') + '</tr>').join('') +
+        '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + esc(K.cont[r.k] == null ? '' : K.cont[r.k]) + '"></td></tr>').join('') +
       '</tbody></table></div>' +
       (etapa === 1 ? '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista?</summary>' + dlMateriais() +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
@@ -2196,9 +2205,28 @@
       const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
       const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]) }));
       if (!confirmar('Registrar a ' + etapa + 'ª contagem de ' + linhas.length + ' itens? Depois de registrada, a contagem não pode ser alterada.')) return;
-      const r = await gravar('contarInventario', { id: inv.id, itens: lista, extras }, e.target,
-        r => r.status === 'Concluído' ? 'Contagem registrada: sem diferenças. Inventário concluído.' : r.status === 'Recontagem' ? r.divergencias + ' itens com diferença: faça a 2ª contagem deles.' : 'Contagem registrada. ' + r.divergencias + ' diferenças aguardando a aprovação do administrador.');
+      const r = await gravar('contarInventario', { id: inv.id, itens: lista, extras }, e.target, etapa + 'ª contagem registrada.');
       if (r) { UI.invCont = null; renderInventario(); }
+    };
+  }
+
+  // ajuste de diferenças (perfil Inventário): vê sistema × contado e informa o motivo de cada diferença
+  function abrirAjusteInv(inv) {
+    const dif = itensDoInv(inv.id).filter(x => num(x['Diferença']));
+    const tot = dif.reduce((s, x) => s + num(x['Valor da diferença']), 0);
+    abrirModal('Ajuste de diferenças · ' + inv.id,
+      '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br><strong>' + dif.length + ' diferença(s)</strong> confirmadas na 2ª contagem, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
+      'Informe o motivo de cada uma e envie para a aprovação do administrador.</p>' +
+      '<div class="tab-wrap" style="max-height:380px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo <span class="obr">*</span></th></tr></thead><tbody>' +
+      dif.map((x, i) => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+        '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td>' +
+        '<td><input type="text" style="min-width:220px;width:100%" data-mot="' + i + '" value="' + esc(x['Justificativa'] || '') + '" placeholder="Ex.: perda, consumo sem registro, erro de lançamento"></td></tr>').join('') +
+      '</tbody></table></div><div class="rodape-form"><button class="btn prim" type="button" id="ajEnviar">Enviar para aprovação</button></div>', 'largo');
+    $('#ajEnviar').onclick = async e => {
+      const itens = dif.map((x, i) => ({ codigo: x['Código'], local: x['Local'], justificativa: $('[data-mot="' + i + '"]').value.trim() }));
+      const falta = itens.filter(x => !x.justificativa);
+      if (falta.length) { toast('Informe o motivo de todas as diferenças (' + falta.length + ' sem motivo).', 'erro'); return; }
+      if (await gravar('justificarInventario', { id: inv.id, itens }, e.target, r => r.status === 'Concluído' ? 'Ajustes lançados (abaixo do limite de aprovação). Inventário concluído.' : 'Enviado para a aprovação do administrador.')) { fecharModal(); renderInventario(); }
     };
   }
 
@@ -2280,7 +2308,7 @@
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>' +
-        '<div class="campo"><label>Último custo (R$)</label><input type="number" min="0" step="0.01" id="cUC" value="' + (E && E.uc > 0 ? E.uc : '') + '" placeholder="Atualiza sozinho nas entradas"><span class="nota">' + (E && E.uc > 0 ? esc((fmtD(E.ucData) || '') + (E.ucOrigem ? ' · ' + E.ucOrigem : '')) : '') + '</span></div>' +
+        '<div class="campo"><label>Último custo (R$)</label><input type="number" min="0" step="0.01" id="cUC" value="' + (E && E.uc > 0 ? E.uc.toFixed(2) : '') + '" placeholder="Atualiza sozinho nas entradas"><span class="nota">' + (E && E.uc > 0 ? esc((fmtD(E.ucData) || '') + (E.ucOrigem ? ' · ' + E.ucOrigem : '')) : '') + '</span></div>' +
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
@@ -2573,6 +2601,12 @@
     if ($('#gGerar')) $('#gGerar').onclick = async e => {
       const dados = { area: $('#gArea').value, pIni: $('#gPi').value, pFim: $('#gPf').value, nIni: $('#gNi').value, nFim: $('#gNf').value, tipo: $('#gTipo').value, descricao: $('#gDesc').value.trim() };
       if (!dados.area) { toast('Escolha a área.', 'erro'); return; }
+      const pI = num(dados.pIni), pF = num(dados.pFim), nI = num(dados.nIni), nF = num(dados.nFim);
+      if (!(pI >= 1 && pF >= pI && nI >= 1 && nF >= nI)) { toast('Confira as faixas: o início não pode ser maior que o fim.', 'erro'); return; }
+      const cods = []; for (let p = pI; p <= pF; p++) for (let n = nI; n <= nF; n++) cods.push(codEnd(dados.area, p, n));
+      const ja = cods.filter(c => C.mapaLoc[c]), novos = cods.filter(c => !C.mapaLoc[c]);
+      if (!novos.length) { toast('Todos esses endereços já existem.', 'erro'); return; }
+      if (!confirmar('Serão criados ' + novos.length + ' endereços:\n' + novos.join(', ') + (ja.length ? '\n\nJá existem (não mudam): ' + ja.join(', ') : '') + '\n\nConfirma?')) return;
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
       if (r) { V.area = dados.area; renderCadastros(); }
     };
@@ -2592,18 +2626,9 @@
   }
   function imprimirEtiquetasEnd(lista) {
     if (!lista.length) { toast('Nenhum endereço no filtro.', 'erro'); return; }
-    const w = window.open('', '_blank');
-    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
-    const logo = new URL('assets/tpc-logo-branco.png', location.href).href;
-    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de endereço · TPC</title><style>' +
-      '@page{size:A4;margin:8mm}body{font-family:Raleway,Arial,sans-serif;margin:0;color:#1d1d1b}.g{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}' +
-      '.e{border:1px solid #0047bb;height:42mm;display:flex;flex-direction:column;break-inside:avoid;overflow:hidden}.t{background:#0047bb;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:1.5mm 2.5mm;border-bottom:1.2mm solid #80e0a7}' +
-      '.t img{height:5mm}.t span{font-size:7pt;font-weight:700;letter-spacing:.06em}.c{padding:1.5mm 2.5mm 0;font-size:22pt;font-weight:800;color:#0047bb;letter-spacing:.03em}.d{padding:0 2.5mm;font-size:8pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.b{padding:1mm 2.5mm 0}p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + lista.length + ' etiqueta(s). Imprima em A4 (100%) e cole na frente de cada prateleira/nível.</p><div class="g">' +
-      lista.map(l => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>ENDEREÇO · ALMOXARIFADO</span></div><div class="c">' + esc(l.cod) + '</div><div class="d">' +
-        esc([l.area ? 'Área ' + l.area : '', l.prat !== '' ? 'Prateleira ' + l.prat : '', l.nivel !== '' ? 'Nível ' + l.nivel : '', l.desc].filter(Boolean).join(' · ')) + '</div><div class="b">' + code39(l.cod) + '</div></div>').join('') +
-      '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
-    w.document.close();
+    imprimirEtiquetasTPC('Etiquetas de endereço', 'ENDEREÇO · ALMOXARIFADO', lista.map(l => ({ cod: l.cod,
+      desc: [l.area ? 'Área ' + l.area : '', l.prat !== '' ? 'Prateleira ' + l.prat : '', l.nivel !== '' ? 'Nível ' + l.nivel : '', l.desc].filter(Boolean).join(' · ') })),
+      'Imprima em A4 (100%, sem ajustar à página) e cole na frente de cada nível, sempre na mesma posição.');
   }
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO

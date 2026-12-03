@@ -82,7 +82,7 @@
   function erro(msg) { throw new Error(msg); }
   const normT = v => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   function ccDe(v) { const t = normT(v); return t ? (DB.ccs.find(c => normT(c['Código']) === t) || DB.ccs.find(c => normT(c['Centro de custo']) === t) || null) : null; }
-  const INV_ABERTO = ['Em contagem', 'Recontagem', 'Aguardando aprovação'];
+  const INV_ABERTO = ['Em contagem', 'Recontagem', 'Ajuste de diferenças', 'Aguardando aprovação'];
   function invAbertos() {
     return DB.inventarios.filter(i => INV_ABERTO.includes(i['Status'])).map(i => {
       const locs = {}; String(i['Locais'] || '').split(',').map(x => x.trim()).filter(x => x && x !== 'Todos').forEach(x => { locs[x] = true; });
@@ -546,17 +546,22 @@
         let div = 0;
         linhas.forEach(r => { const c1 = Number(dig[r['Código'] + '|' + r['Local']].contado); r['Contagem 1'] = c1; if (Math.abs(c1 - r['Saldo no sistema']) < 1e-9) Object.assign(r, { 'Contado': c1, 'Diferença': 0 }); else div++; });
         inv['Contagem 1 por'] = eu.nome;
-        if (!div) return { ok: true, id: inv['ID'], status: fecharCont(inv, eu), divergencias: 0 };
-        inv['Status'] = 'Recontagem'; return { ok: true, id: inv['ID'], status: 'Recontagem', divergencias: div };
+        if (!div) return { ok: true, id: inv['ID'], status: resumoCont(inv) };
+        inv['Status'] = 'Recontagem'; return { ok: true, id: inv['ID'], status: 'Recontagem' };
       }
       const rec = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID'] && r['Contagem 2'] === '' && Math.abs(r['Contagem 1'] - r['Saldo no sistema']) > 1e-9);
       if (rec.some(r => !dig[r['Código'] + '|' + r['Local']])) erro('Faltam itens da 2ª contagem.');
-      const sj = rec.filter(r => { const x = dig[r['Código'] + '|' + r['Local']]; return Math.abs(Number(x.contado) - r['Saldo no sistema']) > 1e-9 && !String(x.justificativa || '').trim(); });
-      if (sj.length) erro('Justifique a diferença de ' + sj[0]['Código'] + ' em ' + sj[0]['Local'] + ' (' + sj.length + ' itens sem justificativa).');
-      rec.forEach(r => { const x = dig[r['Código'] + '|' + r['Local']], c2 = Number(x.contado), dif = arr(c2 - r['Saldo no sistema']); Object.assign(r, { 'Contagem 2': c2, 'Contado': c2, 'Diferença': dif, 'Justificativa': dif ? x.justificativa : '', 'Valor da diferença': Math.round(dif * r['Custo unitário'] * 100) / 100 }); });
+      rec.forEach(r => { const x = dig[r['Código'] + '|' + r['Local']], c2 = Number(x.contado), dif = arr(c2 - r['Saldo no sistema']); Object.assign(r, { 'Contagem 2': c2, 'Contado': c2, 'Diferença': dif, 'Valor da diferença': Math.round(dif * r['Custo unitário'] * 100) / 100 }); });
       inv['Contagem 2 por'] = eu.nome;
-      const status = fecharCont(inv, eu);
-      return { ok: true, id: inv['ID'], status, divergencias: inv['Itens com divergência'] };
+      return { ok: true, id: inv['ID'], status: resumoCont(inv) };
+    },
+    justificarInventario(d, eu) {
+      const inv = DB.inventarios.find(i => i['ID'] === d.id); if (!inv || inv['Status'] !== 'Ajuste de diferenças') erro('Este inventário não está no ajuste de diferenças.');
+      const j = {}; (d.itens || []).forEach(x => { j[x.codigo + '|' + x.local] = String(x.justificativa || '').trim(); });
+      const dif = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID'] && Number(r['Diferença']));
+      const falta = dif.filter(r => !j[r['Código'] + '|' + r['Local']]); if (falta.length) erro('Informe o motivo de ' + falta[0]['Código'] + ' em ' + falta[0]['Local'] + '.');
+      dif.forEach(r => { r['Justificativa'] = j[r['Código'] + '|' + r['Local']]; });
+      return { ok: true, id: inv['ID'], status: fecharCont(inv, eu) };
     },
     decidirInventario(d, eu) {
       const inv = DB.inventarios.find(i => i['ID'] === d.id); if (!inv || inv['Status'] !== 'Aguardando aprovação') erro('Este inventário não está aguardando aprovação.');
@@ -617,6 +622,12 @@
       upsert(DB.familias, 'Família', d.familia, { 'Família': d.familia, 'Prefixo': d.prefixo, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true };
     }
   };
+  function resumoCont(inv) {
+    const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID']);
+    let div = 0, valor = 0; linhas.forEach(r => { const dif = arr(Number(r['Contado']) - r['Saldo no sistema']); if (dif) { div++; valor += dif * r['Custo unitário']; } });
+    Object.assign(inv, { 'Itens contados': linhas.length, 'Itens com divergência': div, 'Acuracidade (%)': Math.round((linhas.length - div) / linhas.length * 1000) / 10, 'Valor ajustado': Math.round(valor * 100) / 100, 'Status': div ? 'Ajuste de diferenças' : 'Concluído' });
+    return inv['Status'];
+  }
   function fecharCont(inv, eu) {
     const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID']);
     let div = 0, valor = 0, aprov = false; const lim = Number(DB.config['Inventário: aprovar ajustes acima de (R$)']) || 0;
@@ -810,13 +821,14 @@
     const cont = r => ({ codigo: r['Código'], local: r['Local'], contado: r['Código'] === 'ALI-0003' ? Math.max(r['Saldo no sistema'] - 3, 0) : r['Saldo no sistema'], justificativa: 'Panos descartados por contaminação com óleo sem registro de saída' });
     API.contarInventario({ id: iv.id, itens: lin.map(cont) }, { nome: 'Tiago Nunes' });
     API.contarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-0003').map(cont) }, { nome: 'Marcos Vieira' });
+    API.justificarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-0003').map(cont) }, { nome: 'Marcos Vieira' });
     API.decidirInventario({ id: iv.id, aprovar: true, motivo: 'Conferido' }, adm);
     DB.movimentacoes.forEach(m => { if (m['Data'] > dInv && m['Inventário']) m['Data'] = dInv; });
     // centro de custo nas movimentações geradas
     DB.movimentacoes.forEach(m => { if (m['Destino'] && !m['Centro de custo']) { const c = ccDe(m['Destino']); if (c) m['Centro de custo'] = c['Código']; } });
   }
 
-  const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', decidirInventario: 'aprovarInventario',
+  const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', justificarInventario: 'inventario', decidirInventario: 'aprovarInventario',
     salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', arquivar: 'config', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
     solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };

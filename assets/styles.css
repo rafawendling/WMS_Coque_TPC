@@ -27,7 +27,12 @@ html, body { margin: 0; }
 body {
   font-family: var(--body);
   color: var(--ink-900);
-  background: var(--white) url("ondas.jpg") right top / 900px auto no-repeat fixed;
+  /* fundo TPC contínuo: faixas e linhas diagonais que se repetem sem emenda em qualquer largura de tela */
+  background-color: var(--white);
+  background-image:
+    repeating-linear-gradient(112deg, transparent 0 46px, rgba(0, 92, 184, .12) 46px 48px, transparent 48px 236px, rgba(0, 92, 184, .12) 236px 238px, transparent 238px 380px),
+    repeating-linear-gradient(112deg, transparent 0 70px, rgba(0, 71, 187, .035) 70px 190px, transparent 190px 380px);
+  background-attachment: fixed;
   font-size: 14px;
   line-height: 1.45;
 }
@@ -253,3 +258,10 @@ nav.abas .grupo-nav { padding-left: 10px; margin-left: 4px; }
 
 .aviso-teste { background: #e8590c; color: #fff; text-align: center; font-weight: 700; padding: 8px 12px; letter-spacing: .02em; position: sticky; top: 0; z-index: 30; }
 .aviso-teste.perigo { background: #b3261e; }
+
+/* rótulos dos grupos do menu: informativos, não clicáveis */
+nav.abas .grupo-nav { align-self: center; background: var(--green-tpc, #80E0A7); color: #00307d; font-size: 10px; font-weight: 800; letter-spacing: .08em;
+  padding: 3px 6px; margin: 0 2px 0 8px; border: 0; border-radius: 3px; cursor: default; user-select: none; line-height: 1.3; }
+nav.abas .grupo-nav:first-child { margin-left: 0; }
+nav.abas .grupo-nav + button { margin-left: 0; }
+nav.abas button { padding-left: 4.5px; padding-right: 4.5px; }
