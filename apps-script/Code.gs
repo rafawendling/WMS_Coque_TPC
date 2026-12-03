@@ -85,8 +85,9 @@ const CAB = {
     'Saldo por local', 'Custo médio'],
   SaldoPorLocal: ['Local', 'Descrição do local', 'Área', 'Código', 'Material', 'Família', 'Unidade', 'Saldo', 'Valor'],
   // Endereço = Área-Prateleira-Nível (ex.: ALM-P02-N3); locais especiais (HIGIENIZACAO, SUCATA) são só a área
-  Locais: ['Código', 'Descrição', 'Área', 'Ativo', 'Cadastrado em', 'Cadastrado por', 'Prateleira', 'Nível', 'Tipo'],
-  Areas: ['Área', 'Descrição', 'Tipo', 'Ativo'],
+  Locais: ['Código', 'Descrição', 'Área', 'Ativo', 'Cadastrado em', 'Cadastrado por', 'Prateleira', 'Nível', 'Tipo', 'Posição 1', 'Posição 2', 'Posição 3', 'Posição 4'],
+  // Estrutura do endereço depois da área, ex.: "Corredor:3|Coluna:3|Nível:3" → ALM-001-002-003 (vazia = local especial, só a área)
+  Areas: ['Área', 'Descrição', 'Tipo', 'Ativo', 'Estrutura'],
   Fechamentos: ['Competência', 'Início', 'Fim', 'Tipo', 'Status', 'Fechado em', 'Fechado por', 'Valor do estoque', 'Entradas (R$)',
     'Consumo (R$)', 'Descarte (R$)', 'Ajustes de inventário (R$)', 'Reaberto em', 'Reaberto por', 'Justificativa da reabertura'],
   FechamentoSaldo: ['Competência', 'Código', 'Material', 'Família', 'Local', 'Saldo', 'Unidade', 'Último custo', 'Custo médio', 'Valor'],
@@ -172,6 +173,7 @@ function resolverMov_(g, ctx) {
   }
   if (!MOV[c]) return '';
   g.mov = c; g.tipo = MOV[c][1];
+  if (g.pessoa) g.pessoa = String(g.pessoa).trim().toUpperCase(); // nomes de pessoas sempre em maiúsculas
   return c;
 }
 function prefixoDoc_(doc) { return String(doc || '').split('-')[0]; }
@@ -335,6 +337,7 @@ function configurarPlanilha() {
   migrarCentrosCusto_();
   migrarLocais_();
   migrarEnderecos_();
+  migrarMaiusculas_();
   migrarCodigos_();
   ss.getSheetByName(ABA.CAS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(ABA.CAS).getRange('E:E').setNumberFormat('dd/mm/yyyy');
@@ -361,6 +364,7 @@ function configurarPlanilha() {
   ss.getSheetByName(ABA.LOCAIS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(ABA.INV).getRange('B:B').setNumberFormat('dd/mm/yyyy');
   mov.getRange('AI:AI').setNumberFormat('@');
+  ss.getSheetByName(ABA.LOCAIS).getRange('J:M').setNumberFormat('@'); // partes do endereço (001) ficam como texto
   ss.getSheetByName(ABA.CC).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(ABA.CC_HIST).getRange('A:A').setNumberFormat('dd/mm/yyyy hh:mm');
   ss.getSheetByName(ABA.FECH).getRange('A:A').setNumberFormat('@');
@@ -1279,6 +1283,7 @@ function solicitacao_(numero) {
 function solicitar_(d, eu) {
   if (!sim_(config_()['Requisição exige aprovação'])) erro_('A aprovação de requisição está desligada. Lance direto em Requisição (S01).');
   if (!String(d.pessoa || '').trim()) erro_('Informe quem vai retirar o material.');
+  d.pessoa = String(d.pessoa).trim().toUpperCase();
   if (!String(d.destino || '').trim()) erro_('Informe o centro de custo.');
   const ccSol = resolverCC_(d.destino, ler_(ABA.CC));
   if (!ccSol) erro_('Centro de custo não cadastrado: ' + d.destino);
@@ -1426,7 +1431,7 @@ function situacaoFerramenta_(d, eu) {
 // Cadastros
 // ---------------------------------------------------------------------------
 function salvarMaterial_(d, eu) {
-  const descricao = String(d.descricao || '').trim();
+  const descricao = String(d.descricao || '').trim().toUpperCase();
   if (!descricao) erro_('Informe a descrição do material.');
   if (!d.familia) erro_('Informe a família.');
   if (!String(d.unidade || '').trim()) erro_('Informe a unidade (UN, L, KG, PCT...).');
@@ -1509,9 +1514,9 @@ function assinaturas_(d) {
 }
 
 function salvarPessoa_(d) {
-  const nome = String(d.nome || '').trim();
+  const nome = String(d.nome || '').trim().toUpperCase();
   if (!nome) erro_('Informe o nome.');
-  return upsert_(ABA.PESSOAS, 'Nome', nome, [nome, d.matricula || '', d.funcao || '', d.ativo === false ? 'Não' : 'Sim']);
+  return upsert_(ABA.PESSOAS, 'Nome', nome, [nome, String(d.matricula || '').trim(), String(d.funcao || '').trim().toUpperCase(), d.ativo === false ? 'Não' : 'Sim']);
 }
 
 function salvarFamilia_(d) {
@@ -2078,41 +2083,67 @@ function migrarEnderecos_() {
   if (novas.length) { const sa = ss.getSheetByName(ABA.AREAS); sa.getRange(sa.getLastRow() + 1, 1, novas.length, 4).setValues(novas); }
 }
 
-/** dados: { area, descricao, tipo, ativo } */
+/** Estrutura da área: [{ nome, digitos }] (0 a 4 partes). */
+function estruturaDe_(txt) {
+  return String(txt || '').split('|').map(function (x) { const p = x.split(':'); return { nome: String(p[0] || '').trim(), digitos: parseInt(p[1], 10) || 0 }; })
+    .filter(function (x) { return x.nome && x.digitos >= 1 && x.digitos <= 4; });
+}
+function areaDe_(area) {
+  return ler_(ABA.AREAS).filter(function (a) { return String(a['Área']).trim().toUpperCase() === area; })[0] || null;
+}
+/** Monta o código: ÁREA-parte-parte… Números ganham zeros à esquerda; letras ficam como digitadas (até o nº de dígitos). */
+function montarEndereco_(area, est, partes) {
+  if (partes.length !== est.length) erro_('Informe ' + est.map(function (e) { return e.nome; }).join(', ') + '.');
+  const fmt = partes.map(function (v, i) {
+    const t = String(v == null ? '' : v).trim().toUpperCase(), e = est[i];
+    if (!t) erro_('Informe ' + e.nome + '.');
+    if (/^\d+$/.test(t)) {
+      if (t.length > e.digitos && parseInt(t, 10) >= Math.pow(10, e.digitos)) erro_(e.nome + ': no máximo ' + e.digitos + ' dígito(s).');
+      return String(parseInt(t, 10)).padStart(e.digitos, '0');
+    }
+    if (!/^[A-Z0-9]+$/.test(t) || t.length > e.digitos) erro_(e.nome + ': use até ' + e.digitos + ' letra(s) ou número(s).');
+    return t;
+  });
+  return { cod: [area].concat(fmt).join('-'), partes: fmt };
+}
+
+/** dados: { area, descricao, tipo, ativo, estrutura: [{ nome, digitos }] } */
 function salvarArea_(d, eu) {
   const area = String(d.area || '').trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9]{1,11}$/.test(area)) erro_('Código da área: de 2 a 12 letras ou números, começando por letra (ex.: ALM, EPI, PATIO).');
   const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : 'Armazenagem';
   const ativo = d.ativo === false ? 'Não' : 'Sim';
+  const est = (d.estrutura || []).map(function (x) { return { nome: String(x.nome || '').trim().replace(/[|:]/g, ''), digitos: parseInt(x.digitos, 10) }; }).filter(function (x) { return x.nome; });
+  if (est.length > 4) erro_('No máximo 4 partes depois da área.');
+  est.forEach(function (x) { if (!(x.digitos >= 1 && x.digitos <= 4)) erro_(x.nome + ': de 1 a 4 dígitos.'); });
   if (ativo === 'Não' && ler_(ABA.LOCAIS).some(function (l) { return String(l['Área']).toUpperCase() === area && sim_(l['Ativo']); })) erro_('A área ' + area + ' tem endereços ativos. Inative os endereços antes.');
+  const campos = { 'Descrição': String(d.descricao || '').trim(), 'Tipo': tipo, 'Ativo': ativo, 'Estrutura': est.map(function (x) { return x.nome + ':' + x.digitos; }).join('|') };
   const l = linhaDe_(ABA.AREAS, area);
-  if (l) l.gravar({ 'Descrição': String(d.descricao || '').trim(), 'Tipo': tipo, 'Ativo': ativo });
-  else anexar_(ABA.AREAS, [{ 'Área': area, 'Descrição': String(d.descricao || '').trim(), 'Tipo': tipo, 'Ativo': ativo }]);
+  if (l) l.gravar(campos);
+  else anexar_(ABA.AREAS, [Object.assign({ 'Área': area }, campos)]);
   return { ok: true, area: area };
 }
 
-/** dados: { codigo (edição), area, prateleira, nivel, descricao, tipo, ativo, novo } */
+/** dados: { codigo (edição), area, partes: [..], descricao, tipo, ativo, novo } */
 function salvarLocal_(d, eu) {
-  const areas = {}; ler_(ABA.AREAS).forEach(function (a) { areas[String(a['Área']).toUpperCase()] = a; });
-  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.LOCAIS);
   let cod = String(d.codigo || '').trim().toUpperCase();
-  let area = String(d.area || '').trim().toUpperCase(), prat = '', nivel = '';
+  const area = String(d.area || '').trim().toUpperCase();
+  let partes = [];
   if (d.novo) {
-    if (!areas[area]) erro_('Escolha uma área cadastrada (Cadastros → Locais → Áreas).');
-    if (!sim_(areas[area]['Ativo'])) erro_('A área ' + area + ' está inativa.');
-    if (String(d.prateleira || '').trim() !== '') {
-      prat = parseInt(d.prateleira, 10); nivel = String(d.nivel || '').trim() === '' ? '' : parseInt(d.nivel, 10);
-      if (!(prat >= 1 && prat <= 99)) erro_('Prateleira de 1 a 99.');
-      if (nivel !== '' && !(nivel >= 1 && nivel <= 20)) erro_('Nível de 1 a 20.');
-      cod = codEndereco_(area, prat, nivel);
-    } else cod = area; // local especial = a própria área (ex.: HIGIENIZACAO)
+    const a = areaDe_(area);
+    if (!a) erro_('Escolha uma área cadastrada (Cadastros → Endereços → Áreas).');
+    if (!sim_(a['Ativo'])) erro_('A área ' + area + ' está inativa.');
+    const est = estruturaDe_(a['Estrutura']);
+    if (est.length) { const m = montarEndereco_(area, est, d.partes || []); cod = m.cod; partes = m.partes; }
+    else cod = area; // área sem estrutura = local especial (ex.: HIGIENIZACAO)
   }
-  if (!/^[A-Z0-9][A-Z0-9 ._\/-]{0,29}$/.test(cod)) erro_('Código do local inválido.');
+  if (!/^[A-Z0-9][A-Z0-9 ._\/-]{0,29}$/.test(cod)) erro_('Código do local inválido (até 30 caracteres).');
   const l = linhaDe_(ABA.LOCAIS, cod);
   if (d.novo && l) erro_('Já existe o local ' + cod + '.');
   if (!d.novo && !l) erro_('Local não encontrado: ' + cod);
   const ativo = d.ativo !== false;
-  const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : (areas[area] ? areas[area]['Tipo'] : 'Armazenagem');
+  const aTipo = areaDe_(area || String((l || {})['Área'] || '').toUpperCase());
+  const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : (aTipo ? aTipo['Tipo'] : 'Armazenagem');
   if (!ativo) {
     const est = estado_(ler_(ABA.MOV));
     const com = Object.keys(est).filter(function (k) { return (est[k].locais[cod] || 0) > 1e-9; });
@@ -2120,33 +2151,43 @@ function salvarLocal_(d, eu) {
     if (ler_(ABA.MATERIAIS).some(function (m) { return String(m['Local']).trim().toUpperCase() === cod && sim_(m['Ativo']); })) erro_('O local ' + cod + ' é o local padrão de algum material ativo. Troque o local padrão antes.');
   }
   if (l) l.gravar({ 'Descrição': String(d.descricao || '').trim(), 'Ativo': ativo ? 'Sim' : 'Não', 'Tipo': tipo });
-  else anexar_(ABA.LOCAIS, [{ 'Código': cod, 'Descrição': String(d.descricao || '').trim(), 'Área': area, 'Ativo': 'Sim', 'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '', 'Prateleira': prat, 'Nível': nivel, 'Tipo': tipo }]);
+  else anexar_(ABA.LOCAIS, [{ 'Código': cod, 'Descrição': String(d.descricao || '').trim(), 'Área': area, 'Ativo': 'Sim', 'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '',
+    'Tipo': tipo, 'Posição 1': partes[0] || '', 'Posição 2': partes[1] || '', 'Posição 3': partes[2] || '', 'Posição 4': partes[3] || '' }]);
   return { ok: true, codigo: cod };
 }
 
-/** Cria vários endereços de uma vez. dados: { area, pIni, pFim, nIni, nFim, tipo, descricao } */
+/** Cria vários endereços pela estrutura da área. dados: { area, faixas: [{ de, ate }] (uma por parte), tipo, descricao } */
 function gerarEnderecos_(d, eu) {
   const area = String(d.area || '').trim().toUpperCase();
-  const a = ler_(ABA.AREAS).filter(function (x) { return String(x['Área']).toUpperCase() === area; })[0];
+  const a = areaDe_(area);
   if (!a) erro_('Área não cadastrada: ' + area);
   if (!sim_(a['Ativo'])) erro_('A área ' + area + ' está inativa.');
-  const pI = parseInt(d.pIni, 10), pF = parseInt(d.pFim, 10);
-  const semNivel = String(d.nIni || '').trim() === '' && String(d.nFim || '').trim() === '';
-  const nI = semNivel ? 0 : parseInt(d.nIni, 10), nF = semNivel ? 0 : parseInt(d.nFim, 10);
-  if (!(pI >= 1 && pF <= 99 && pI <= pF)) erro_('Prateleiras: de 1 a 99, início menor ou igual ao fim.');
-  if (!semNivel && !(nI >= 1 && nF <= 20 && nI <= nF)) erro_('Níveis: de 1 a 20, início menor ou igual ao fim.');
-  if ((pF - pI + 1) * (semNivel ? 1 : nF - nI + 1) > 500) erro_('No máximo 500 endereços por vez.');
+  const est = estruturaDe_(a['Estrutura']);
+  if (!est.length) erro_('A área ' + area + ' não tem estrutura de endereço. Defina em Cadastros → Endereços → Áreas.');
+  const fx = (d.faixas || []).map(function (f) { return { de: parseInt(f.de, 10), ate: parseInt(f.ate, 10) }; });
+  if (fx.length !== est.length) erro_('Informe a faixa de cada parte: ' + est.map(function (e) { return e.nome; }).join(', ') + '.');
+  let total = 1;
+  fx.forEach(function (f, i) {
+    const max = Math.pow(10, est[i].digitos) - 1;
+    if (!(f.de >= 0 && f.ate <= max && f.de <= f.ate)) erro_(est[i].nome + ': de 0 a ' + max + ', início menor ou igual ao fim.');
+    total *= f.ate - f.de + 1;
+  });
+  if (total > 500) erro_('No máximo 500 endereços por vez (pedido: ' + total + ').');
   const existe = {}; ler_(ABA.LOCAIS).forEach(function (l) { existe[String(l['Código']).toUpperCase()] = true; });
   const tipo = TIPOS_LOCAL.indexOf(d.tipo) >= 0 ? d.tipo : (a['Tipo'] || 'Armazenagem');
   const novos = [], agora = new Date();
   let jaExistiam = 0;
-  for (let p = pI; p <= pF; p++) {
-    for (let n = semNivel ? 0 : nI; n <= (semNivel ? 0 : nF); n++) {
-      const cod = codEndereco_(area, p, n || '');
-      if (existe[cod]) { jaExistiam++; continue; }
-      novos.push({ 'Código': cod, 'Descrição': String(d.descricao || '').trim(), 'Área': area, 'Ativo': 'Sim', 'Cadastrado em': agora, 'Cadastrado por': eu ? eu.nome : '', 'Prateleira': p, 'Nível': n || '', 'Tipo': tipo });
+  const combinar = function (i, atual) {
+    if (i === fx.length) {
+      const m = montarEndereco_(area, est, atual);
+      if (existe[m.cod]) { jaExistiam++; return; }
+      novos.push({ 'Código': m.cod, 'Descrição': String(d.descricao || '').trim(), 'Área': area, 'Ativo': 'Sim', 'Cadastrado em': agora, 'Cadastrado por': eu ? eu.nome : '', 'Tipo': tipo,
+        'Posição 1': m.partes[0] || '', 'Posição 2': m.partes[1] || '', 'Posição 3': m.partes[2] || '', 'Posição 4': m.partes[3] || '' });
+      return;
     }
-  }
+    for (let v = fx[i].de; v <= fx[i].ate; v++) combinar(i + 1, atual.concat([v]));
+  };
+  combinar(0, []);
   anexar_(ABA.LOCAIS, novos);
   return { ok: true, criados: novos.length, existentes: jaExistiam, codigos: novos.map(function (x) { return x['Código']; }) };
 }
@@ -2160,11 +2201,17 @@ function renomearLocal_(d, eu) {
   if (!l) erro_('Local não encontrado: ' + de);
   if (linhaDe_(ABA.LOCAIS, para)) erro_('Já existe o local ' + para + '.');
   if (invAbertos_().some(function (i) { return i.todosLocais || i.locais[de]; })) erro_('Há inventário em andamento neste local. Conclua antes de renomear.');
-  const m = para.match(/^([A-Z][A-Z0-9]{1,11})-P(\d{2})(?:-N(\d{1,2}))?$/);
   const campos = { 'Código': para, 'Descrição': (String(l['Descrição'] || '') + ' (antigo ' + de + ')').trim() };
-  if (m) {
-    if (!ler_(ABA.AREAS).some(function (a) { return String(a['Área']).toUpperCase() === m[1]; })) erro_('Cadastre antes a área ' + m[1] + '.');
-    campos['Área'] = m[1]; campos['Prateleira'] = parseInt(m[2], 10); campos['Nível'] = m[3] ? parseInt(m[3], 10) : '';
+  // se o código novo segue a estrutura de uma área (ÁREA-parte-parte…), o local passa para essa área
+  const pp = para.split('-'), aNova = pp.length > 1 ? areaDe_(pp[0]) : null;
+  if (aNova) {
+    const est = estruturaDe_(aNova['Estrutura']);
+    if (est.length && pp.length - 1 === est.length) {
+      const m = montarEndereco_(pp[0], est, pp.slice(1));
+      if (m.cod !== para) erro_('Pela estrutura da área ' + pp[0] + ', o código seria ' + m.cod + '.');
+      campos['Área'] = pp[0]; campos['Prateleira'] = ''; campos['Nível'] = '';
+      m.partes.forEach(function (x, i) { campos['Posição ' + (i + 1)] = x; });
+    }
   }
   l.gravar(campos);
   let n = 0;
@@ -2652,3 +2699,23 @@ function onEdit(e) {
 
 /** Planilha de testes (Config → Ambiente = Testes): não envia e-mails; o site mostra a faixa de testes. */
 function ehTeste_() { return String(config_()['Ambiente'] || '').trim() === 'Testes'; }
+
+/** Pessoas (nome e função) e materiais (descrição) sempre em maiúsculas, inclusive no histórico, para as buscas baterem. */
+function migrarMaiusculas_() {
+  const alvos = [[ABA.PESSOAS, 'Nome'], [ABA.PESSOAS, 'Função'], [ABA.MATERIAIS, 'Descrição'], [ABA.FAMILIAS, 'Prefixo'],
+    [ABA.MOV, 'Material'], [ABA.MOV, 'Entregue a / Devolvido por'], [ABA.MOV_ARQ, 'Material'], [ABA.MOV_ARQ, 'Entregue a / Devolvido por'],
+    [ABA.SOLIC, 'Retirar por'], [ABA.FERR, 'Material'], [ABA.INV_ITENS, 'Material'], [ABA.ASSINATURAS, 'Pessoa'],
+    [ABA.FECH_SALDO, 'Material'], [ABA.FECH_CONS, 'Material']];
+  const ss = SpreadsheetApp.getActive();
+  alvos.forEach(function (x) {
+    const sh = ss.getSheetByName(x[0]);
+    if (!sh || sh.getLastRow() < 2) return;
+    const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+    const k = cab.indexOf(x[1]);
+    if (k < 0) return;
+    const r = sh.getRange(2, k + 1, sh.getLastRow() - 1, 1), v = r.getValues();
+    let mudou = false;
+    v.forEach(function (l) { if (typeof l[0] === 'string' && l[0] !== l[0].toUpperCase()) { l[0] = l[0].toUpperCase(); mudou = true; } });
+    if (mudou) r.setValues(v);
+  });
+}

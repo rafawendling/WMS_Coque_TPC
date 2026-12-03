@@ -387,6 +387,7 @@
     },
     salvarMaterial(d, eu) {
       if (d.local && !DB.locais.some(l => l['Código'] === d.local)) erro('Local não cadastrado: ' + d.local);
+      d.descricao = String(d.descricao || '').trim().toUpperCase();
       const val = { 'Descrição': d.descricao, 'Família': d.familia, 'Unidade': d.unidade, 'Local': d.local, 'Estoque mínimo': d.minimo, 'Estoque máximo': d.maximo, 'Prazo de reposição (dias)': d.prazo === '' ? '' : Number(d.prazo), 'Controla validade': d.validade ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim', 'Observação': d.observacao, 'CA padrão': d.ca || '' };
       const atual = d.codigo ? DB.materiais.find(m => m['Código'] === d.codigo) : null;
       if (atual && ehEPI(d.familia) && (atual['CA padrão'] || '') !== val['CA padrão']) {
@@ -412,7 +413,7 @@
       return { ok: true, ca: d.ca };
     },
     assinaturas(d) { const out = {}; DB.assinaturas.filter(a => (d.ids || []).includes(a.ID)).forEach(a => { out[a.ID] = a; }); return { ok: true, assinaturas: out }; },
-    salvarPessoa(d) { upsert(DB.pessoas, 'Nome', d.nome, { 'Nome': d.nome, 'Matrícula': d.matricula, 'Função': d.funcao, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
+    salvarPessoa(d) { d.nome = String(d.nome || '').trim().toUpperCase(); d.funcao = String(d.funcao || '').trim().toUpperCase(); upsert(DB.pessoas, 'Nome', d.nome, { 'Nome': d.nome, 'Matrícula': d.matricula, 'Função': d.funcao, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
     salvarUsuario(d, eu) {
       const login = String(d.usuario || '').toLowerCase();
       if (!/^[a-z0-9._-]{3,30}$/.test(login)) erro('Login inválido: use de 3 a 30 letras minúsculas, números, ponto, hífen ou sublinhado.');
@@ -467,18 +468,21 @@
       if (!/^[A-Z][A-Z0-9]{1,11}$/.test(area)) erro('Código da área: de 2 a 12 letras ou números, começando por letra.');
       const ativo = d.ativo === false ? 'Não' : 'Sim';
       if (ativo === 'Não' && DB.locais.some(l => l['Área'] === area && l['Ativo'] === 'Sim')) erro('A área ' + area + ' tem endereços ativos. Inative os endereços antes.');
-      const a = DB.areas.find(x => x['Área'] === area), reg = { 'Área': area, 'Descrição': d.descricao || '', 'Tipo': d.tipo || 'Armazenagem', 'Ativo': ativo };
+      const est = (d.estrutura || []).filter(x => String(x.nome || '').trim());
+      if (est.length > 4) erro('No máximo 4 partes depois da área.');
+      const a = DB.areas.find(x => x['Área'] === area), reg = { 'Área': area, 'Descrição': d.descricao || '', 'Tipo': d.tipo || 'Armazenagem', 'Ativo': ativo, 'Estrutura': est.map(x => x.nome.trim() + ':' + x.digitos).join('|') };
       if (a) Object.assign(a, reg); else DB.areas.push(reg);
       return { ok: true, area };
     },
     salvarLocal(d, eu) {
-      let cod = String(d.codigo || '').trim().toUpperCase(), area = String(d.area || '').toUpperCase(), prat = '', nivel = '';
+      let cod = String(d.codigo || '').trim().toUpperCase(), area = String(d.area || '').toUpperCase(), partes = [];
       if (d.novo) {
         const a = DB.areas.find(x => x['Área'] === area); if (!a || a['Ativo'] !== 'Sim') erro('Escolha uma área ativa.');
-        if (String(d.prateleira || '') !== '') { prat = +d.prateleira; nivel = String(d.nivel || '') === '' ? '' : +d.nivel; if (!(prat >= 1 && prat <= 99)) erro('Prateleira de 1 a 99.'); if (nivel !== '' && !(nivel >= 1 && nivel <= 20)) erro('Nível de 1 a 20.'); cod = area + '-P' + String(prat).padStart(2, '0') + (nivel ? '-N' + nivel : ''); }
-        else cod = area;
+        const est = estruturaDemo(a);
+        if (est.length) { const m = montarDemo(area, est, d.partes || []); cod = m.cod; partes = m.partes; } else cod = area;
         if (DB.locais.some(l => l['Código'] === cod)) erro('Já existe o local ' + cod + '.');
-        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': prat, 'Nível': nivel, 'Tipo': d.tipo || a['Tipo'] });
+        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': d.tipo || a['Tipo'],
+          'Posição 1': partes[0] || '', 'Posição 2': partes[1] || '', 'Posição 3': partes[2] || '', 'Posição 4': partes[3] || '' });
         return { ok: true, codigo: cod };
       }
       const l = DB.locais.find(x => x['Código'] === cod); if (!l) erro('Local não encontrado.');
@@ -492,14 +496,14 @@
     },
     gerarEnderecos(d) {
       const area = String(d.area || '').toUpperCase(), a = DB.areas.find(x => x['Área'] === area); if (!a) erro('Área não cadastrada.');
-      const pI = +d.pIni, pF = +d.pFim, sem = String(d.nIni || '') === '' && String(d.nFim || '') === '', nI = sem ? 0 : +d.nIni, nF = sem ? 0 : +d.nFim;
-      if (!(pI >= 1 && pF <= 99 && pI <= pF)) erro('Prateleiras: de 1 a 99.'); if (!sem && !(nI >= 1 && nF <= 20 && nI <= nF)) erro('Níveis: de 1 a 20.');
+      const est = estruturaDemo(a); if (!est.length) erro('A área ' + area + ' não tem estrutura de endereço.');
+      const fx = (d.faixas || []).map(f => ({ de: +f.de, ate: +f.ate })); if (fx.length !== est.length) erro('Informe a faixa de cada parte.');
+      let combos = [[]]; fx.forEach(f => { const nn = []; combos.forEach(c => { for (let v = f.de; v <= f.ate; v++) nn.push(c.concat([v])); }); combos = nn; });
+      if (combos.length > 500) erro('No máximo 500 endereços por vez.');
       let n = 0, ja = 0;
-      for (let p = pI; p <= pF; p++) for (let v = nI; v <= nF; v++) {
-        const cod = area + '-P' + String(p).padStart(2, '0') + (v ? '-N' + v : '');
-        if (DB.locais.some(l => l['Código'] === cod)) { ja++; continue; }
-        DB.locais.push({ 'Código': cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': p, 'Nível': v || '', 'Tipo': d.tipo || a['Tipo'] }); n++;
-      }
+      combos.forEach(c => { const m = montarDemo(area, est, c); if (DB.locais.some(l => l['Código'] === m.cod)) { ja++; return; }
+        DB.locais.push({ 'Código': m.cod, 'Descrição': d.descricao || '', 'Área': area, 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': d.tipo || a['Tipo'],
+          'Posição 1': m.partes[0] || '', 'Posição 2': m.partes[1] || '', 'Posição 3': m.partes[2] || '', 'Posição 4': m.partes[3] || '' }); n++; });
       return { ok: true, criados: n, existentes: ja };
     },
     renomearLocal(d) { renomear(String(d.de).toUpperCase(), String(d.para).toUpperCase(), true); return { ok: true, codigo: String(d.para).toUpperCase(), movimentacoes: DB.movimentacoes.filter(m => m['Local'] === String(d.para).toUpperCase()).length }; },
@@ -651,11 +655,19 @@
     const prox = f(y, m + 1, 1).slice(0, 7);
     return civil || dia <= 1 ? { ini: f(y, m, 1), fim: f(y, m + 1, 0), prox } : { ini: f(y, m - 1, dia), fim: f(y, m, dia - 1), prox };
   }
+  function estruturaDemo(a) { return String((a || {})['Estrutura'] || '').split('|').map(x => { const p = x.split(':'); return { nome: (p[0] || '').trim(), dig: +p[1] || 0 }; }).filter(x => x.nome && x.dig); }
+  function montarDemo(area, est, partes) {
+    if (partes.length !== est.length) erro('Informe ' + est.map(e => e.nome).join(', ') + '.');
+    const f = partes.map((v, i) => { const t = String(v == null ? '' : v).trim().toUpperCase(), e = est[i]; if (!t) erro('Informe ' + e.nome + '.');
+      if (/^\d+$/.test(t)) { if (+t >= Math.pow(10, e.dig)) erro(e.nome + ': no máximo ' + e.dig + ' dígito(s).'); return String(+t).padStart(e.dig, '0'); }
+      if (!/^[A-Z0-9]+$/.test(t) || t.length > e.dig) erro(e.nome + ': use até ' + e.dig + ' letra(s) ou número(s).'); return t; });
+    return { cod: [area].concat(f).join('-'), partes: f };
+  }
   function renomear(de, para, checar) {
     const l = DB.locais.find(x => x['Código'] === de); if (!l) erro('Local não encontrado: ' + de);
     if (checar && DB.locais.some(x => x['Código'] === para)) erro('Já existe o local ' + para + '.');
-    const mm = para.match(/^([A-Z][A-Z0-9]{1,11})-P(\d{2})(?:-N(\d{1,2}))?$/);
-    Object.assign(l, { 'Código': para }, mm ? { 'Área': mm[1], 'Prateleira': +mm[2], 'Nível': mm[3] ? +mm[3] : '' } : {});
+    const pp = para.split('-'), aN = pp.length > 1 ? DB.areas.find(x => x['Área'] === pp[0]) : null, estN = estruturaDemo(aN);
+    Object.assign(l, { 'Código': para }, aN && estN.length === pp.length - 1 ? { 'Área': pp[0], 'Prateleira': '', 'Nível': '', 'Posição 1': pp[1] || '', 'Posição 2': pp[2] || '', 'Posição 3': pp[3] || '', 'Posição 4': pp[4] || '' } : {});
     DB.movimentacoes.forEach(m => { if (m['Local'] === de) m['Local'] = para; if (m['Local destino'] === de) m['Local destino'] = para; });
     DB.materiais.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
     DB.ferramentas.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
@@ -801,18 +813,23 @@
       { codigo: 'CON-0002', quantidade: Math.min(8, Math.floor(estado()['CON-0002'].locais['G-02'] / 2)), local: 'G-02', localDestino: 'OFICINA' }] }, resp[0]);
     const dz = estado()['PLI-0002'].locais['B-01'];
     if (dz >= 2) movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Apoio à limpeza no pátio', itens: [{ codigo: 'PLI-0002', quantidade: 2, local: 'B-01', localDestino: 'CONTAINER-1' }] }, resp[1]);
-    // endereços no padrão Área-Prateleira-Nível (estante A..G vira prateleira 1..7 da área ALM)
-    DB.areas = [['ALM', 'Almoxarifado principal', 'Armazenagem'], ['OFICINA', 'Armário da oficina (uso rápido)', 'Armazenagem'], ['PATIO', 'Container de apoio no pátio', 'Armazenagem'],
-      ['HIGIENIZACAO', 'EPIs aguardando higienização', 'Higienização'], ['GERAL', 'Local geral / não definido', 'Armazenagem']].map(a => ({ 'Área': a[0], 'Descrição': a[1], 'Tipo': a[2], 'Ativo': 'Sim' }));
+    // endereços com estrutura por área: ALM = Corredor(3)·Coluna(3)·Nível(3); estante A..G vira coluna 001..007 do corredor 001
+    DB.areas = [['ALM', 'Almoxarifado principal', 'Armazenagem', 'Corredor:3|Coluna:3|Nível:3'], ['OFICINA', 'Armário da oficina (uso rápido)', 'Armazenagem', ''], ['PATIO', 'Container de apoio no pátio', 'Armazenagem', 'Posição:2'],
+      ['HIGIENIZACAO', 'EPIs aguardando higienização', 'Higienização', ''], ['GERAL', 'Local geral / não definido', 'Armazenagem', '']].map(a => ({ 'Área': a[0], 'Descrição': a[1], 'Tipo': a[2], 'Ativo': 'Sim', 'Estrutura': a[3] }));
     DB.locais.slice().forEach(l => {
       const c = l['Código'], m = c.match(/^([A-G])-(\d{2})$/);
-      if (m) { renomear(c, 'ALM-P' + String('ABCDEFG'.indexOf(m[1]) + 1).padStart(2, '0') + '-N' + (+m[2]), false); l['Descrição'] = 'Estante ' + m[1] + ' · ' + (l['Área'] || ''); l['Área'] = 'ALM'; }
-      else if (c === 'CONTAINER-1') { renomear(c, 'PATIO-P01', false); l['Área'] = 'PATIO'; l['Prateleira'] = 1; }
+      if (m) { const desc = 'Estante ' + m[1] + ' · ' + (l['Área'] || ''); renomear(c, 'ALM-001-' + String('ABCDEFG'.indexOf(m[1]) + 1).padStart(3, '0') + '-' + String(+m[2]).padStart(3, '0'), false); l['Descrição'] = desc; }
+      else if (c === 'CONTAINER-1') renomear(c, 'PATIO-01', false);
       else l['Área'] = c === 'OFICINA' ? 'OFICINA' : c === 'GERAL' ? 'GERAL' : l['Área'];
       l['Tipo'] = l['Tipo'] || 'Armazenagem';
     });
     if (!DB.locais.some(l => l['Código'] === 'HIGIENIZACAO')) DB.locais.push({ 'Código': 'HIGIENIZACAO', 'Descrição': 'EPIs aguardando higienização', 'Área': 'HIGIENIZACAO', 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': 'Higienização' });
-    ['ALM-P01-N3', 'ALM-P02-N3', 'ALM-P03-N3'].forEach(c => { if (!DB.locais.some(l => l['Código'] === c)) DB.locais.push({ 'Código': c, 'Descrição': 'Vazio', 'Área': 'ALM', 'Ativo': 'Sim', 'Prateleira': +c[6], 'Nível': 3, 'Tipo': 'Armazenagem' }); });
+    ['ALM-001-001-003', 'ALM-001-002-003', 'ALM-001-003-003'].forEach(c => { if (!DB.locais.some(l => l['Código'] === c)) DB.locais.push({ 'Código': c, 'Descrição': 'Vazio', 'Área': 'ALM', 'Ativo': 'Sim', 'Prateleira': '', 'Nível': '', 'Tipo': 'Armazenagem', 'Posição 1': '001', 'Posição 2': c.slice(8, 11), 'Posição 3': '003' }); });
+    // pessoas e materiais sempre em maiúsculas
+    DB.pessoas.forEach(p => { p['Nome'] = String(p['Nome']).toUpperCase(); p['Função'] = String(p['Função'] || '').toUpperCase(); });
+    DB.materiais.forEach(m => { m['Descrição'] = String(m['Descrição']).toUpperCase(); });
+    DB.movimentacoes.forEach(m => { if (m['Entregue a / Devolvido por']) m['Entregue a / Devolvido por'] = String(m['Entregue a / Devolvido por']).toUpperCase(); m['Material'] = String(m['Material'] || '').toUpperCase(); });
+    DB.solicitacoes.forEach(x => { if (x['Retirar por']) x['Retirar por'] = String(x['Retirar por']).toUpperCase(); });
     // inventário de acessórios de limpeza há ~40 dias: abrir → 1ª contagem → 2ª → aprovação
     const dInv = addD(hoje, -40);
     const adm = { nome: 'Carlos Almeida', permissoes: PERFIS['Administrador'] };

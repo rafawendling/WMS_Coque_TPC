@@ -257,8 +257,10 @@
     const hoje = hojeStr();
     const iniJanela = somaDias(hoje, -janela);
 
-    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']) }));
-    const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) }));
+    // listas sempre em ordem alfabética (o que é cadastrado depois entra no lugar certo)
+    const ordTxt = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true, sensitivity: 'base' });
+    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']) })).sort((a, b) => ordTxt(a.nome, b.nome));
+    const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) })).sort((a, b) => ordTxt(a.nome, b.nome));
     // centros de custo (antigos destinos): código fixo, nome atual
     const destinos = (DB.destinos || []).map(d => ({ cod: String(d['Código'] || d['Destino']), nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
@@ -276,7 +278,8 @@
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
     const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Empréstimo': -1, 'Retorno de empréstimo': 1 };
     const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: String(l['Área'] || '').trim().toUpperCase(), ativo: sim(l['Ativo']),
-      prat: l['Prateleira'] === '' || l['Prateleira'] == null ? '' : num(l['Prateleira']), nivel: l['Nível'] === '' || l['Nível'] == null ? '' : num(l['Nível']), tipoLoc: l['Tipo'] || 'Armazenagem' }))
+      prat: l['Prateleira'] === '' || l['Prateleira'] == null ? '' : num(l['Prateleira']), nivel: l['Nível'] === '' || l['Nível'] == null ? '' : num(l['Nível']), tipoLoc: l['Tipo'] || 'Armazenagem',
+      partes: [1, 2, 3, 4].map(i => String(l['Posição ' + i] == null ? '' : l['Posição ' + i]).trim()).filter(Boolean) }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
     const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
 
@@ -405,7 +408,8 @@
       const prox = ult ? somaDias(ult, dias) : '';
       abc[x.cod] = { classe: cl, valor: x.v, ult, prox, vencido: !ult || prox <= hoje };
     });
-    const areas = (DB.areas || []).map(a => ({ cod: String(a['Área']).trim().toUpperCase(), desc: a['Descrição'] || '', tipo: a['Tipo'] || 'Armazenagem', ativo: sim(a['Ativo']) }))
+    const areas = (DB.areas || []).map(a => ({ cod: String(a['Área']).trim().toUpperCase(), desc: a['Descrição'] || '', tipo: a['Tipo'] || 'Armazenagem', ativo: sim(a['Ativo']),
+      est: String(a['Estrutura'] || '').split('|').map(x => { const p = x.split(':'); return { nome: String(p[0] || '').trim(), dig: parseInt(p[1], 10) || 0 }; }).filter(x => x.nome && x.dig) }))
       .sort((a, b) => a.cod.localeCompare(b.cod));
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
@@ -521,12 +525,14 @@
   function modoPainel() {
     const temEPI = C.mats.some(m => m.epi);
     return temEPI ? '<div class="sub-abas" style="margin-top:0"><button type="button" data-modo="geral" class="' + (UI.painelModo !== 'epi' ? 'ativa' : '') + '">Visão geral</button>' +
-      '<button type="button" data-modo="epi" class="' + (UI.painelModo === 'epi' ? 'ativa' : '') + '">EPI · durabilidade e consumo por pessoa</button></div>' : '';
+      '<button type="button" data-modo="epi" class="' + (UI.painelModo === 'epi' ? 'ativa' : '') + '">EPI · durabilidade e consumo por pessoa</button>' +
+      '<button type="button" data-modo="ficha" class="' + (UI.painelModo === 'ficha' ? 'ativa' : '') + '">Ficha de EPI</button></div>' : '';
   }
   function ligarModo(el) { $$('[data-modo]', el).forEach(b => b.onclick = () => { UI.painelModo = b.dataset.modo; renderPainel(); }); }
 
   function renderPainel() {
     if (UI.painelModo === 'epi') return renderPainelEPI();
+    if (UI.painelModo === 'ficha') return renderPainelFicha();
     const el = $('#aba-painel');
     const fam = UI.famPainel;
     const P = UI.painel;
@@ -796,6 +802,23 @@
   }
 
   // ------------------------------------------------------------------ FICHA DE EPI (NR-6) por pessoa
+  // Ficha de EPI por pessoa: escolhe a pessoa e abre a ficha para imprimir
+  function renderPainelFicha() {
+    const el = $('#aba-painel');
+    const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEPI(m.fam) && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
+    const lista = C.pessoas.filter(p => p.ativo || ent[p.nome]);
+    el.innerHTML = modoPainel() + '<div class="painel" style="margin-top:16px"><h3>Ficha de EPI</h3><div class="form-grade">' +
+      '<div class="campo largo"><label>Pessoa</label><select id="fiPessoa"><option value="">Selecione…</option>' + lista.map(p => '<option value="' + esc(p.nome) + '">' + esc(p.nome + (p.funcao ? ' · ' + p.funcao : '') + (ent[p.nome] ? ' · ' + ent[p.nome].n + ' entrega(s)' : ' · sem entregas')) + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>&nbsp;</label><button class="btn prim" type="button" id="fiAbrir">Abrir ficha</button></div></div>' +
+      '<p class="nota">A ficha mostra todas as entregas e devoluções de EPI da pessoa, com CA e assinatura, pronta para imprimir ou salvar em PDF.</p></div>' +
+      '<div class="tab-wrap" style="margin-top:16px"><table><thead><tr><th class="sem-ordem">Pessoa</th><th class="sem-ordem">Função</th><th class="sem-ordem num">Entregas</th><th class="sem-ordem">Última entrega</th><th class="sem-ordem"></th></tr></thead><tbody>' +
+      lista.filter(p => ent[p.nome]).map(p => '<tr><td><strong>' + esc(p.nome) + '</strong></td><td>' + esc(p.funcao || '') + '</td><td class="num">' + ent[p.nome].n + '</td><td>' + fmtD(ent[p.nome].ult) + '</td><td><button class="btn peq" type="button" data-ficha="' + esc(p.nome) + '">Ficha de EPI</button></td></tr>').join('') +
+      '</tbody></table></div>';
+    ligarModo(el);
+    $('#fiAbrir').onclick = () => { const p = $('#fiPessoa').value; if (!p) { toast('Escolha a pessoa.', 'erro'); return; } abrirFichaEPI(p); };
+    $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+  }
+
   async function abrirFichaEPI(pessoa) {
     const p = C.pessoas.find(x => x.nome === pessoa) || { nome: pessoa };
     const movs = C.movs.filter(m => m.ativo && m.pessoa === pessoa && ehEPI(m.fam) && ['Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte'].includes(m.tipo))
@@ -1937,7 +1960,7 @@
     const ocup = {}; C.mats.forEach(x => Object.keys(x.locs).forEach(k => { if (x.locs[k] > 1e-9) ocup[k] = true; }));
     const fam = C.mats.find(x => x.fam === m.fam && x.local && C.mapaLoc[x.local]);
     const area = fam ? C.mapaLoc[fam.local].area : '';
-    const livre = C.locais.filter(l => l.ativo && l.tipoLoc === 'Armazenagem' && l.prat !== '' && !ocup[l.cod]).sort((a, b) => (b.area === area) - (a.area === area) || a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }))[0];
+    const livre = C.locais.filter(l => l.ativo && l.tipoLoc === 'Armazenagem' && (l.partes.length || l.prat !== '') && !ocup[l.cod]).sort((a, b) => (b.area === area) - (a.area === area) || a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }))[0];
     return livre ? { cod: livre.cod, motivo: 'endereço vazio' + (livre.area === area ? ' na área da família' : '') } : { cod: '', motivo: '' };
   }
   // lista de separação: endereços com saldo de cada item (maior saldo primeiro)
@@ -2303,7 +2326,7 @@
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.mats, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'materiais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo material') + '</h3><div class="form-grade">' +
-        '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
+        '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
@@ -2377,9 +2400,9 @@
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.pessoas, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'pessoas', reg: r }; renderCadastros(); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar pessoa' : 'Nova pessoa') + '</h3><div class="form-grade">' +
-        '<div class="campo"><label>Nome <span class="obr">*</span></label><input type="text" id="pNome" value="' + esc(E ? E.nome : '') + '"' + (E ? ' readonly' : '') + '></div>' +
+        '<div class="campo"><label>Nome <span class="obr">*</span></label><input type="text" id="pNome" style="text-transform:uppercase" value="' + esc(E ? E.nome : '') + '"' + (E ? ' readonly' : '') + '></div>' +
         '<div class="campo"><label>Matrícula</label><input type="text" id="pMat" value="' + esc(E ? E.matricula : '') + '"></div>' +
-        '<div class="campo"><label>Função</label><input type="text" id="pFunc" value="' + esc(E ? E.funcao : '') + '"></div>' +
+        '<div class="campo"><label>Função</label><input type="text" id="pFunc" style="text-transform:uppercase" value="' + esc(E ? E.funcao : '') + '"></div>' +
         '<label class="check"><input type="checkbox" id="pAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativo</label>' +
         '</div><p class="nota">Pessoas que recebem ou devolvem material. Quem faz o lançamento é o usuário conectado (cadastrado em Administração → Usuários). Este cadastro também será usado no empréstimo de ferramentas.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
@@ -2405,7 +2428,7 @@
       ], C.familias, { clique: r => { UI.edit = { tipo: 'familias', reg: r }; renderCadastros(); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar família' : 'Nova família') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><input type="text" id="fNome" value="' + esc(E ? E.nome : '') + '"' + (E ? ' readonly' : '') + '></div>' +
-        '<div class="campo"><label>Prefixo (2 a 4 letras) <span class="obr">*</span></label><input type="text" id="fPre" maxlength="4" value="' + esc(E ? E.prefixo : '') + '"' + (E && cont[E.nome] ? ' readonly' : '') + '></div>' +
+        '<div class="campo"><label>Prefixo (2 a 4 letras) <span class="obr">*</span></label><input type="text" id="fPre" maxlength="4" style="text-transform:uppercase" value="' + esc(E ? E.prefixo : '') + '"' + (E && cont[E.nome] ? ' readonly' : '') + '></div>' +
         '<label class="check"><input type="checkbox" id="fAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativa</label>' +
         '</div><p class="nota">EPIs ficam fora por enquanto. Quando for incluir, basta criar a família aqui.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
@@ -2426,7 +2449,7 @@
       let acao, dados, msg;
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
-        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
+        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
@@ -2445,7 +2468,7 @@
         if (!dados.codigo) { toast('Informe o código do local.', 'erro'); return; }
         msg = r => (E ? 'Local ' : 'Local cadastrado: ') + r.codigo + (E ? ' atualizado.' : '.');
       }
-      if (sub === 'pessoas') { acao = 'salvarPessoa'; dados = { nome: $('#pNome').value.trim(), matricula: $('#pMat').value.trim(), funcao: $('#pFunc').value.trim(), ativo: $('#pAtivo').checked }; if (!dados.nome) { toast('Informe o nome.', 'erro'); return; } msg = 'Pessoa salva.'; }
+      if (sub === 'pessoas') { acao = 'salvarPessoa'; dados = { nome: $('#pNome').value.trim().toUpperCase(), matricula: $('#pMat').value.trim(), funcao: $('#pFunc').value.trim().toUpperCase(), ativo: $('#pAtivo').checked }; if (!dados.nome) { toast('Informe o nome.', 'erro'); return; } msg = 'Pessoa salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
       if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
       const r = await gravar(acao, dados, e.target, msg);
@@ -2493,9 +2516,17 @@
     };
   }
 
-  // ---- Endereços: Área-Prateleira-Nível (ex.: ALM-P02-N3), áreas, geração em lote, etiquetas
+  // ---- Endereços: ÁREA + estrutura da área (ex.: ALM-001-002-003), áreas, geração em lote, etiquetas
   const TIPOS_LOCAL = ['Armazenagem', 'Higienização', 'Quarentena', 'Sucata', 'Outros'];
-  function codEnd(area, p, n) { return area + '-P' + String(p).padStart(2, '0') + (n ? '-N' + n : ''); }
+  const EST_PADRAO = [{ nome: 'Corredor', dig: 3 }, { nome: 'Coluna', dig: 3 }, { nome: 'Nível', dig: 3 }];
+  function areaDe(cod) { return C.areas.find(a => a.cod === cod) || null; }
+  function fmtParte(v, dig) { const t = String(v == null ? '' : v).trim().toUpperCase(); return /^\d+$/.test(t) ? String(parseInt(t, 10)).padStart(dig, '0') : t; }
+  function codEnd(area, est, partes) { return [area].concat(est.map((e, i) => fmtParte(partes[i], e.dig))).join('-'); }
+  function posicaoTxt(l) {
+    if (l.partes.length) { const a = areaDe(l.area); return l.partes.map((p, i) => ((a && a.est[i]) ? a.est[i].nome : 'Parte ' + (i + 1)) + ' ' + p).join(' · '); }
+    if (l.prat !== '') return 'Prateleira ' + l.prat + (l.nivel !== '' ? ' · Nível ' + l.nivel : '');
+    return '';
+  }
   function renderCadLocais(el, subs) {
     const V = UI.locV = UI.locV || { vista: 'enderecos', area: '' };
     const ed = pode('locais');
@@ -2507,6 +2538,7 @@
         { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Estrutura', k: r => r.est.map(e => e.nome).join(' · '), h: r => r.est.length ? esc(r.est.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '<br><span class="nota">ex.: ' + esc(codEnd(r.cod, r.est, r.est.map(() => 1))) + '</span>' : '<span class="nota">local especial (só a área)</span>' },
         { t: 'Endereços', num: 1, k: r => nEnd[r.cod] || 0, h: r => qtd(nEnd[r.cod] || 0) },
         { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.areas, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areas', reg: r }; renderCadastros(); } : null });
@@ -2515,7 +2547,12 @@
         '<div class="campo largo"><label>Descrição</label><input type="text" id="arDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Almoxarifado principal"></div>' +
         '<div class="campo"><label>Tipo</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         (E ? '<label class="check"><input type="checkbox" id="arAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
-        '</div><p class="nota">A área é o primeiro nível do endereço. Locais especiais (HIGIENIZACAO, SUCATA, QUARENTENA) podem ser só a área, sem prateleira.</p>' +
+        '</div><h3 style="margin-top:14px">Estrutura do endereço depois da área</h3><div class="form-grade">' +
+        [0, 1, 2, 3].map(i => { const e = (E ? E.est : EST_PADRAO)[i] || { nome: '', dig: 3 };
+          return '<div class="campo"><label>Parte ' + (i + 1) + '</label><input type="text" data-estnome="' + i + '" value="' + esc(e.nome) + '" placeholder="' + (i ? '(não usar)' : 'Ex.: Corredor') + '" maxlength="20"></div>' +
+            '<div class="campo"><label>Dígitos</label><select data-estdig="' + i + '">' + [1, 2, 3, 4].map(d => '<option' + (d === e.dig ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>'; }).join('') +
+        '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só a área (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
+        'Mudar a estrutura não muda os endereços já criados: vale para os novos.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar área</button></div></div>' : '';
     } else {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
@@ -2526,8 +2563,7 @@
       t = tabela('cadLoc', [
         { t: 'Endereço', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
         { t: 'Área', k: r => r.area, h: r => esc(r.area) },
-        { t: 'Prat.', num: 1, k: r => r.prat === '' ? -1 : r.prat, h: r => r.prat === '' ? '—' : qtd(r.prat) },
-        { t: 'Nível', num: 1, k: r => r.nivel === '' ? -1 : r.nivel, h: r => r.nivel === '' ? '—' : qtd(r.nivel) },
+        { t: 'Posição', k: r => posicaoTxt(r), h: r => esc(posicaoTxt(r) || '—') },
         { t: 'Tipo', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
@@ -2546,29 +2582,28 @@
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E.desc) + '"></div>' +
           '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', E.tipoLoc) + '</div>' +
           '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
-          (pode('config') ? '<div class="campo"><label>Renomear para <span class="nota">(admin)</span></label><input type="text" id="lcNovoCod" style="text-transform:uppercase" placeholder="Ex.: ALM-P01-N1"></div>' +
+          (pode('config') ? '<div class="campo"><label>Renomear para <span class="nota">(admin)</span></label><input type="text" id="lcNovoCod" style="text-transform:uppercase" placeholder="Ex.: ALM-001-002-003"></div>' +
             '<div class="campo"><label>&nbsp;</label><button class="btn" type="button" id="lcRenomear">Renomear em todo o sistema</button></div>' : '') +
           '</div><p class="nota">Para inativar, transfira antes o saldo do endereço (Transferência → Esvaziar um local). Renomear troca o código em todas as movimentações, materiais e ferramentas.</p>' +
           '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
       } else if (ed) {
+        const aN = areaDe(V.novaArea || V.area || ''), estN = aN ? aN.est : [];
         corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', V.area) + '</div>' +
-          '<div class="campo"><label>Prateleira</label><input type="number" min="1" max="99" step="1" id="lcPrat" placeholder="1 a 99"></div>' +
-          '<div class="campo"><label>Nível</label><input type="number" min="1" max="20" step="1" id="lcNivel" placeholder="1 a 20 (opcional)"></div>' +
+          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
+          estN.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' <span class="nota">(' + e.dig + ' díg.)</span></label><input type="text" data-parte="' + i + '" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + '0'.repeat(e.dig - 1) + '1"></div>').join('') +
           '<div class="campo"><label>Tipo</label>' + selTipo('lcTipo', '') + '</div>' +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc"></div>' +
           '<div class="campo"><label>Código</label><input type="text" id="lcPrev" readonly></div>' +
-          '</div><p class="nota">Endereço = Área-Prateleira-Nível (ex.: ALM-P02-N3 é área ALM, prateleira 02, nível 3). Sem prateleira, o local é a própria área (para locais especiais como HIGIENIZACAO).</p>' +
-          '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>' +
-          '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', V.area) + '</div>' +
-          '<div class="campo"><label>Prateleira de</label><input type="number" id="gPi" min="1" max="99" value="1"></div>' +
-          '<div class="campo"><label>até</label><input type="number" id="gPf" min="1" max="99" value="1"></div>' +
-          '<div class="campo"><label>Nível de</label><input type="number" id="gNi" min="1" max="20" value="1"></div>' +
-          '<div class="campo"><label>até</label><input type="number" id="gNf" min="1" max="20" value="4"></div>' +
+          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura da área ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : 'A área ' + esc(aN.cod) + ' não tem estrutura: o local será a própria área (local especial).') : 'Escolha a área: os campos seguem a estrutura dela.') + '</p>' +
+          '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>';
+        const aG = areaDe(V.gerArea || V.area || ''), estG = aG ? aG.est : [];
+        corpo += '<details class="painel" style="margin-top:12px"' + (V.gerAberto ? ' open' : '') + ' id="gDet"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
+          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
+          estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gde="' + i + '" value="1"></div>' +
+            '<div class="campo"><label>até</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
           '<div class="campo"><label>Tipo</label>' + selTipo('gTipo', '') + '</div>' +
           '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
-          '</div><p class="nota" id="gPrev"></p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar">Gerar endereços</button></div></details>';
+          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? 'A área ' + esc(aG.cod) + ' não tem estrutura de endereço: defina em Áreas.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
       }
     }
     el.innerHTML = subAbasCad(subs) +
@@ -2581,40 +2616,52 @@
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
     if ($('#locArea')) $('#locArea').onchange = e => { V.area = e.target.value; renderCadastros(); };
     if ($('#locEtq')) $('#locEtq').onclick = () => imprimirEtiquetasEnd(C.locais.filter(l => l.ativo && (!V.area || l.area === V.area)));
+    const lerEst = () => [0, 1, 2, 3].map(i => ({ nome: $('[data-estnome="' + i + '"]').value.trim(), digitos: num($('[data-estdig="' + i + '"]').value) })).filter(x => x.nome);
+    const prevEst = () => { if (!$('#arPrev')) return; const est = lerEst(), a = ($('#arCod').value || 'ÁREA').trim().toUpperCase();
+      $('#arPrev').textContent = est.length ? 'Exemplo: ' + codEnd(a, est.map(x => ({ dig: x.digitos })), est.map(() => 1)) : 'Sem partes: o local é a própria área ' + a + '.'; };
+    $$('[data-estnome],[data-estdig],#arCod', el).forEach(x => { x.oninput = prevEst; x.onchange = prevEst; });
+    prevEst();
     if ($('#arSalvar')) $('#arSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
-      const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true };
+      const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true, estrutura: lerEst() };
       if (!dados.area) { toast('Informe o código da área.', 'erro'); return; }
       if (await gravar('salvarArea', dados, e.target, 'Área ' + dados.area + ' salva.')) { UI.edit = null; renderCadastros(); }
     };
-    const prev = () => { if (!$('#lcPrev')) return; const a = $('#lcArea').value, p = $('#lcPrat').value, n = $('#lcNivel').value; $('#lcPrev').value = a ? (p ? codEnd(a, p, n) : a) : ''; };
-    ['lcArea', 'lcPrat', 'lcNivel'].forEach(id => { if ($('#' + id)) $('#' + id).oninput = prev; });
-    if ($('#lcArea')) $('#lcArea').onchange = prev;
-    const prevG = () => {
-      if (!$('#gPrev')) return;
-      const a = $('#gArea').value, pi = num($('#gPi').value), pf = num($('#gPf').value), ni = num($('#gNi').value), nf = num($('#gNf').value);
-      const n = a && pf >= pi && nf >= ni ? (pf - pi + 1) * (nf - ni + 1) : 0;
-      $('#gPrev').textContent = n ? n + ' endereços: ' + codEnd(a, pi, ni) + ' … ' + codEnd(a, pf, nf) : 'Escolha a área e as faixas.';
-    };
-    ['gArea', 'gPi', 'gPf', 'gNi', 'gNf'].forEach(id => { if ($('#' + id)) { $('#' + id).oninput = prevG; $('#' + id).onchange = prevG; } });
+    const aN = $('#lcArea') ? areaDe($('#lcArea').value) : null;
+    const prev = () => { if (!$('#lcPrev')) return; const a = areaDe($('#lcArea').value); if (!a) { $('#lcPrev').value = ''; return; }
+      $('#lcPrev').value = a.est.length ? codEnd(a.cod, a.est, a.est.map((x, i) => $('[data-parte="' + i + '"]').value || '…')) : a.cod; };
+    $$('[data-parte]', el).forEach(x => x.oninput = prev);
+    if ($('#lcArea')) $('#lcArea').onchange = e => { V.novaArea = e.target.value; renderCadastros(); };
+    prev();
+    const faixas = () => { const a = areaDe($('#gArea') ? $('#gArea').value : ''); return a ? a.est.map((x, i) => ({ de: num($('[data-gde="' + i + '"]').value), ate: num($('[data-gate="' + i + '"]').value) })) : []; };
+    const listaGer = () => { const a = areaDe($('#gArea').value); if (!a || !a.est.length) return [];
+      let combos = [[]]; faixas().forEach(f => { const n = []; combos.forEach(c => { for (let v = f.de; v <= f.ate; v++) n.push(c.concat([v])); }); combos = n; });
+      return combos.length > 500 ? null : combos.map(c => codEnd(a.cod, a.est, c)); };
+    const prevG = () => { if (!$('#gPrev') || !areaDe($('#gArea').value) || !areaDe($('#gArea').value).est.length) return; const l = listaGer();
+      $('#gPrev').textContent = l === null ? 'Mais de 500 endereços: diminua as faixas.' : l.length ? l.length + ' endereços: ' + l[0] + ' … ' + l[l.length - 1] : 'Confira as faixas (início menor ou igual ao fim).'; };
+    $$('[data-gde],[data-gate]', el).forEach(x => { x.oninput = prevG; x.onchange = prevG; });
+    if ($('#gArea')) $('#gArea').onchange = e => { V.gerArea = e.target.value; V.gerAberto = true; renderCadastros(); };
     prevG();
     if ($('#gGerar')) $('#gGerar').onclick = async e => {
-      const dados = { area: $('#gArea').value, pIni: $('#gPi').value, pFim: $('#gPf').value, nIni: $('#gNi').value, nFim: $('#gNf').value, tipo: $('#gTipo').value, descricao: $('#gDesc').value.trim() };
-      if (!dados.area) { toast('Escolha a área.', 'erro'); return; }
-      const pI = num(dados.pIni), pF = num(dados.pFim), nI = num(dados.nIni), nF = num(dados.nFim);
-      if (!(pI >= 1 && pF >= pI && nI >= 1 && nF >= nI)) { toast('Confira as faixas: o início não pode ser maior que o fim.', 'erro'); return; }
-      const cods = []; for (let p = pI; p <= pF; p++) for (let n = nI; n <= nF; n++) cods.push(codEnd(dados.area, p, n));
-      const ja = cods.filter(c => C.mapaLoc[c]), novos = cods.filter(c => !C.mapaLoc[c]);
+      const a = areaDe($('#gArea').value);
+      if (!a) { toast('Escolha a área.', 'erro'); return; }
+      const l = listaGer();
+      if (l === null) { toast('No máximo 500 endereços por vez.', 'erro'); return; }
+      if (!l.length) { toast('Confira as faixas: o início não pode ser maior que o fim.', 'erro'); return; }
+      const ja = l.filter(c => C.mapaLoc[c]), novos = l.filter(c => !C.mapaLoc[c]);
       if (!novos.length) { toast('Todos esses endereços já existem.', 'erro'); return; }
       if (!confirmar('Serão criados ' + novos.length + ' endereços:\n' + novos.join(', ') + (ja.length ? '\n\nJá existem (não mudam): ' + ja.join(', ') : '') + '\n\nConfirma?')) return;
+      const dados = { area: a.cod, faixas: faixas(), tipo: $('#gTipo').value, descricao: $('#gDesc').value.trim() };
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
-      if (r) { V.area = dados.area; renderCadastros(); }
+      if (r) { V.area = a.cod; V.gerAberto = false; renderCadastros(); }
     };
     if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
+      const a = E ? null : areaDe($('#lcArea').value);
       const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), tipo: $('#lcTipo').value, ativo: $('#lcAtivo').checked }
-        : { novo: true, area: $('#lcArea').value, prateleira: $('#lcPrat').value, nivel: $('#lcNivel').value, tipo: $('#lcTipo').value, descricao: $('#lcDesc').value.trim() };
-      if (!E && !dados.area) { toast('Escolha a área.', 'erro'); return; }
+        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], tipo: $('#lcTipo').value, descricao: $('#lcDesc').value.trim() };
+      if (!E && !a) { toast('Escolha a área.', 'erro'); return; }
+      if (!E && dados.partes.some(x => !x)) { toast('Preencha ' + a.est.map(x => x.nome).join(', ') + '.', 'erro'); return; }
       if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
     };
     if ($('#lcRenomear')) $('#lcRenomear').onclick = async e => {
@@ -2627,7 +2674,7 @@
   function imprimirEtiquetasEnd(lista) {
     if (!lista.length) { toast('Nenhum endereço no filtro.', 'erro'); return; }
     imprimirEtiquetasTPC('Etiquetas de endereço', 'ENDEREÇO · ALMOXARIFADO', lista.map(l => ({ cod: l.cod,
-      desc: [l.area ? 'Área ' + l.area : '', l.prat !== '' ? 'Prateleira ' + l.prat : '', l.nivel !== '' ? 'Nível ' + l.nivel : '', l.desc].filter(Boolean).join(' · ') })),
+      desc: [l.area ? 'Área ' + l.area : '', posicaoTxt(l), l.desc].filter(Boolean).join(' · ') })),
       'Imprima em A4 (100%, sem ajustar à página) e cole na frente de cada nível, sempre na mesma posição.');
   }
 
