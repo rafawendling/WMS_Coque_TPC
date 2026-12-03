@@ -910,6 +910,7 @@
       '<div class="campo"><label>Família</label><select id="eFam"><option value="">Todas</option>' + C.familias.map(x => '<option' + (x.nome === f.fam ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>Situação</label><select id="eSit"><option value="">Todas</option><option value="baixo"' + (f.sit === 'baixo' ? ' selected' : '') + '>Repor + abaixo do mínimo</option>' + sits.map(s => '<option' + (s === f.sit ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
       '<button class="btn" id="eCsv" type="button">Exportar CSV</button>' +
+      '<button class="btn" id="eEtq" type="button">Etiquetas (' + linhas.length + ')</button>' +
       '</div>' +
       '<div class="linha-acoes"><span class="nota">' + linhas.length + ' itens · valor total ' + brl(tot) + ' · clique num item para ver o extrato (kardex)</span></div>' +
       '<div id="tEst">' + t.html + '</div>';
@@ -919,6 +920,7 @@
     $('#eLocal').onchange = e => { f.local = e.target.value; renderEstoque(); };
     $('#eSit').onchange = e => { f.sit = e.target.value; renderEstoque(); };
     $('#eCsv').onclick = () => csv('estoque', cols, t.todas);
+    $('#eEtq').onclick = () => { if (t.todas.length > 300) { toast('Filtre até 300 itens para gerar etiquetas.', 'erro'); return; } abrirEtiquetasMaterial([].concat.apply([], t.todas.map(m => linhasEtiqueta(m)))); };
     ligarTabela($('#tEst'), t);
   }
 
@@ -929,6 +931,7 @@
     const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão na aba MovArquivo da planilha).</p>' : '';
     const lotes = abertura + (it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
     abrirModal(it.cod + ' · ' + it.desc,
+      '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
       '<div class="kpis" style="margin-top:0">' +
       kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, it.local ? 'local padrão: ' + it.local : 'sem local padrão', it.sit === 'Zerado' ? 'alerta' : '') +
       kpi('Último custo', brl(it.cm), (it.uc > 0 ? (fmtD(it.ucData) || '') + (it.ucOrigem ? ' · ' + it.ucOrigem : '') : it.baseCusto) + ' · valor ' + brl(it.valor) + ' · médio ' + brl(it.cmMedio), '') +
@@ -940,6 +943,7 @@
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
       (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
       '</tbody></table></div>');
+    $('#kEtq').onclick = () => abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod);
   }
 
   // ------------------------------------------------------------------ MOVIMENTAÇÕES
@@ -1300,7 +1304,13 @@
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
     }
     const r = await gravar('movimentar', dados, botao, r => 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
-    if (r) { UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data }; if (UI.aba === tela) renderAba(tela); }
+    if (r) {
+      UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data }; if (UI.aba === tela) renderAba(tela);
+      if (t === 'Entrada') {
+        const linhas = dados.itens.map(i => { const m = C.mapa[i.codigo]; return m ? linhasEtiqueta(m, { lote: i.lote || '', validade: i.validade || '', entrada: dados.data, ca: i.ca || '', copias: Math.min(500, Math.max(1, Math.ceil(i.quantidade))) })[0] : null; }).filter(Boolean);
+        if (linhas.length) abrirEtiquetasMaterial(linhas, 'Etiquetas da entrada ' + (r.documento || ''));
+      }
+    }
   }
 
   async function verAssinatura(id) {
@@ -1670,6 +1680,115 @@
       '</div><script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
     w.document.close();
   }
+  // ------------------------------------------------------------------ ETIQUETA DE MATERIAL (8 × 5 cm · A4, rolo em PDF ou Zebra/ZPL)
+  const soNumCA = ca => String(ca || '').replace(/\D/g, '');
+  /** Linhas de etiqueta de um material: uma por lote (se controla validade e tem lotes) ou uma só. extra: { lote, validade, entrada, ca, copias } */
+  function linhasEtiqueta(it, extra) {
+    const base = { cod: it.cod, desc: it.desc, fam: it.fam, un: it.un, ca: soNumCA(it.caPadrao), local: it.local, val: it.val, lote: '', validade: '', entrada: '', copias: 1 };
+    if (extra) return [Object.assign(base, extra, { ca: soNumCA(extra.ca || it.caPadrao) })];
+    if (it.val && it.lotes.length) {
+      const m = {}; it.lotes.forEach(l => { const k = (l.lote || '') + '|' + l.validade; if (!m[k]) m[k] = Object.assign({}, base, { lote: l.lote || '', validade: l.validade }); });
+      return Object.keys(m).sort().map(k => m[k]);
+    }
+    return [base];
+  }
+  function abrirEtiquetasMaterial(linhas, titulo) {
+    if (!linhas.length) { toast('Nenhum material para etiquetar.', 'erro'); return; }
+    UI.etq = linhas;
+    abrirModal(titulo || 'Etiquetas de material', '<p class="nota">Etiqueta 8 × 5 cm com logo TPC, código, descrição, família, unidade, CA (EPI), lote/validade (quando controla) e QR Code com o código do material. Ajuste as cópias (0 = não imprime).</p>' +
+      '<div class="tab-wrap" style="max-height:46vh;overflow:auto"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">CA</th><th class="sem-ordem">Lote · validade</th><th class="sem-ordem num">Cópias</th></tr></thead><tbody>' +
+      linhas.map((l, i) => '<tr><td><strong>' + esc(l.cod) + '</strong> ' + esc(l.desc) + '</td><td>' + (l.ca ? 'CA ' + esc(l.ca) : '<span class="nota">—</span>') + '</td><td>' +
+        (l.lote || l.validade ? esc((l.lote || 's/ lote') + (l.validade ? ' · ' + fmtD(l.validade) : '')) : '<span class="nota">—</span>') + '</td>' +
+        '<td class="num"><input type="number" min="0" max="500" step="1" data-etqc="' + i + '" value="' + l.copias + '" style="width:80px"></td></tr>').join('') + '</tbody></table></div>' +
+      '<div class="rodape-form" style="flex-wrap:wrap"><button class="btn" type="button" data-etqf="a4">Impressora comum (A4, 10 por folha)</button>' +
+      '<button class="btn" type="button" data-etqf="rolo">Rolo 8 × 5 (PDF, 1 por página)</button><button class="btn prim" type="button" data-etqf="zpl">Zebra (arquivo ZPL)</button></div>' +
+      '<p class="nota">A4: imprima em 100% (sem ajustar à página). Rolo: escolha o papel 80 × 50 mm no driver da impressora. Zebra: o arquivo .zpl (203 dpi) é enviado direto à impressora (ex.: Zebra Setup Utilities → Enviar arquivo, ou cópia para a porta compartilhada).</p>');
+    $$('[data-etqf]').forEach(b => b.onclick = () => {
+      const lista = []; UI.etq.forEach((l, i) => { const n = Math.max(0, Math.min(500, Math.floor(num($('[data-etqc="' + i + '"]').value)))); if (n) lista.push(Object.assign({}, l, { copias: n })); });
+      if (!lista.length) { toast('Todas as cópias estão em 0.', 'erro'); return; }
+      if (b.dataset.etqf === 'zpl') baixarZPL(lista); else imprimirEtiquetaMaterialPDF(lista, b.dataset.etqf);
+    });
+  }
+  function rodapeEtiqueta(l) {
+    const p = [];
+    if (l.lote) p.push('<b>Lote</b> ' + esc(l.lote));
+    if (l.validade) p.push('<b>Validade</b> ' + esc(fmtD(l.validade)));
+    if (l.entrada) p.push('<b>Entrada</b> ' + esc(fmtD(l.entrada)));
+    if (!p.length && l.local) p.push('<b>Local padrão</b> ' + esc(l.local));
+    return p;
+  }
+  function imprimirEtiquetaMaterialPDF(lista, modo) {
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href, rolo = modo === 'rolo';
+    const uma = l => '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m"><div class="x">' +
+      '<div class="c">' + esc(l.cod) + '</div><div class="d">' + esc(l.desc) + '</div>' +
+      '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
+      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '</div>' +
+      '<div class="q">' + qrSVG(l.cod, '27mm') + '<div>' + esc(l.cod) + '</div></div></div>' +
+      (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
+    const todas = []; lista.forEach(l => { for (let i = 0; i < l.copias; i++) todas.push(uma(l)); });
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de material · TPC</title><style>' +
+      (rolo ? '@page{size:80mm 50mm;margin:0}' : '@page{size:A4;margin:8mm}') +
+      '*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#111}' +
+      '.g2{display:grid;grid-template-columns:repeat(2,80mm);gap:3mm 6mm;justify-content:center}' +
+      '.e{width:80mm;height:50mm;background:#fff;padding:2.2mm 2.8mm;display:flex;flex-direction:column;overflow:hidden;break-inside:avoid;' + (rolo ? 'break-after:page;' : 'border:.25mm dashed #999;') + '}' +
+      '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.6mm solid #0047bb;padding-bottom:1.2mm}.t img{height:4.6mm}.t span{font-size:6.5pt;font-weight:700;letter-spacing:.04em;color:#0047bb}' +
+      '.m{display:flex;gap:2mm;flex:1;padding-top:1.4mm;min-height:0}.x{flex:1;min-width:0}.c{font-size:17pt;font-weight:800;line-height:1.05}' +
+      '.d{font-size:8.5pt;font-weight:700;line-height:1.2;margin-top:.6mm;max-height:6.2mm;overflow:hidden}' +
+      '.g{display:grid;grid-template-columns:auto 1fr;column-gap:1.5mm;font-size:7pt;margin-top:1mm;line-height:1.3}.g b{font-weight:400;color:#555}.g span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.ca{display:inline-block;border:.4mm solid #111;border-radius:.8mm;padding:0 1.4mm;font-weight:800;font-size:9pt;margin-top:1.2mm}' +
+      '.q{text-align:center;font-size:7pt;font-weight:700}.q svg{display:block}' +
+      '.r{display:flex;gap:3mm;border-top:.25mm solid #999;padding-top:.8mm;font-size:7.5pt;white-space:nowrap}.r b{font-weight:400;color:#555}' +
+      'p.n{font-size:9pt;color:#626261;font-family:Arial}@media print{p.n{display:none}}</style></head><body><p class="n">' + todas.length + ' etiqueta(s) · ' +
+      (rolo ? 'rolo 80 × 50 mm: escolha esse tamanho de papel no driver da impressora.' : 'A4, 10 por folha: imprima em 100% (sem ajustar à página) e recorte na linha tracejada.') + '</p>' +
+      (rolo ? todas.join('') : '<div class="g2">' + todas.join('') + '</div>') +
+      '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
+  }
+  let LOGO_ZPL = null;
+  function logoZPL() {
+    if (LOGO_ZPL) return Promise.resolve(LOGO_ZPL);
+    return new Promise(res => {
+      const img = new Image();
+      img.onload = () => {
+        const W = 184, H = Math.round(img.height * W / img.width), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H); cx.drawImage(img, 0, 0, W, H);
+        const px = cx.getImageData(0, 0, W, H).data, bpr = Math.ceil(W / 8); let hex = '';
+        for (let y = 0; y < H; y++) for (let b = 0; b < bpr; b++) { let v = 0; for (let k = 0; k < 8; k++) { const x = b * 8 + k; if (x < W) { const i = (y * W + x) * 4; if ((px[i] + px[i + 1] + px[i + 2]) / 3 < 160) v |= 128 >> k; } } hex += v.toString(16).toUpperCase().padStart(2, '0'); }
+        LOGO_ZPL = '^GFA,' + bpr * H + ',' + bpr * H + ',' + bpr + ',' + hex + '^FS'; res(LOGO_ZPL);
+      };
+      img.onerror = () => res('');
+      img.src = new URL('assets/tpc-logo-azul.png', location.href).href;
+    });
+  }
+  /** ZPL 203 dpi, 80 × 50 mm (640 × 400 pontos). */
+  function zplEtiqueta(l, logo) {
+    const t = v => String(v == null ? '' : v).replace(/[\^~]/g, ' ');
+    const rod = []; if (l.lote) rod.push('Lote ' + l.lote); if (l.validade) rod.push('Validade ' + fmtD(l.validade)); if (l.entrada) rod.push('Entrada ' + fmtD(l.entrada));
+    if (!rod.length && l.local) rod.push('Local padrão ' + l.local);
+    return '^XA^CI28^PW640^LL400^LH0,0' +
+      (logo ? '^FO24,16' + logo : '^FO24,22^A0N,32,32^FDTPC^FS') +
+      '^FO300,24^A0N,22,20^FB316,1,0,R^FDIDENTIFICAÇÃO DE MATERIAL^FS^FO24,60^GB592,4,4^FS' +
+      '^FO24,76^A0N,52,44^FD' + t(l.cod) + '^FS' +
+      '^FO24,134^A0N,26,23^FB410,2,2,L^FD' + t(l.desc) + '^FS' +
+      '^FO24,196^A0N,22,21^FB410,1,0,L^FDFamília: ' + t(l.fam) + '^FS' +
+      '^FO24,222^A0N,22,21^FDUnidade: ' + t(l.un) + '^FS' +
+      (l.ca ? '^FO24,254^GB' + (40 + 17 * (3 + String(l.ca).length)) + ',40,3^FS^FO34,262^A0N,28,26^FDCA ' + t(l.ca) + '^FS' : '') +
+      '^FO452,66^BQN,2,7^FDMA,' + t(l.cod) + '^FS' +
+      '^FO440,252^A0N,22,22^FB176,1,0,C^FD' + t(l.cod) + '^FS' +
+      (rod.length ? '^FO24,322^GB592,2,2^FS^FO24,336^A0N,24,22^FB592,1,0,L^FD' + t(rod.join('   ')) + '^FS' : '') +
+      '^PQ' + l.copias + ',0,1,Y^XZ';
+  }
+  async function baixarZPL(lista) {
+    const logo = await logoZPL();
+    const txt = lista.map(l => zplEtiqueta(l, logo)).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([txt], { type: 'application/octet-stream' }));
+    a.download = 'etiquetas-material-' + hojeStr() + '.zpl'; document.body.appendChild(a); a.click(); a.remove();
+    toast(lista.reduce((s, l) => s + l.copias, 0) + ' etiqueta(s) no arquivo ZPL.', 'ok');
+  }
+
   function imprimirEtiquetas(lista) {
     if (!lista.length) { toast('Nenhuma unidade no filtro.', 'erro'); return; }
     imprimirEtiquetasTPC('Etiquetas de patrimônio', 'PATRIMÔNIO · ALMOXARIFADO', lista.map(u => ({ cod: u.pat, desc: u.desc })), 'Imprima em A4 (100%, sem ajustar à página) e cole na ferramenta.');
@@ -2341,7 +2460,7 @@
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '</div><p class="nota">O código é gerado pela família (ex.: FER-0001). A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
     if (sub === 'cas') {
       const usos = {};
@@ -2447,6 +2566,7 @@
     ligarTabela($('#tCad'), t);
     $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
     if (!editavel) return;
+    if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
       if (sub === 'materiais') {

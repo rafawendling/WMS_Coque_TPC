@@ -215,6 +215,13 @@ Administração → Configurações → **Requisição exige aprovação**.
 - **Endereços flexíveis por área** (como no SAP): a 1ª parte é sempre a área. Cada área define de 0 a 4 partes, cada uma com nome e quantidade de dígitos (ex.: Corredor 3 · Coluna 3 · Nível 3 → `ALM-001-002-003`). Números são completados com zeros; letras são aceitas até o tamanho da parte. Área sem partes = local especial (o código do local é o da área). O gerador em lote pede uma faixa "de/até" por parte (máx. 500 por vez) e mostra a prévia antes de criar. Na planilha: aba Areas, coluna **Estrutura** (`Corredor:3|Coluna:3|Nível:3`); aba Locais, colunas **Posição 1–4**. Endereços antigos (A-P-N) continuam válidos. **O código de um endereço não muda** (padrão WMS): para trocar, cadastre o endereço novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e inative o antigo. **O tipo do endereço vem sempre da área**: mudar o tipo da área muda o de todos os endereços dela. Se a planilha não tiver as colunas Estrutura/Posição (menu 1 não rodado), o sistema as cria na primeira gravação de área ou endereço.
 - **Painel → Ficha de EPI**: terceiro botão ao lado de "Visão geral" e "EPI durabilidade", para abrir a ficha de qualquer pessoa.
 
+## Etiqueta de material (dez/2026)
+
+Etiqueta 8 × 5 cm com logo TPC, código, descrição, família, unidade, selo "CA nnn" (quando o material tem CA), lote/validade/entrada (quando controla validade; senão, o local padrão) e QR Code com o código do material (lido por leitor 2D ou celular).
+- Onde: **Estoque → Etiquetas** (itens do filtro, uma por lote), **extrato do item → Imprimir etiqueta**, **Cadastros → Materiais → editar → Imprimir etiqueta** e automaticamente **após registrar uma entrada** (cópias = quantidade recebida, com lote, validade, data e CA da entrada).
+- Formatos: **impressora comum** (A4, 10 por folha, recortar), **rolo 8 × 5 em PDF** (1 por página; escolher papel 80 × 50 mm no driver) e **Zebra** (arquivo .zpl, 203 dpi, com o logo embutido).
+- O QR é gerado no próprio site (assets/qr.js, baseado no "QRCode for JavaScript" de Kazuhiko Arase, licença MIT).
+
 ## Ambiente de testes
 
 - Planilha de testes: **Almoxarifado TPC · TESTES**, uma cópia da planilha real, com **Config → Ambiente = Testes**. Nessa planilha:
