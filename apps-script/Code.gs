@@ -2206,7 +2206,10 @@ function renomearLocal_(d, eu) {
   const pp = para.split('-'), aNova = pp.length > 1 ? areaDe_(pp[0]) : null;
   if (aNova) {
     const est = estruturaDe_(aNova['Estrutura']);
-    if (est.length && pp.length - 1 === est.length) {
+    if (est.length && pp.length - 1 !== est.length)
+      erro_('A área ' + pp[0] + ' usa ' + est.map(function (e) { return e.nome; }).join('-') + ' (' + est.length + ' parte(s) depois da área). Ex.: ' +
+        [pp[0]].concat(est.map(function (e, i) { return String(i + 1).padStart(e.digitos, '0'); })).join('-') + '.');
+    if (est.length) {
       const m = montarEndereco_(pp[0], est, pp.slice(1));
       if (m.cod !== para) erro_('Pela estrutura da área ' + pp[0] + ', o código seria ' + m.cod + '.');
       campos['Área'] = pp[0]; campos['Prateleira'] = ''; campos['Nível'] = '';

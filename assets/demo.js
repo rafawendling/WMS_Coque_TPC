@@ -667,6 +667,8 @@
     const l = DB.locais.find(x => x['Código'] === de); if (!l) erro('Local não encontrado: ' + de);
     if (checar && DB.locais.some(x => x['Código'] === para)) erro('Já existe o local ' + para + '.');
     const pp = para.split('-'), aN = pp.length > 1 ? DB.areas.find(x => x['Área'] === pp[0]) : null, estN = estruturaDemo(aN);
+    if (checar && estN.length && pp.length - 1 !== estN.length) erro('A área ' + pp[0] + ' usa ' + estN.map(e => e.nome).join('-') + ' (' + estN.length + ' parte(s) depois da área). Ex.: ' + [pp[0]].concat(estN.map((e, i) => String(i + 1).padStart(e.dig, '0'))).join('-') + '.');
+    if (checar && estN.length) { const m = montarDemo(pp[0], estN, pp.slice(1)); if (m.cod !== para) erro('Pela estrutura da área ' + pp[0] + ', o código seria ' + m.cod + '.'); }
     Object.assign(l, { 'Código': para }, aN && estN.length === pp.length - 1 ? { 'Área': pp[0], 'Prateleira': '', 'Nível': '', 'Posição 1': pp[1] || '', 'Posição 2': pp[2] || '', 'Posição 3': pp[3] || '', 'Posição 4': pp[4] || '' } : {});
     DB.movimentacoes.forEach(m => { if (m['Local'] === de) m['Local'] = para; if (m['Local destino'] === de) m['Local destino'] = para; });
     DB.materiais.forEach(m => { if (m['Local'] === de) m['Local'] = para; });
