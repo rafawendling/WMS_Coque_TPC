@@ -1706,7 +1706,7 @@
     if (tipo === 'endereco') {
       const fs = l.cod.length <= 10 ? 15 : l.cod.length <= 13 ? 12.5 : l.cod.length <= 15 ? 11 : 9.5;
       return '<div class="e"><div class="x"><div class="t"><img src="' + logo + '" alt="TPC"><span>ENDEREÇO</span></div>' +
-        '<div class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</div><div class="p">' + esc(l.pos) + '</div><div class="a">' + esc(l.rod || '') + '</div></div>' +
+        '<div class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</div><div class="a"><b>Área</b> ' + esc(l.area) + '</div><div class="a"><b>Tipo</b> ' + esc(l.tipo) + '</div></div>' +
         '<div class="q">' + qrSVG(l.cod, '23mm') + '</div></div>';
     }
     const fs = l.cod.length <= 11 ? 11 : l.cod.length <= 14 ? 9 : 7.5;
@@ -1724,8 +1724,8 @@
       '.r{display:flex;gap:3mm;border-top:.25mm solid #999;padding-top:.8mm;font-size:7.5pt;white-space:nowrap}.r b{font-weight:400;color:#555}',
     endereco: '.e{padding:1.6mm 2mm;gap:1.5mm;align-items:center}.x{flex:1;min-width:0;height:100%;display:flex;flex-direction:column}' +
       '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #0047bb;padding-bottom:.8mm}.t img{height:3.4mm}.t span{font-size:5.5pt;font-weight:700;letter-spacing:.05em;color:#0047bb}' +
-      '.c{font-weight:800;margin-top:1.4mm;white-space:nowrap;line-height:1.1}.p{font-size:6.5pt;margin-top:.8mm;line-height:1.25;max-height:5.6mm;overflow:hidden}' +
-      '.a{font-size:6pt;color:#555;margin-top:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q svg{display:block}',
+      '.c{font-weight:800;margin:auto 0;white-space:nowrap;line-height:1.1}' +
+      '.a b{font-weight:400;color:#666}.a{font-size:7pt;color:#111;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q svg{display:block}',
     patrimonio: '.e{padding:1.2mm 1.6mm;gap:1.4mm;align-items:center}.q svg{display:block}.x{flex:1;min-width:0}' +
       '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.4mm solid #0047bb;padding-bottom:.6mm}.t img{height:2.6mm}.t span{font-size:4.8pt;font-weight:700;letter-spacing:.04em;color:#0047bb}' +
       '.c{font-weight:800;margin-top:.8mm;white-space:nowrap;line-height:1.1}.d{font-size:5.5pt;line-height:1.2;margin-top:.4mm;max-height:4.4mm;overflow:hidden}'
@@ -1779,9 +1779,8 @@
     if (tipo === 'endereco') {
       const h = l.cod.length <= 10 ? 44 : l.cod.length <= 13 ? 38 : l.cod.length <= 15 ? 32 : 26;
       return ini + (logo ? '^FO16,12' + logo : '^FO16,14^A0N,22,22^FDTPC^FS') + '^FO230,16^A0N,18,16^FB90,1,0,R^FDENDEREÇO^FS^FO16,42^GB304,3,3^FS' +
-        '^FO16,58^A0N,' + h + ',' + Math.round(h * .85) + '^FB304,1,0,L^FD' + zt(l.cod) + '^FS' +
-        '^FO16,' + (66 + h) + '^A0N,20,18^FB304,2,2,L^FD' + zt(l.pos) + '^FS' +
-        '^FO16,204^A0N,18,16^FB304,1,0,L^FD' + zt(l.rod || '') + '^FS' +
+        '^FO16,' + (110 - Math.round(h / 2)) + '^A0N,' + h + ',' + Math.round(h * .85) + '^FB304,1,0,L^FD' + zt(l.cod) + '^FS' +
+        '^FO16,180^A0N,22,20^FB304,1,0,L^FDÁrea ' + zt(l.area) + '^FS^FO16,206^A0N,22,20^FB304,1,0,L^FDTipo ' + zt(l.tipo) + '^FS' +
         '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
     }
     return ini + '^FO4,8^BQN,2,5^FDMA,' + zt(l.cod) + '^FS' + (logo ? '^FO150,10' + logo : '^FO150,12^A0N,18,18^FDTPC^FS') +
@@ -2795,7 +2794,7 @@
   }
   function imprimirEtiquetasEnd(lista) {
     abrirEtiquetas('endereco', lista.map(l => { const a = areaDe(l.area), pos = posicaoTxt(l), desc = l.desc || (a ? a.desc : '');
-      return { cod: l.cod, pos: pos || 'Local especial', rod: pos ? [l.area ? 'Área ' + l.area : '', desc].filter(Boolean).join(' · ') : desc, copias: 1 }; }), 'Etiquetas de endereço');
+      return { cod: l.cod, pos: pos || 'Local especial', area: l.area || '—', tipo: l.tipoLoc || 'Armazenagem', copias: 1 }; }), 'Etiquetas de endereço');
   }
 
 

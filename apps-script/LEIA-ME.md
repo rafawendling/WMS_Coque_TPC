@@ -220,7 +220,7 @@ Administração → Configurações → **Requisição exige aprovação**.
 Etiqueta 8 × 5 cm com logo TPC, código, descrição, família, unidade, selo "CA nnn" (quando o material tem CA), lote/validade/entrada (só quando controla validade) e QR Code com o código do material (lido por leitor 2D ou celular).
 - Onde: **Estoque → Etiquetas** (itens do filtro, uma por lote), **extrato do item → Imprimir etiqueta**, **Cadastros → Materiais → editar → Imprimir etiqueta** e automaticamente **após registrar uma entrada** (cópias = quantidade recebida, com lote, validade, data e CA da entrada).
 - Formatos: **impressora comum** (A4, 10 por folha, recortar), **rolo 8 × 5 em PDF** (1 por página; escolher papel 80 × 50 mm no driver) e **Zebra** (arquivo .zpl, 203 dpi, com o logo embutido).
-- **Endereço**: 6,3 × 3 cm (3 por linha no A4), com código, posição (ex.: Corredor 001 · Coluna 002 · Nível 003, ou "Local especial"), área/descrição e QR Code com o código do endereço. **Patrimônio** (ferramentas): 5 × 2 cm com QR Code do número de patrimônio e a descrição. Ambas também em rolo (PDF) e Zebra (ZPL). O código de barras Code 128 saiu: todas as etiquetas usam QR.
+- **Endereço**: 6,3 × 3 cm (3 por linha no A4), com código, área, tipo e QR Code com o código do endereço. **Patrimônio** (ferramentas): 5 × 2 cm com QR Code do número de patrimônio e a descrição. Ambas também em rolo (PDF) e Zebra (ZPL). O código de barras Code 128 saiu: todas as etiquetas usam QR.
 - O QR é gerado no próprio site (assets/qr.js, baseado no "QRCode for JavaScript" de Kazuhiko Arase, licença MIT).
 
 ## Ambiente de testes
