@@ -1780,11 +1780,11 @@
       const h = l.cod.length <= 10 ? 44 : l.cod.length <= 13 ? 38 : l.cod.length <= 15 ? 32 : 26;
       return ini + (logo ? '^FO16,12' + logo : '^FO16,14^A0N,22,22^FDTPC^FS') + '^FO230,16^A0N,18,16^FB90,1,0,R^FDENDEREÇO^FS^FO16,42^GB304,3,3^FS' +
         '^FO16,58^A0N,' + h + ',' + Math.round(h * .85) + '^FB304,1,0,L^FD' + zt(l.cod) + '^FS' +
-        '^FO16,' + (66 + h) + '^A0N,20,18^FB304,1,0,L^FD' + zt(l.pos) + '^FS' +
+        '^FO16,' + (66 + h) + '^A0N,20,18^FB304,2,2,L^FD' + zt(l.pos) + '^FS' +
         '^FO16,204^A0N,18,16^FB304,1,0,L^FD' + zt(l.rod || '') + '^FS' +
-        '^FO330,22^BQN,2,8^FDMA,' + zt(l.cod) + '^FS' + fim;
+        '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
     }
-    return ini + '^FO6,4^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + (logo ? '^FO150,10' + logo : '^FO150,12^A0N,18,18^FDTPC^FS') +
+    return ini + '^FO4,8^BQN,2,5^FDMA,' + zt(l.cod) + '^FS' + (logo ? '^FO150,10' + logo : '^FO150,12^A0N,18,18^FDTPC^FS') +
       '^FO300,14^A0N,15,13^FB88,1,0,R^FDPATRIMÔNIO^FS^FO150,34^GB238,2,2^FS' +
       '^FO150,46^A0N,' + (l.cod.length <= 11 ? 36 : 28) + ',' + (l.cod.length <= 11 ? 30 : 24) + '^FB238,1,0,L^FD' + zt(l.cod) + '^FS' +
       '^FO150,92^A0N,18,16^FB238,3,0,L^FD' + zt(l.desc || '') + '^FS' + fim;
