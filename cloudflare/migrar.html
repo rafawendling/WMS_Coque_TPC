@@ -25,6 +25,7 @@
     <label>Usuário administrador da planilha</label><input id="usuario" autocomplete="username">
     <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
     <p class="nota" style="margin-top:10px">Se este banco já tiver dados, entre antes no sistema novo como Administrador (neste mesmo navegador).</p>
+    <label style="font-weight:400;display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="ciente" style="width:auto"> Entendo que os dados deste banco serão apagados e substituídos pelos da planilha.</label>
     <div class="rodape-form"><button class="btn prim" id="ir" type="button">Copiar dados</button></div>
   </div>
   <div class="painel oculto" id="prog"><h3>Andamento</h3><div id="msg"></div><table id="tab"></table></div>
@@ -36,15 +37,17 @@
   const teste = (window.ALMOX_CONFIG || {}).teste;
   if (teste) $('#origem').value = 'https://script.google.com/macros/s/AKfycbz6C9Es5UhdIpGO7TrqT-OYxmSAYFfW316aBV7nQC59zM9JquryKyCKqDoHOILkWBUq6g/exec';
   const post = d => fetch('/api/migrar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(d) }).then(r => r.json());
+  const alertaMsg = t => { $('#prog').classList.remove('oculto'); $('#msg').innerHTML = '<span class="erro">' + t + '</span>'; };
   const linha = (aba, txt, cls) => { let tr = document.getElementById('l_' + aba); if (!tr) { tr = document.createElement('tr'); tr.id = 'l_' + aba; tr.innerHTML = '<td>' + aba + '</td><td class="n"></td>'; $('#tab').appendChild(tr); } tr.lastChild.textContent = txt; tr.lastChild.className = 'n ' + (cls || ''); };
   $('#ir').onclick = async () => {
+    if (!$('#ciente').checked) { alertaMsg('Marque a caixa de confirmação antes de copiar.'); return; }
     const b = $('#ir'); b.disabled = true;
     $('#prog').classList.remove('oculto'); $('#tab').innerHTML = ''; $('#msg').textContent = 'Entrando na planilha…';
     try {
       const tokenNovo = localStorage.getItem('almox_token' + (teste ? '_teste' : '')) || '';
       const lg = await post({ passo: 'login', origem: $('#origem').value.trim(), usuario: $('#usuario').value.trim(), senha: $('#senha').value, tokenNovo });
       if (!lg.ok) throw new Error(lg.erro);
-      if (!confirm('Apagar os dados deste banco e copiar tudo da planilha?')) throw new Error('Cancelado.');
+
       $('#msg').textContent = 'Limpando o banco…';
       const lp = await post({ passo: 'limpar', id: lg.id }); if (!lp.ok) throw new Error(lp.erro);
       for (const aba of lg.abas) {
