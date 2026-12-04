@@ -286,3 +286,37 @@ nav.abas button { padding-left: 4.5px; padding-right: 4.5px; }
 .perf-esp { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 16px; }
 .perf-rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
 @media (max-width: 800px) { .perf-grade { grid-template-columns: 1fr; } }
+
+/* ---------- Sino de avisos ---------- */
+.sino-wrap { position: relative; display: inline-flex; margin-right: 4px; }
+.sino { position: relative; width: 36px; height: 34px; border: 1px solid rgba(255,255,255,.8); background: rgba(255,255,255,.12); color: #fff; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.sino:hover { background: rgba(255,255,255,.25); }
+.sino-n { position: absolute; top: -8px; right: -9px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: #b3261e; color: #fff; font-size: 11px; font-weight: 800; line-height: 19px; text-align: center; border: 2px solid var(--blue-2728); }
+.sino-pop { position: absolute; right: 0; top: calc(100% + 8px); width: 360px; max-width: 92vw; background: #fff; color: var(--ink-900); border: 1px solid #c9d3e6; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); z-index: 60; text-align: left; overflow: hidden; }
+.sino-cab { display: flex; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #e6ebf3; color: var(--blue-2728); font-size: 13.5px; }
+.sino-cab span { color: var(--gray-500); }
+.sino-item { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid #eef1f6; background: #fff; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.sino-item:last-child { border-bottom: 0; }
+.sino-item:hover { background: var(--wave); }
+.sino-item .ic { flex: none; width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.sino-item .tx { flex: 1; min-width: 0; }
+.sino-item b { display: block; font-size: 13px; }
+.sino-item small { display: block; color: var(--gray-500); font-size: 12px; margin-top: 2px; }
+.sino-item .go { color: var(--blue-2728); font-weight: 700; font-size: 12px; white-space: nowrap; align-self: center; }
+.sino-vazio { margin: 0; padding: 16px 14px; color: var(--gray-500); font-size: 13px; }
+.ic.vermelho { background: #fbebeb; } .ic.amarelo { background: #fff1c7; } .ic.azul { background: #e7f1fb; }
+
+/* ---------- Alertas de estoque (Painel) ---------- */
+.alertas-tit { margin: 22px 0 8px; color: var(--blue-2728); font-size: 15px; }
+.alertas-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.alerta-card { background: #fff; border: 1px solid #d7dfee; border-left: 5px solid; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+.alerta-card[data-ir] { cursor: pointer; }
+.alerta-card[data-ir]:hover { border-color: var(--blue-2728); border-left-color: inherit; box-shadow: 0 2px 8px rgba(0,71,187,.12); }
+.alerta-card .n { font-size: 26px; font-weight: 800; line-height: 1.1; }
+.alerta-card .l { font-weight: 700; font-size: 13px; }
+.alerta-card .d { color: var(--gray-500); font-size: 12px; }
+.alerta-card .v { color: var(--blue-2728); font-weight: 700; font-size: 12px; margin-top: 4px; }
+.alerta-card.vermelho { border-left-color: #b3261e; } .alerta-card.vermelho .n { color: #b3261e; }
+.alerta-card.amarelo { border-left-color: #d79b00; } .alerta-card.amarelo .n { color: #8a6200; }
+.alerta-card.azul { border-left-color: var(--blue-2728); } .alerta-card.azul .n { color: var(--blue-2728); }
+.topo { position: relative; z-index: 30; overflow: visible; }

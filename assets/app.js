@@ -266,6 +266,8 @@
     const diasParado = num(cfg['Dias sem saída para item parado']) || 90;
     const janela = num(cfg['Janela do consumo médio (dias)']) || 90;
     const alertaVal = num(cfg['Alerta de validade (dias)']) || 30;
+    const alertaCA = num(cfg['CA de EPI: avisar vencimento com antecedência (dias)']) || 30;
+    const alertaTroca = num(cfg['Troca de EPI: avisar com antecedência (dias)']) || 15;
     const prazoPad = num(cfg['Prazo de reposição padrão (dias)']) || 15;
     const hoje = hojeStr();
     const iniJanela = somaDias(hoje, -janela);
@@ -468,7 +470,7 @@
         sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
     }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
     const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
-    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -617,12 +619,8 @@
       kpi('Itens ativos', qtd(mats.length), C.familias.filter(f => f.ativo).length + ' famílias', '', 'estoque') +
       kpi('Valor em estoque', brlCurto(valorEst), 'pelo último custo', '') +
       kpi('Consumo', brlCurto(consF), rotF.toLowerCase() + ' · saídas − devoluções', '', 'movimentacoes') +
-      kpi('Repor / abaixo do mínimo', qtd(abaixo.length), 'itens com saldo baixo', abaixo.length ? 'atencao' : '', 'estoque:baixo') +
-      kpi('Zerados', qtd(zerados.length), 'itens sem saldo', zerados.length ? 'alerta' : '', 'estoque:Zerado') +
-      kpi('Validade', qtd(lotes.length), 'lotes vencidos ou vencendo em ' + C.alertaVal + ' dias', lotes.length ? 'alerta' : '') +
-      kpi('Itens parados', qtd(parados.length), 'sem saída há mais de ' + C.diasParado + ' dias', '', 'estoque:Parado') +
       kpi('Acuracidade', ultInv ? qtd(ultInv.acur) + '%' : '—', ultInv ? 'último inventário · ' + fmtD(ultInv.data) : 'nenhum inventário ainda', ultInv && ultInv.acur < 95 ? 'atencao' : '', pode('inventario') ? 'inventario' : '') +
-      '</div>' +
+      '</div>' + quadroAlertas(fam, { abaixo, zerados, parados, lotes }) +
       '<div class="grade g2">' +
       '<div class="painel"><h3>Consumo mensal (R$)</h3>' +
       (serie.some(s => s.v) ? '<div class="colunas">' + serie.map(s => '<div class="coluna' + (s.ym === C.hoje.slice(0, 7) ? ' atual' : '') + '" data-dica="' + esc(rotMes(s.ym) + ': ' + brl(s.v)) + '"><span class="v">' + brlCurto(s.v) + '</span><span class="enche" style="height:' + (s.v / maxS * 100) + '%"></span></div>').join('') +
@@ -643,8 +641,11 @@
     if ($('#pDe')) { $('#pDe').onchange = e => { P.de = e.target.value; renderPainel(); }; $('#pAte').onchange = e => { P.ate = e.target.value; renderPainel(); }; }
     $('#pFam').onchange = e => { UI.famPainel = e.target.value; renderPainel(); };
     ligarTabela($('#tRepor'), tRepor); ligarTabela($('#tLotes'), tLotes); ligarTabela($('#tParados'), tParados);
-    $$('.kpi[data-ir]', el).forEach(k => k.onclick = () => {
+    $$('.kpi[data-ir], .alerta-card[data-ir]', el).forEach(k => k.onclick = () => {
       const [aba, filtro] = k.dataset.ir.split(':');
+      if (aba === 'lotes') { $('#tLotes').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      if (aba === 'painel') { UI.painelModo = filtro; renderPainel(); window.scrollTo(0, 0); return; }
+      if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
       if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = UI.famPainel; }
       if (aba === 'movimentacoes') { UI.mov.preset = P.preset; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = 'Saída'; UI.mov.fam = UI.famPainel; }
       irPara(aba);
@@ -742,8 +743,8 @@
     // troca prevista (próximos 15 dias) pela mediana do tipo
     const ativos = new Set(C.pessoas.filter(p => p.ativo).map(p => p.nome));
     const prev = A.ultimas.filter(u => ativos.has(u.pessoa) && filtroF(u) && medFam[u.fam]).map(u => Object.assign({ prevista: somaDias(u.data, Math.round(medFam[u.fam] * u.q)) }, u))
-      .filter(u => u.prevista <= somaDias(C.hoje, 15)).sort((a, b) => a.prevista.localeCompare(b.prevista));
-    const casAlerta = C.cas.filter(c => c.ativo && c.validade && dias(C.hoje, c.validade) <= C.alertaVal);
+      .filter(u => u.prevista <= somaDias(C.hoje, C.alertaTroca)).sort((a, b) => a.prevista.localeCompare(b.prevista));
+    const casAlerta = C.cas.filter(c => c.ativo && c.validade && dias(C.hoje, c.validade) <= C.alertaCA);
     const casSemVal = C.cas.filter(c => c.ativo && !c.validade).length;
 
     const tFam = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Tipo de EPI</th><th class="sem-ordem num">Unid. entregues</th><th class="sem-ordem num">Pessoas</th><th class="sem-ordem num">Intervalos</th><th class="sem-ordem num">Durabilidade mediana</th><th class="sem-ordem num">Média</th><th class="sem-ordem num">Mín.–máx.</th><th class="sem-ordem">CAs</th></tr></thead><tbody>' +
@@ -802,7 +803,7 @@
       tFam +
       '<div class="grade g2" style="margin-top:24px">' +
       '<div><h2 class="secao">Por função</h2><div id="tEpiFun">' + tFun.html + '</div></div>' +
-      '<div><h2 class="secao">Troca prevista · próximos 15 dias</h2><p class="nota">Última entrega + durabilidade mediana do tipo. Ajuda a separar o material com antecedência.</p><div id="tEpiPrev">' + tPrev.html + '</div></div>' +
+      '<div><h2 class="secao">Troca prevista · próximos ' + C.alertaTroca + ' dias</h2><p class="nota">Última entrega + durabilidade mediana do tipo. Ajuda a separar o material com antecedência.</p><div id="tEpiPrev">' + tPrev.html + '</div></div>' +
       '</div>' +
       '<h2 class="secao" style="margin-top:28px">Consumo por pessoa</h2><p class="nota">Custo de reposição = entregas fora do kit de admissão, por 30 dias de contrato no período. "Acima da função" = mais de 1,5× a média da mesma função.</p><div id="tEpiPes">' + tPes.html + '</div>' +
       (casAlerta.length ? '<h2 class="secao" style="margin-top:28px">CAs vencidos ou vencendo</h2>' + '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">CA</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Fabricante</th><th class="sem-ordem">Validade</th></tr></thead><tbody>' + casAlerta.map(c => '<tr><td><strong>' + esc(c.ca) + '</strong></td><td>' + esc(c.tipo) + '</td><td>' + esc(c.fab) + '</td><td>' + seloSit(c.validade < C.hoje ? 'Vencido' : 'Vencendo') + ' ' + fmtD(c.validade) + '</td></tr>').join('') + '</tbody></table></div>' : '');
@@ -863,6 +864,70 @@
     };
   }
 
+  /** Trocas de EPI previstas (última entrega + durabilidade mediana do tipo × quantidade), para pessoas ativas. */
+  function trocasPrevistas(diasAntes) {
+    const A = analiseEPI(), porFam = {};
+    A.intervalos.filter(i => i.valido).forEach(i => { (porFam[i.fam] = porFam[i.fam] || []).push(i.porUnid); });
+    const ativos = new Set(C.pessoas.filter(p => p.ativo).map(p => p.nome)), lim = somaDias(C.hoje, diasAntes);
+    return A.ultimas.filter(u => ativos.has(u.pessoa) && porFam[u.fam]).map(u => Object.assign({ prevista: somaDias(u.data, Math.round(mediana(porFam[u.fam]) * u.q)) }, u))
+      .filter(u => u.prevista <= lim).sort((a, b) => a.prevista.localeCompare(b.prevista));
+  }
+  function casVencendo() { return C.cas.filter(c => c.ativo && c.validade && dias(C.hoje, c.validade) <= C.alertaCA).sort((a, b) => a.validade.localeCompare(b.validade)); }
+  /** Quadro "Alertas de estoque" do painel: cada card some quando é zero. */
+  function quadroAlertas(fam, x) {
+    const cas = fam ? [] : casVencendo(), trocas = fam ? [] : trocasPrevistas(C.alertaTroca);
+    const casVenc = cas.filter(c => c.validade < C.hoje).length;
+    const card = (n, cls, rot, det, ir, acao) => n ? '<div class="alerta-card ' + cls + '"' + (ir ? ' data-ir="' + ir + '"' : '') + '><span class="n">' + qtd(n) + '</span><span class="l">' + esc(rot) + '</span><span class="d">' + esc(det) + '</span>' + (ir ? '<span class="v">' + esc(acao) + ' →</span>' : '') + '</div>' : '';
+    const cards = card(x.zerados.length, 'vermelho', 'Zerados', 'itens sem saldo', 'estoque:Zerado', 'Ver itens') +
+      card(x.abaixo.length, 'amarelo', 'Repor / abaixo do mínimo', 'no ponto de reposição', 'estoque:baixo', 'Ver itens') +
+      card(x.lotes.length, x.lotes.some(l => l.dias < 0) ? 'vermelho' : 'amarelo', 'Lotes vencendo', 'vencidos ou em ' + C.alertaVal + ' dias', 'lotes', 'Ver lotes') +
+      card(cas.length, casVenc ? 'vermelho' : 'amarelo', casVenc ? 'CA de EPI vencido' : 'CA de EPI vencendo', cas.slice(0, 2).map(c => 'CA ' + c.ca + ' · ' + fmtD(c.validade)).join(' · ') + (cas.length > 2 ? '…' : ''), verMod('cad_materiais') ? 'cadastros:cas' : '', 'Ver CAs') +
+      card(trocas.length, 'azul', 'Troca de EPI prevista', 'próximos ' + C.alertaTroca + ' dias, pela durabilidade', 'painel:epi', 'Ver pessoas') +
+      card(x.parados.length, 'azul', 'Itens parados', 'sem saída há ' + C.diasParado + '+ dias', 'estoque:Parado', 'Ver itens');
+    return '<h3 class="alertas-tit">Alertas de estoque</h3>' + (cards ? '<div class="alertas-grade">' + cards + '</div>' : '<p class="nota">Nenhum alerta de estoque' + (fam ? ' nesta família' : '') + '.</p>');
+  }
+  // ------------------------------------------------------------------ SINO: o que precisa da ação de cada perfil
+  function avisos() {
+    const L = [];
+    const atr = verMod('ferramentas') ? C.emprestimos.filter(e => e.atraso > 0).sort((a, b) => b.atraso - a.atraso) : [];
+    if (atr.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: atr.length + (atr.length > 1 ? ' ferramentas com devolução atrasada' : ' ferramenta com devolução atrasada'),
+      det: atr.slice(0, 2).map(e => (e.pat || e.cod) + ' · ' + e.pessoa + ' · ' + e.atraso + (e.atraso > 1 ? ' dias' : ' dia')).join(' — ') + (atr.length > 2 ? '…' : ''), ir: 'ferramentas', acao: 'Ver' });
+    if (exigeAprovacao()) {
+      const pend = pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
+      if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
+      const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
+      if (apr.length) L.push({ cls: 'azul', ic: 'pacote', tit: apr.length + (apr.length > 1 ? ' solicitações aprovadas para atender' : ' solicitação aprovada para atender'), det: apr.slice(0, 2).map(x => x.num + ' · ' + (x.pessoa || x.solicitante)).join(' — '), ir: 'requisicao', acao: 'Atender' });
+    }
+    const inv = (st, ok) => ok ? C.invAbertos.filter(i => st.includes(i.status)) : [];
+    const cont = inv(['Em contagem', 'Recontagem'], pode('contar'));
+    if (cont.length) L.push({ cls: 'azul', ic: 'inv', tit: cont.length + (cont.length > 1 ? ' inventários para contar' : ' inventário para contar'), det: cont.map(i => i.id + ' · ' + (i.status === 'Recontagem' ? '2ª contagem' : '1ª contagem')).join(' — '), ir: 'inventario', acao: 'Contar' });
+    const aj = inv(['Ajuste de diferenças'], pode('inventario'));
+    if (aj.length) L.push({ cls: 'amarelo', ic: 'inv', tit: aj.length + (aj.length > 1 ? ' inventários com diferenças para justificar' : ' inventário com diferenças para justificar'), det: aj.map(i => i.id).join(' — '), ir: 'inventario', acao: 'Ajustar' });
+    const ap = inv(['Aguardando aprovação'], pode('aprovarInventario'));
+    if (ap.length) L.push({ cls: 'amarelo', ic: 'inv', tit: ap.length + (ap.length > 1 ? ' inventários aguardando aprovação' : ' inventário aguardando aprovação'), det: ap.map(i => i.id).join(' — '), ir: 'inventario', acao: 'Analisar' });
+    if (pode('fechar')) {
+      const fech = C.fechamentos.filter(f => f.status === 'Fechado').sort((a, b) => a.comp.localeCompare(b.comp)), ult = fech[fech.length - 1];
+      if (ult) { const comp = proxComp(ult.comp), p = periodoDe(comp); if (p.fim < C.hoje) L.push({ cls: 'amarelo', ic: 'fech', tit: 'Período ' + comp.slice(5) + '/' + comp.slice(0, 4) + ' terminou e não foi fechado', det: 'de ' + fmtD(p.ini) + ' a ' + fmtD(p.fim), ir: 'fechamento', acao: 'Fechar' }); }
+    }
+    return L;
+  }
+  const ICONES_AVISO = { ferr: '🔧', aprov: '✔', pacote: '📦', inv: '📋', fech: '📅' };
+  function htmlSino() {
+    const L = avisos();
+    return '<span class="sino-wrap"><button type="button" class="sino" id="btnSino" aria-label="Avisos (' + L.length + ')" title="Avisos">' +
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>' +
+      (L.length ? '<span class="sino-n">' + L.length + '</span>' : '') + '</button>' +
+      '<div class="sino-pop oculto" id="sinoPop"><div class="sino-cab"><strong>Precisa da sua ação</strong><span>' + L.length + '</span></div>' +
+      (L.length ? L.map((a, i) => '<button type="button" class="sino-item" data-aviso="' + i + '"><span class="ic ' + a.cls + '">' + ICONES_AVISO[a.ic] + '</span><span class="tx"><b>' + esc(a.tit) + '</b><small>' + esc(a.det) + '</small></span><span class="go">' + esc(a.acao) + ' →</span></button>').join('')
+        : '<p class="sino-vazio">Nada pendente para você. 👍</p>') + '</div></span>';
+  }
+  function ligarSino() {
+    const L = avisos(), b = $('#btnSino'), pop = $('#sinoPop');
+    if (!b) return;
+    b.onclick = e => { e.stopPropagation(); pop.classList.toggle('oculto'); };
+    $$('[data-aviso]', pop).forEach(x => x.onclick = () => { const a = L[+x.dataset.aviso]; pop.classList.add('oculto'); if (a.ir === 'ferramentas') UI.ferr.vista = 'abertos'; irPara(a.ir); });
+  }
+  document.addEventListener('click', e => { const p = $('#sinoPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.sino-wrap')) p.classList.add('oculto'); });
   function kpi(rot, val, det, cls, ir) {
     return '<div class="kpi ' + (cls || '') + '"' + (ir ? ' data-ir="' + ir + '" title="Ver detalhes"' : '') + '><div class="rot">' + esc(rot) + '</div><div class="val">' + esc(val) + '</div><div class="det">' + esc(det) + '</div></div>';
   }
@@ -2980,6 +3045,8 @@
         ['Janela do consumo médio (dias)', 'number', 'Base do consumo médio, da cobertura e do ponto de reposição'],
         ['Dias sem saída para item parado', 'number', 'Acima disso, item com saldo aparece como parado'],
         ['Alerta de validade (dias)', 'number', 'Lotes que vencem dentro deste prazo entram no alerta'],
+        ['CA de EPI: avisar vencimento com antecedência (dias)', 'number', 'CAs ativos que vencem dentro deste prazo aparecem nos alertas do Painel'],
+        ['Troca de EPI: avisar com antecedência (dias)', 'number', 'Pessoas com troca prevista (última entrega + durabilidade do tipo) dentro deste prazo aparecem nos alertas do Painel'],
         ['Requisição exige aprovação', 'simnao', 'Sim = a requisição (S01) vira solicitação: alguém pede, o aprovador aprova e o almoxarifado atende. Não = o almoxarifado lança direto.'],
         ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
         ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
@@ -3094,14 +3161,10 @@
     $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === UI.aba));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
     $$('nav.abas .grupo-nav').forEach(g => { const bs = $$('nav.abas button[data-grupo="' + g.dataset.grupo + '"]'); g.classList.toggle('oculto', !bs.some(b => !b.classList.contains('oculto'))); });
-    const nPend = exigeAprovacao() ? C.solicitacoes.filter(s => (s.status === 'Pendente' && pode('aprovar')) || (s.status === 'Aprovada' && pode('saida'))).length : 0;
-    const nAtr = C.emprestimos.filter(e => e.atraso > 0).length;
-    const bReq = $('nav.abas button[data-aba="requisicao"]'), bFer = $('nav.abas button[data-aba="ferramentas"]');
-    if (bReq) bReq.innerHTML = 'Requisição' + (nPend ? ' <span class="badge">' + nPend + '</span>' : '');
-    if (bFer) bFer.innerHTML = 'Ferramentas' + (nAtr ? ' <span class="badge">' + nAtr + '</span>' : '');
-    $('#usuarioTopo').innerHTML = '<span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span>' +
+    $('#usuarioTopo').innerHTML = htmlSino() + '<span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span>' +
       '<button class="btn peq" type="button" id="btnSenha">Trocar senha</button><button class="btn peq" type="button" id="btnSair">Sair</button>';
     $('#btnAtualizar').classList.remove('oculto');
+    ligarSino();
     $('#btnSenha').onclick = () => trocarSenha(false);
     $('#btnSair').onclick = sair;
   }

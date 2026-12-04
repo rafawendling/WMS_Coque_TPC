@@ -215,6 +215,12 @@ Administração → Configurações → **Requisição exige aprovação**.
 - **Endereços flexíveis por área** (como no SAP): a 1ª parte é sempre a área. Cada área define de 0 a 4 partes, cada uma com nome e quantidade de dígitos (ex.: Corredor 3 · Coluna 3 · Nível 3 → `ALM-001-002-003`). Números são completados com zeros; letras são aceitas até o tamanho da parte. Área sem partes = local especial (o código do local é o da área). O gerador em lote pede uma faixa "de/até" por parte (máx. 500 por vez) e mostra a prévia antes de criar. Na planilha: aba Areas, coluna **Estrutura** (`Corredor:3|Coluna:3|Nível:3`); aba Locais, colunas **Posição 1–4**. Endereços antigos (A-P-N) continuam válidos. **O código de um endereço não muda** (padrão WMS): para trocar, cadastre o endereço novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e inative o antigo. **O tipo do endereço vem sempre da área**: mudar o tipo da área muda o de todos os endereços dela. Se a planilha não tiver as colunas Estrutura/Posição (menu 1 não rodado), o sistema as cria na primeira gravação de área ou endereço.
 - **Painel → Ficha de EPI**: terceiro botão ao lado de "Visão geral" e "EPI durabilidade", para abrir a ficha de qualquer pessoa.
 
+## Sino de avisos e alertas de estoque (dez/2026)
+
+- **Sino no topo** (ao lado do nome): número vermelho com o que precisa da ação do usuário, conforme o perfil — ferramentas com devolução atrasada, solicitações para aprovar ou atender, inventário para contar, justificar ou aprovar, e período terminado e não fechado (quem fecha). Cada aviso leva à tela certa. Os números vermelhos saíram do menu.
+- **Painel → Alertas de estoque**: cards de zerados, repor/abaixo do mínimo, lotes vencendo, CA de EPI vencido/vencendo, troca de EPI prevista e itens parados (cada card some quando é zero e leva à lista). Os indicadores do topo do Painel ficaram só com números (itens, valor, consumo, acuracidade).
+- Novos parâmetros em Configurações: **CA de EPI: avisar vencimento com antecedência (dias)** (padrão 30) e **Troca de EPI: avisar com antecedência (dias)** (padrão 15).
+
 ## Perfis de acesso configuráveis (dez/2026)
 
 - **Admin. → Perfis de acesso**: crie, duplique, renomeie e exclua perfis. Para cada módulo (tela) escolha **Sem acesso**, **Leitura** ou **Gravação**; mais as permissões especiais: ver custos e valores (R$), aprovar solicitações, aprovar ajuste de inventário, estornar, fechar/reabrir período e liberar empréstimo com atraso.

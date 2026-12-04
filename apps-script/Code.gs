@@ -419,6 +419,8 @@ const CONFIG_PADRAO = [
   ['Dias sem saída para item parado', 90, 'Item com saldo e sem saída há mais dias que isto aparece como parado'],
   ['Janela do consumo médio (dias)', 90, 'Dias usados para calcular o consumo médio diário, a cobertura e o ponto de reposição'],
   ['Alerta de validade (dias)', 30, 'Lotes que vencem dentro deste prazo aparecem no alerta'],
+  ['CA de EPI: avisar vencimento com antecedência (dias)', 30, 'CAs ativos que vencem dentro deste prazo aparecem nos alertas do Painel'],
+  ['Troca de EPI: avisar com antecedência (dias)', 15, 'Troca prevista (última entrega + durabilidade do tipo) dentro deste prazo aparece nos alertas do Painel'],
   ['Prazo de reposição padrão (dias)', 15, 'Usado quando o material não tem prazo próprio'],
   ['Endereço do site', '', 'Link do site no GitHub Pages (aparece no e-mail)'],
   ['Requisição exige aprovação', 'Não', 'Sim = a requisição de material (S01) vira solicitação, precisa ser aprovada e depois atendida pelo almoxarifado'],
