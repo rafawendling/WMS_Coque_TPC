@@ -320,3 +320,18 @@ nav.abas button { padding-left: 4.5px; padding-right: 4.5px; }
 .alerta-card.amarelo { border-left-color: #d79b00; } .alerta-card.amarelo .n { color: #8a6200; }
 .alerta-card.azul { border-left-color: var(--blue-2728); } .alerta-card.azul .n { color: var(--blue-2728); }
 .topo { position: relative; z-index: 30; overflow: visible; }
+
+/* ---------- Ambiente de testes: faixa verde marca-texto e azul trocado por vermelho #C00000 ---------- */
+html.teste { --blue-2728: #c00000; --blue-7455: #9b1c1c; --blue-292: #e57373; --wave: #fdf2f2; }
+html.teste .aviso-teste { background: #7cff4f; color: #0b3d00; letter-spacing: .14em; font-weight: 800; border-bottom: 2px solid #3fbf1f; }
+html.teste .aviso-teste.perigo { background: #b3261e; color: #fff; letter-spacing: .02em; border-bottom: 0; }
+html.teste body { background-image:
+    repeating-linear-gradient(112deg, transparent 0 46px, rgba(192, 0, 0, .12) 46px 48px, transparent 48px 236px, rgba(192, 0, 0, .12) 236px 238px, transparent 238px 380px),
+    repeating-linear-gradient(112deg, transparent 0 70px, rgba(192, 0, 0, .035) 70px 190px, transparent 190px 380px) !important; }
+html.teste .btn.prim:hover { background: #9a0000 !important; }
+html.teste .selo.maximo, html.teste .selo.parado { border-color: #f0cfcf !important; }
+html.teste .selo.t-devolucao { color: #8f1d1d !important; }
+html.teste nav.abas .grupo-nav { color: #7a0000 !important; }
+html.teste .perf-tab tr.perf-g td { background: #f8eeee !important; }
+html.teste .ic.azul { background: #fdecec !important; }
+html.teste .alerta-card[data-ir]:hover { box-shadow: 0 2px 8px rgba(192, 0, 0,.12) !important; }

@@ -6,6 +6,7 @@
   // ambiente de testes: endereço do site com ?teste usa a planilha de testes (apiUrlTeste em config.js)
   // na Cloudflare (CFG.nuvem) o servidor é o próprio site (/api) e o ambiente vem da configuração publicada
   const TESTE = CFG.nuvem ? !!CFG.teste : /(^|[?&])teste(=|&|$)/.test(location.search.slice(1));
+  if (TESTE) document.documentElement.classList.add('teste'); // faixa verde e cores vermelhas no ambiente de testes
   const API_URL = CFG.nuvem ? (CFG.apiUrl || '/api') : TESTE ? (CFG.apiUrlTeste || '') : (CFG.apiUrl || '');
   const DEMO = !API_URL && !TESTE;
   const CHAVE_TOKEN = 'almox_token' + (TESTE ? '_teste' : '');
