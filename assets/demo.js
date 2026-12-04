@@ -11,7 +11,7 @@
   const MOV = {
     E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'], E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'],
     E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'], E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
-    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'saida', 'EP'],
+    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
     T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'], A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'],
     A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'], H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'],
@@ -52,15 +52,45 @@
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
-  const PERFIS = {
-    'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga', 'emprestar', 'liberarAtraso', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config', 'contar', 'aprovarInventario', 'fechar'],
-    'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas'],
-    'Inventário': ['consultar', 'inventario', 'contar', 'ajuste', 'transferir', 'descartar'],
-    'Contador': ['contar'],
-    'Aprovador': ['consultar', 'solicitar', 'aprovar'],
-    'Solicitante': ['consultar', 'solicitar'],
-    'Consulta': ['consultar']
+  // Perfis configuráveis (mesma regra do Code.gs): módulo → 0 sem acesso, 1 leitura, 2 gravação; mais permissões especiais
+  const MODULOS = [
+    ['painel', 'Consultar', 'Painel', ['consultar'], [], 'L'], ['estoque', 'Consultar', 'Estoque', ['consultar'], [], 'L'], ['movimentacoes', 'Consultar', 'Movimentações', ['consultar'], [], 'L'],
+    ['entradas', 'Lançar', 'Entradas', ['consultar'], ['entrada', 'devolucao'], 'LG'], ['requisicao', 'Lançar', 'Requisição (atender / lançar S01)', ['consultar'], ['saida'], 'LG'],
+    ['solicitacoes', 'Lançar', 'Solicitação de material', ['consultar'], ['solicitar'], 'LG'], ['epi', 'Lançar', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
+    ['descarte', 'Lançar', 'Descarte', ['consultar'], ['descartar'], 'LG'], ['transferencia', 'Lançar', 'Transferência', ['consultar'], ['transferir'], 'LG'],
+    ['ferramentas', 'Lançar', 'Ferramentas (empréstimo)', ['consultar'], ['emprestar'], 'LG'], ['inventario', 'Lançar', 'Inventário (abrir e ajustar)', ['consultar'], ['inventario', 'ajuste'], 'LG'],
+    ['contagem', 'Lançar', 'Inventário (contagem cega)', [], ['contar'], 'G'],
+    ['cad_materiais', 'Gestão', 'Cadastro · Materiais e CAs', ['consultar'], ['materiais'], 'LG'], ['cad_locais', 'Gestão', 'Cadastro · Endereços e áreas', ['consultar'], ['locais'], 'LG'],
+    ['cad_pessoas', 'Gestão', 'Cadastro · Pessoas', ['consultar'], ['pessoas'], 'LG'], ['cad_cc', 'Gestão', 'Cadastro · Centros de custo', ['consultar'], ['destinos'], 'LG'],
+    ['cad_familias', 'Gestão', 'Cadastro · Famílias', ['consultar'], ['familias'], 'LG'], ['fechamento', 'Gestão', 'Fechamento', ['consultar'], [], 'L'],
+    ['alertas', 'Gestão', 'Alertas por e-mail', [], ['alertas'], 'LG'], ['usuarios', 'Gestão', 'Usuários e perfis', [], ['usuarios'], 'LG'],
+    ['config', 'Gestão', 'Configurações', [], ['config', 'historico', 'carga'], 'LG'], ['importacao', 'Gestão', 'Importação de lançamentos', [], ['importar'], 'G']
+  ];
+  const ESPECIAIS = [['verCustos', 'Ver custos e valores (R$)'], ['aprovar', 'Aprovar solicitações'], ['aprovarInventario', 'Aprovar ajuste de inventário'],
+    ['estornar', 'Estornar lançamentos'], ['fechar', 'Fechar e reabrir período'], ['liberarAtraso', 'Liberar empréstimo com atraso']];
+  const PERFIS_LEGADO = {
+    'Entrada e saída': ['consultar', 'entrada', 'saida', 'epi', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas', 'importar'],
+    'Inventário': ['consultar', 'inventario', 'contar', 'ajuste', 'transferir', 'descartar'], 'Contador': ['contar'],
+    'Aprovador': ['consultar', 'solicitar', 'aprovar'], 'Solicitante': ['consultar', 'solicitar'], 'Consulta': ['consultar']
   };
+  function permsDaDef(def) {
+    const p = {};
+    MODULOS.forEach(m => { const n = def.modulos[m[0]] || 0; if (n >= 1) { p['ver:' + m[0]] = 1; m[3].forEach(x => { p[x] = 1; }); } if (n >= 2) m[4].forEach(x => { p[x] = 1; }); });
+    def.especiais.forEach(e => { p[e] = 1; });
+    return Object.keys(p);
+  }
+  function defAdmin() { const mods = {}; MODULOS.forEach(m => { mods[m[0]] = m[5].includes('G') ? 2 : 1; }); return { perfil: 'Administrador', descricao: 'Acesso total (fixo)', modulos: mods, especiais: ESPECIAIS.map(e => e[0]), fixo: true }; }
+  function defDoLegado(nome, perms) {
+    const mods = {};
+    MODULOS.forEach(m => { mods[m[0]] = m[4].length && m[4].every(x => perms.includes(x)) ? 2 : m[3].length && m[3].every(x => perms.includes(x)) && m[1] !== 'Lançar' ? 1 : 0; });
+    return { perfil: nome, descricao: '', modulos: mods, especiais: ESPECIAIS.map(e => e[0]).filter(e => e === 'verCustos' ? perms.includes('consultar') : perms.includes(e)) };
+  }
+  const perfisDef = () => [defAdmin()].concat(DB.perfisDef);
+  const defPerfil = n => perfisDef().find(p => p.perfil === n) || null;
+  const PERM_ADMIN = () => permsDaDef(defAdmin());
+  const RE_CUSTO = /custo|valor|preço|\(r\$\)/i, RE_CUSTO_OK = /centro de custo/i;
+  const semCustos = l => (l || []).map(r => { const o = {}; Object.keys(r).forEach(k => { if (!RE_CUSTO.test(k) || RE_CUSTO_OK.test(k)) o[k] = r[k]; }); return o; });
+  const catalogo = () => ({ modulos: MODULOS.map(m => ({ chave: m[0], grupo: m[1], nome: m[2], niveis: m[5] })), especiais: ESPECIAIS.map(e => ({ chave: e[0], nome: e[1] })) });
   const sessoes = {};
 
   function estado() {
@@ -414,7 +444,31 @@
     },
     assinaturas(d) { const out = {}; DB.assinaturas.filter(a => (d.ids || []).includes(a.ID)).forEach(a => { out[a.ID] = a; }); return { ok: true, assinaturas: out }; },
     salvarPessoa(d) { d.nome = String(d.nome || '').trim().toUpperCase(); d.funcao = String(d.funcao || '').trim().toUpperCase(); upsert(DB.pessoas, 'Nome', d.nome, { 'Nome': d.nome, 'Matrícula': d.matricula, 'Função': d.funcao, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true }; },
+    salvarPerfil(d, eu) {
+      const nome = String(d.perfil || '').trim(), orig = String(d.original || '').trim();
+      if (!nome || nome.length > 40) erro('Informe o nome do perfil (até 40 caracteres).');
+      if (nome.toLowerCase() === 'administrador' || orig === 'Administrador') erro('O perfil Administrador é fixo e não pode ser alterado.');
+      if ((!orig || orig !== nome) && perfisDef().some(p => p.perfil.toLowerCase() === nome.toLowerCase())) erro('Já existe o perfil ' + nome + '.');
+      const mods = {};
+      MODULOS.forEach(m => { let n = Math.max(0, Math.min(2, parseInt((d.modulos || {})[m[0]], 10) || 0)); if (n === 1 && !m[5].includes('L')) n = 2; if (n === 2 && !m[5].includes('G')) n = 1; mods[m[0]] = n; });
+      if (!MODULOS.some(m => mods[m[0]] > 0)) erro('Marque pelo menos um módulo com acesso.');
+      const def = { perfil: nome, descricao: String(d.descricao || '').trim(), modulos: mods, especiais: (d.especiais || []).filter(e => ESPECIAIS.some(x => x[0] === e)) };
+      if (orig) {
+        const i = DB.perfisDef.findIndex(p => p.perfil === orig); if (i < 0) erro('Perfil não encontrado: ' + orig);
+        DB.perfisDef[i] = def; if (orig !== nome) DB.usuarios.forEach(u => { if (u['Perfil'] === orig) u['Perfil'] = nome; });
+      } else DB.perfisDef.push(def);
+      return { ok: true, perfil: nome };
+    },
+    excluirPerfil(d) {
+      const nome = String(d.perfil || '').trim();
+      if (nome === 'Administrador') erro('O perfil Administrador é fixo.');
+      const us = DB.usuarios.filter(u => u['Perfil'] === nome);
+      if (us.length) erro('O perfil ' + nome + ' tem ' + us.length + ' usuário(s): ' + us.map(u => u['Usuário']).join(', ') + '. Troque o perfil deles antes.');
+      DB.perfisDef = DB.perfisDef.filter(p => p.perfil !== nome);
+      return { ok: true };
+    },
     salvarUsuario(d, eu) {
+      if (!defPerfil(d.perfil)) erro('Perfil inválido.');
       const login = String(d.usuario || '').toLowerCase();
       if (!/^[a-z0-9._-]{3,30}$/.test(login)) erro('Login inválido: use de 3 a 30 letras minúsculas, números, ponto, hífen ou sublinhado.');
       const atual = DB.usuarios.find(u => u['Usuário'] === login);
@@ -620,7 +674,7 @@
       return { ok: true, competencia: d.competencia };
     },
     arquivar() { erro('No modo demonstração o arquivamento não grava nada. Na planilha real, as movimentações vão para a aba MovArquivo.'); },
-    fechamento(d) { return { ok: true, competencia: d.competencia, saldo: DB.fechSaldo.filter(x => x['Competência'] === d.competencia), consumo: DB.fechCons.filter(x => x['Competência'] === d.competencia) }; },
+    fechamento(d, eu) { const f = l => { const x = l.filter(r => r['Competência'] === d.competencia); return eu && !eu.permissoes.includes('verCustos') ? semCustos(x) : x; }; return { ok: true, competencia: d.competencia, saldo: f(DB.fechSaldo), consumo: f(DB.fechCons) }; },
     salvarFamilia(d) {
       if (!/^[A-Z]{2,4}$/.test(d.prefixo)) erro('Prefixo deve ter de 2 a 4 letras.');
       upsert(DB.familias, 'Família', d.familia, { 'Família': d.familia, 'Prefixo': d.prefixo, 'Ativo': d.ativo ? 'Sim' : 'Não' }); return { ok: true };
@@ -643,7 +697,7 @@
   }
   function ajustarInv(inv, eu) {
     const linhas = DB.inventarioItens.filter(r => r['Inventário'] === inv['ID'] && Number(r['Diferença']));
-    const adm = { nome: eu.nome, permissoes: PERFIS['Administrador'] };
+    const adm = { nome: eu.nome, permissoes: PERM_ADMIN() };
     ['A01', 'A02'].forEach(c => {
       const itens = linhas.filter(r => c === 'A01' ? r['Diferença'] > 0 : r['Diferença'] < 0).map(r => ({ codigo: r['Código'], quantidade: Math.abs(r['Diferença']), local: r['Local'] }));
       if (itens.length) movimentar({ mov: c, documento: inv['ID'].replace(/^I/, 'IV-'), data: inv['Data'], justificativa: 'Inventário ' + inv['ID'] + ' · ' + linhas.map(r => r['Código'] + ': ' + r['Justificativa']).join('; '), inventario: inv['ID'], itens }, adm, true);
@@ -681,13 +735,13 @@
   }
 
   function hojeIso() { const d = new Date(); return ds(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':00'; }
-  function perfilDe(u) { return { usuario: u['Usuário'], nome: u['Nome'], perfil: u['Perfil'], permissoes: PERFIS[u['Perfil']], trocarSenha: u['Trocar senha'] === 'Sim' }; }
+  function perfilDe(u) { const d = defPerfil(u['Perfil']); return { usuario: u['Usuário'], nome: u['Nome'], perfil: u['Perfil'], permissoes: d ? permsDaDef(d) : [], modulos: d ? d.modulos : {}, trocarSenha: u['Trocar senha'] === 'Sim' }; }
 
   function gerar() {
     const hoje = ds(new Date());
     const ini = addD(hoje, -155);
     DB = {
-      ok: true, geradoEm: hoje + 'T08:00:00',
+      ok: true, geradoEm: hoje + 'T08:00:00', perfisDef: Object.keys(PERFIS_LEGADO).map(n => defDoLegado(n, PERFIS_LEGADO[n])),
       config: { 'Nome da operação': 'TPC · REFAP — Almoxarifado (demonstração)', 'Dias sem saída para item parado': 90, 'Janela do consumo médio (dias)': 90, 'Alerta de validade (dias)': 30, 'Prazo de reposição padrão (dias)': 15, 'Endereço do site': '',
         'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim',
         'Tipo de fechamento': 'Período de medição', 'Dia de início do período de medição': 26, 'Inventário: aprovar ajustes acima de (R$)': 0, 'Inventário rotativo: dias entre contagens A/B/C': '30/90/180', 'Meses mantidos no site': 12 },
@@ -834,7 +888,7 @@
     DB.solicitacoes.forEach(x => { if (x['Retirar por']) x['Retirar por'] = String(x['Retirar por']).toUpperCase(); });
     // inventário de acessórios de limpeza há ~40 dias: abrir → 1ª contagem → 2ª → aprovação
     const dInv = addD(hoje, -40);
-    const adm = { nome: 'Carlos Almeida', permissoes: PERFIS['Administrador'] };
+    const adm = { nome: 'Carlos Almeida', permissoes: PERM_ADMIN() };
     const iv = API.abrirInventario({ data: dInv, tipo: 'Geral', familia: 'Acessórios de limpeza', observacao: 'Inventário mensal' }, { nome: 'Marcos Vieira' });
     const lin = DB.inventarioItens.filter(r => r['Inventário'] === iv.id);
     const cont = r => ({ codigo: r['Código'], local: r['Local'], contado: r['Código'] === 'ALI-0003' ? Math.max(r['Saldo no sistema'] - 3, 0) : r['Saldo no sistema'], justificativa: 'Panos descartados por contaminação com óleo sem registro de saída' });
@@ -849,7 +903,7 @@
 
   const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', justificarInventario: 'inventario', decidirInventario: 'aprovarInventario',
     salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', arquivar: 'config', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
-    salvarUsuario: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
+    salvarUsuario: 'usuarios', salvarPerfil: 'usuarios', excluirPerfil: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
     solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
 
   function salvarSessoes() { try { sessionStorage.setItem('almox_demo_sess', JSON.stringify(sessoes)); } catch (e) { /* sem armazenamento */ } }
@@ -878,7 +932,7 @@
         if (acao === 'dados' && !eu.permissoes.includes('consultar')) {
           if (!eu.permissoes.includes('contar')) return { ok: false, erro: 'Seu perfil não tem permissão para esta ação.' };
           const ab = DB.inventarios.filter(i => INV_ABERTO.includes(i['Status'])), ids = ab.map(i => i['ID']);
-          return { ok: true, geradoEm: hojeIso(), eu, config: DB.config, perfis: Object.keys(PERFIS).map(p => ({ perfil: p, permissoes: PERFIS[p] })), familias: DB.familias,
+          return { ok: true, geradoEm: hojeIso(), eu, config: DB.config, perfis: [], catalogoPerfis: catalogo(), familias: DB.familias,
             materiais: DB.materiais.map(m => ({ 'Código': m['Código'], 'Descrição': m['Descrição'], 'Família': m['Família'], 'Unidade': m['Unidade'], 'Local': m['Local'], 'Ativo': m['Ativo'] })),
             locais: DB.locais, areas: DB.areas, pessoas: [], destinos: [], cas: [], movimentacoes: [], inventarios: JSON.parse(JSON.stringify(ab)),
             inventarioItens: DB.inventarioItens.filter(r => ids.includes(r['Inventário'])).map(r => ({ 'Inventário': r['Inventário'], 'Código': r['Código'], 'Material': r['Material'], 'Local': r['Local'], 'Contagem 1': r['Contagem 1'], 'Contagem 2': r['Contagem 2'],
@@ -890,9 +944,12 @@
           c.destinos = DB.ccs.map(x => ({ 'Código': x['Código'], 'Destino': x['Centro de custo'], 'Tipo': x['Tipo'], 'Ativo': x['Ativo'] }));
           delete c.ccs; delete c.fechSaldo; delete c.fechCons;
           c.geradoEm = hojeIso(); c.eu = eu;
-          c.perfis = Object.keys(PERFIS).map(p => ({ perfil: p, permissoes: PERFIS[p] }));
-          c.usuarios = eu.permissoes.includes('usuarios') ? DB.usuarios.map(x => ({ usuario: x['Usuário'], nome: x['Nome'], email: x['E-mail'], perfil: x['Perfil'], ativo: x['Ativo'] === 'Sim', trocarSenha: x['Trocar senha'] === 'Sim', ultimoAcesso: x['Último acesso'] })) : [];
-          c.destinatarios = eu.permissoes.includes('alertas') ? c.destinatarios : [];
+          c.perfis = perfisDef().map(p => ({ perfil: p.perfil, descricao: p.descricao, modulos: p.modulos, especiais: p.especiais, fixo: !!p.fixo, permissoes: permsDaDef(p),
+            usuarios: eu.permissoes.includes('ver:usuarios') ? DB.usuarios.filter(x => x['Perfil'] === p.perfil).length : 0 }));
+          c.catalogoPerfis = catalogo(); delete c.perfisDef;
+          if (!eu.permissoes.includes('verCustos')) ['materiais', 'movimentacoes', 'inventarios', 'inventarioItens', 'cas', 'fechamentos', 'saldoBase'].forEach(k => { if (c[k]) c[k] = semCustos(c[k]); });
+          c.usuarios = eu.permissoes.includes('ver:usuarios') ? DB.usuarios.map(x => ({ usuario: x['Usuário'], nome: x['Nome'], email: x['E-mail'], perfil: x['Perfil'], ativo: x['Ativo'] === 'Sim', trocarSenha: x['Trocar senha'] === 'Sim', ultimoAcesso: x['Último acesso'] })) : [];
+          c.destinatarios = eu.permissoes.includes('ver:alertas') ? c.destinatarios : [];
           delete c.assinaturas;
           c.solicitacoes = ['solicitar', 'aprovar', 'saida'].some(p => eu.permissoes.includes(p)) ? c.solicitacoes : [];
           return c;

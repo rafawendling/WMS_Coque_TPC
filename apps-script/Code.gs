@@ -34,6 +34,7 @@ const ABA = {
   SALDO: 'Saldo',
   CARGA: 'CargaInicial',
   USUARIOS: 'Usuarios',
+  PERFIS: 'Perfis',
   DEST_EMAIL: 'AlertasEmail',
   LOCAIS: 'Locais',
   SALDO_LOCAL: 'SaldoPorLocal',
@@ -122,7 +123,7 @@ const MOV = {
   E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
   E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
   S01: ['Requisição de material', 'Saída', 'saida', 'RQ'],
-  S02: ['Entrega de EPI', 'Saída', 'saida', 'EP'],
+  S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
   D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'],
   D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
   T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
@@ -233,20 +234,182 @@ function atualizarUnidade_(patrimonio, campos, eu) {
 }
 
 // ---------------------------------------------------------------------------
-// Perfis de acesso (altere aqui se quiser outra combinação)
+// Perfis de acesso: cadastrados na aba Perfis (tela Admin. → Perfis).
+// Cada perfil dá, por módulo (tela), Sem acesso / Leitura / Gravação, mais permissões especiais.
+// O Administrador é fixo: tem tudo e não pode ser alterado (ninguém fica trancado fora).
 // ---------------------------------------------------------------------------
-const PERFIS = {
-  'Administrador': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'ajuste', 'estornar', 'inventario', 'historico', 'carga',
-    'emprestar', 'liberarAtraso', 'solicitar', 'aprovar', 'materiais', 'locais', 'pessoas', 'destinos', 'familias', 'usuarios', 'alertas', 'config',
-    'contar', 'aprovarInventario', 'fechar'],
-  'Entrada e saída': ['consultar', 'entrada', 'saida', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas'],
+// [chave, grupo, nome (= título da coluna na aba Perfis), permissões de leitura, permissões de gravação, níveis possíveis]
+const MODULOS = [
+  ['painel', 'Consultar', 'Painel', ['consultar'], [], 'L'],
+  ['estoque', 'Consultar', 'Estoque', ['consultar'], [], 'L'],
+  ['movimentacoes', 'Consultar', 'Movimentações', ['consultar'], [], 'L'],
+  ['entradas', 'Lançar', 'Entradas', ['consultar'], ['entrada', 'devolucao'], 'LG'],
+  ['requisicao', 'Lançar', 'Requisição (atender / lançar S01)', ['consultar'], ['saida'], 'LG'],
+  ['solicitacoes', 'Lançar', 'Solicitação de material', ['consultar'], ['solicitar'], 'LG'],
+  ['epi', 'Lançar', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
+  ['descarte', 'Lançar', 'Descarte', ['consultar'], ['descartar'], 'LG'],
+  ['transferencia', 'Lançar', 'Transferência', ['consultar'], ['transferir'], 'LG'],
+  ['ferramentas', 'Lançar', 'Ferramentas (empréstimo)', ['consultar'], ['emprestar'], 'LG'],
+  ['inventario', 'Lançar', 'Inventário (abrir e ajustar)', ['consultar'], ['inventario', 'ajuste'], 'LG'],
+  ['contagem', 'Lançar', 'Inventário (contagem cega)', [], ['contar'], 'G'],
+  ['cad_materiais', 'Gestão', 'Cadastro · Materiais e CAs', ['consultar'], ['materiais'], 'LG'],
+  ['cad_locais', 'Gestão', 'Cadastro · Endereços e áreas', ['consultar'], ['locais'], 'LG'],
+  ['cad_pessoas', 'Gestão', 'Cadastro · Pessoas', ['consultar'], ['pessoas'], 'LG'],
+  ['cad_cc', 'Gestão', 'Cadastro · Centros de custo', ['consultar'], ['destinos'], 'LG'],
+  ['cad_familias', 'Gestão', 'Cadastro · Famílias', ['consultar'], ['familias'], 'LG'],
+  ['fechamento', 'Gestão', 'Fechamento', ['consultar'], [], 'L'],
+  ['alertas', 'Gestão', 'Alertas por e-mail', [], ['alertas'], 'LG'],
+  ['usuarios', 'Gestão', 'Usuários e perfis', [], ['usuarios'], 'LG'],
+  ['config', 'Gestão', 'Configurações', [], ['config', 'historico', 'carga'], 'LG'],
+  ['importacao', 'Gestão', 'Importação de lançamentos', [], ['importar'], 'G']
+];
+const ESPECIAIS = [
+  ['verCustos', 'Ver custos e valores (R$)'],
+  ['aprovar', 'Aprovar solicitações'],
+  ['aprovarInventario', 'Aprovar ajuste de inventário'],
+  ['estornar', 'Estornar lançamentos'],
+  ['fechar', 'Fechar e reabrir período'],
+  ['liberarAtraso', 'Liberar empréstimo com atraso']
+];
+const ADMIN = 'Administrador';
+// Perfis da versão anterior: só para criar a aba Perfis na primeira vez
+const PERFIS_LEGADO = {
+  'Entrada e saída': ['consultar', 'entrada', 'saida', 'epi', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas', 'importar'],
   'Inventário': ['consultar', 'inventario', 'contar', 'ajuste', 'transferir', 'descartar'],
-  // Contador: só digita a contagem cega (não vê saldo, movimentações nem valores)
   'Contador': ['contar'],
   'Aprovador': ['consultar', 'solicitar', 'aprovar'],
   'Solicitante': ['consultar', 'solicitar'],
   'Consulta': ['consultar']
 };
+const NIVEL_TXT = ['', 'Leitura', 'Gravação'];
+function cabPerfis_() {
+  return ['Perfil', 'Descrição'].concat(MODULOS.map(function (m) { return m[2]; }), ESPECIAIS.map(function (e) { return e[1]; }), ['Alterado em', 'Alterado por']);
+}
+/** definição { modulos: {chave: 0|1|2}, especiais: [chaves] } → lista de permissões que o servidor confere */
+function permsDaDef_(def) {
+  const p = {};
+  MODULOS.forEach(function (m) {
+    const n = (def.modulos || {})[m[0]] || 0;
+    if (n >= 1) { p['ver:' + m[0]] = 1; m[3].forEach(function (x) { p[x] = 1; }); }
+    if (n >= 2) m[4].forEach(function (x) { p[x] = 1; });
+  });
+  (def.especiais || []).forEach(function (e) { p[e] = 1; });
+  return Object.keys(p);
+}
+function defAdmin_() {
+  const mods = {}; MODULOS.forEach(function (m) { mods[m[0]] = m[5].indexOf('G') >= 0 ? 2 : 1; });
+  return { perfil: ADMIN, descricao: 'Acesso total (fixo)', modulos: mods, especiais: ESPECIAIS.map(function (e) { return e[0]; }), fixo: true };
+}
+function defDoLegado_(nome, perms) {
+  const tem = function (x) { return perms.indexOf(x) >= 0; }, mods = {};
+  MODULOS.forEach(function (m) {
+    if (m[4].length && m[4].every(tem)) mods[m[0]] = 2;
+    else if (m[3].length && m[3].every(tem) && m[1] !== 'Lançar') mods[m[0]] = 1;
+    else mods[m[0]] = 0;
+  });
+  const esp = ESPECIAIS.map(function (e) { return e[0]; }).filter(function (e) { return e === 'verCustos' ? tem('consultar') : tem(e); });
+  return { perfil: nome, descricao: '', modulos: mods, especiais: esp };
+}
+let PERFIS_CACHE_ = null;
+/** Todos os perfis (Administrador primeiro). Sem a aba Perfis (menu 1 não rodado), usa os da versão anterior. */
+function perfisDef_() {
+  if (PERFIS_CACHE_) return PERFIS_CACHE_;
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.PERFIS);
+  let lista;
+  if (!sh || sh.getLastRow() < 2) lista = Object.keys(PERFIS_LEGADO).map(function (n) { return defDoLegado_(n, PERFIS_LEGADO[n]); });
+  else lista = ler_(ABA.PERFIS).filter(function (r) { return String(r['Perfil']).trim() && String(r['Perfil']).trim() !== ADMIN; }).map(function (r) {
+    const mods = {};
+    MODULOS.forEach(function (m) { const v = String(r[m[2]] || '').trim().toLowerCase(); mods[m[0]] = v.indexOf('grav') === 0 ? 2 : v.indexOf('leit') === 0 ? 1 : 0; });
+    return { perfil: String(r['Perfil']).trim(), descricao: String(r['Descrição'] || ''), modulos: mods,
+      especiais: ESPECIAIS.filter(function (e) { return sim_(r[e[1]]); }).map(function (e) { return e[0]; }) };
+  });
+  PERFIS_CACHE_ = [defAdmin_()].concat(lista);
+  return PERFIS_CACHE_;
+}
+function defPerfil_(nome) { return perfisDef_().filter(function (p) { return p.perfil === nome; })[0] || null; }
+function permsDe_(nome) { const d = defPerfil_(nome); return d ? permsDaDef_(d) : []; }
+function migrarPerfis_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(ABA.PERFIS);
+  if (!sh) sh = ss.insertSheet(ABA.PERFIS);
+  const cab = cabPerfis_();
+  if (sh.getLastRow() < 1) sh.getRange(1, 1, 1, cab.length).setValues([cab]);
+  garantirColunas_(ABA.PERFIS);
+  sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setBackground('#0047BB').setFontColor('#FFFFFF').setWrap(true);
+  sh.setFrozenRows(1); sh.setFrozenColumns(1);
+  if (sh.getLastRow() < 2) {
+    PERFIS_CACHE_ = null;
+    Object.keys(PERFIS_LEGADO).forEach(function (n) { gravarPerfil_(defDoLegado_(n, PERFIS_LEGADO[n]), 'Migração'); });
+  }
+  PERFIS_CACHE_ = null;
+}
+function gravarPerfil_(def, quem) {
+  const reg = { 'Perfil': def.perfil, 'Descrição': def.descricao || '', 'Alterado em': new Date(), 'Alterado por': quem || '' };
+  MODULOS.forEach(function (m) { reg[m[2]] = NIVEL_TXT[def.modulos[m[0]] || 0]; });
+  ESPECIAIS.forEach(function (e) { reg[e[1]] = def.especiais.indexOf(e[0]) >= 0 ? 'Sim' : ''; });
+  const l = linhaDe_(ABA.PERFIS, def.perfil);
+  if (l) l.gravar(reg); else anexar_(ABA.PERFIS, [reg]);
+  PERFIS_CACHE_ = null;
+}
+/** dados: { perfil, original (edição; vazio = novo), descricao, modulos: {chave: 0|1|2}, especiais: [chaves] } */
+function salvarPerfil_(d, eu) {
+  migrarPerfis_();
+  const nome = String(d.perfil || '').trim(), orig = String(d.original || '').trim();
+  if (!nome || nome.length > 40) erro_('Informe o nome do perfil (até 40 caracteres).');
+  if (nome.toLowerCase() === ADMIN.toLowerCase() || orig === ADMIN) erro_('O perfil Administrador é fixo e não pode ser alterado.');
+  const existentes = perfisDef_();
+  if ((!orig || orig !== nome) && existentes.some(function (p) { return p.perfil.toLowerCase() === nome.toLowerCase(); })) erro_('Já existe o perfil ' + nome + '.');
+  const mods = {};
+  MODULOS.forEach(function (m) {
+    let n = Math.max(0, Math.min(2, parseInt((d.modulos || {})[m[0]], 10) || 0));
+    if (n === 1 && m[5].indexOf('L') < 0) n = 2;
+    if (n === 2 && m[5].indexOf('G') < 0) n = 1;
+    mods[m[0]] = n;
+  });
+  const esp = (d.especiais || []).filter(function (e) { return ESPECIAIS.some(function (x) { return x[0] === e; }); });
+  if (!MODULOS.some(function (m) { return mods[m[0]] > 0; })) erro_('Marque pelo menos um módulo com acesso.');
+  const def = { perfil: nome, descricao: String(d.descricao || '').trim(), modulos: mods, especiais: esp };
+  if (orig && orig !== nome) {
+    const l = linhaDe_(ABA.PERFIS, orig);
+    if (!l) erro_('Perfil não encontrado: ' + orig);
+    l.gravar({ 'Perfil': nome });
+    // os usuários do perfil acompanham o novo nome
+    const shU = SpreadsheetApp.getActive().getSheetByName(ABA.USUARIOS), vU = shU.getDataRange().getValues(), cP = vU[0].indexOf('Perfil');
+    for (let i = 1; i < vU.length; i++) if (String(vU[i][cP]).trim() === orig) shU.getRange(i + 1, cP + 1).setValue(nome);
+  }
+  gravarPerfil_(def, eu ? eu.nome : '');
+  return { ok: true, perfil: nome };
+}
+/** dados: { perfil } — só sem usuários vinculados. */
+function excluirPerfil_(d) {
+  const nome = String(d.perfil || '').trim();
+  if (nome === ADMIN) erro_('O perfil Administrador é fixo.');
+  const us = ler_(ABA.USUARIOS).filter(function (u) { return String(u['Perfil']).trim() === nome; });
+  if (us.length) erro_('O perfil ' + nome + ' tem ' + us.length + ' usuário(s): ' + us.map(function (u) { return u['Usuário']; }).join(', ') + '. Troque o perfil deles antes.');
+  migrarPerfis_();
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.PERFIS), v = sh.getDataRange().getValues();
+  for (let i = v.length - 1; i >= 1; i--) if (String(v[i][0]).trim() === nome) { sh.deleteRow(i + 1); PERFIS_CACHE_ = null; return { ok: true }; }
+  erro_('Perfil não encontrado: ' + nome);
+}
+/** Lista para o site: perfis com módulos, especiais, permissões e nº de usuários; mais o catálogo de módulos. */
+function perfisPublico_(comUsuarios) {
+  const us = comUsuarios ? ler_(ABA.USUARIOS) : [];
+  return perfisDef_().map(function (p) {
+    return { perfil: p.perfil, descricao: p.descricao, modulos: p.modulos, especiais: p.especiais, fixo: !!p.fixo, permissoes: permsDaDef_(p),
+      usuarios: us.filter(function (u) { return String(u['Perfil']).trim() === p.perfil; }).length };
+  });
+}
+const CATALOGO_PERFIS = function () {
+  return { modulos: MODULOS.map(function (m) { return { chave: m[0], grupo: m[1], nome: m[2], niveis: m[5] }; }), especiais: ESPECIAIS.map(function (e) { return { chave: e[0], nome: e[1] }; }) };
+};
+/** Sem "Ver custos": tira custos e valores das linhas enviadas ao site. */
+CAB.Perfis = cabPerfis_();
+const RE_CUSTO = /custo|valor|preço|\(r\$\)/i, RE_CUSTO_OK = /centro de custo/i;
+function semCustos_(lista) {
+  return (lista || []).map(function (r) {
+    const o = {}; Object.keys(r).forEach(function (k) { if (!RE_CUSTO.test(k) || RE_CUSTO_OK.test(k)) o[k] = r[k]; }); return o;
+  });
+}
 const SESSAO_SEG = 6 * 60 * 60;      // sessão expira após 6 h sem uso
 const MAX_FALHAS = 5;                // tentativas de senha antes do bloqueio
 const BLOQUEIO_SEG = 15 * 60;        // bloqueio de 15 min
@@ -338,6 +501,7 @@ function configurarPlanilha() {
   migrarLocais_();
   migrarEnderecos_();
   migrarMaiusculas_();
+  migrarPerfis_();
   migrarCodigos_();
   ss.getSheetByName(ABA.CAS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(ABA.CAS).getRange('E:E').setNumberFormat('dd/mm/yyyy');
@@ -696,7 +860,8 @@ function login_(d) {
 }
 
 function perfilDe_(u) {
-  return { usuario: u['Usuário'], nome: u['Nome'], perfil: u['Perfil'], permissoes: PERFIS[u['Perfil']] || [], trocarSenha: sim_(u['Trocar senha']) };
+  const def = defPerfil_(String(u['Perfil']).trim());
+  return { usuario: u['Usuário'], nome: u['Nome'], perfil: u['Perfil'], permissoes: def ? permsDaDef_(def) : [], modulos: def ? def.modulos : {}, trocarSenha: sim_(u['Trocar senha']) };
 }
 
 function sessao_(token) {
@@ -732,7 +897,7 @@ const ACOES = {
   gerarEnderecos: { perm: 'locais', fn: gerarEnderecos_ },
   // renomearLocal saiu (padrão WMS): crie o endereço novo e transfira o saldo (Transferência → Esvaziar um local)
   movimentar: { perm: null, fn: movimentar_ },
-  importarLancamentos: { perm: null, fn: importarLancamentos_ },
+  importarLancamentos: { perm: 'importar', fn: importarLancamentos_ },
   estornar: { perm: 'estornar', fn: estornar_ },
   solicitar: { perm: 'solicitar', fn: solicitar_ },
   decidirSolicitacao: { perm: 'aprovar', fn: decidirSolicitacao_ },
@@ -748,6 +913,8 @@ const ACOES = {
   salvarDestino: { perm: 'destinos', fn: salvarCentroCusto_ },
   salvarCentroCusto: { perm: 'destinos', fn: salvarCentroCusto_ },
   salvarFamilia: { perm: 'familias', fn: salvarFamilia_ },
+  salvarPerfil: { perm: 'usuarios', fn: salvarPerfil_ },
+  excluirPerfil: { perm: 'usuarios', fn: excluirPerfil_ },
   salvarUsuario: { perm: 'usuarios', fn: salvarUsuario_ },
   redefinirSenha: { perm: 'usuarios', fn: redefinirSenha_ },
   salvarDestinatario: { perm: 'alertas', fn: salvarDestinatario_ },
@@ -802,7 +969,7 @@ function dados_(d, eu) {
     const ids = abertos.map(function (i) { return i['ID']; });
     return {
       ok: true, geradoEm: fmtData_(new Date(), true), eu: eu, config: config_(),
-      perfis: Object.keys(PERFIS).map(function (p) { return { perfil: p, permissoes: PERFIS[p] }; }),
+      perfis: [], catalogoPerfis: CATALOGO_PERFIS(),
       familias: ler_(ABA.FAMILIAS),
       materiais: ler_(ABA.MATERIAIS).map(function (m) { return { 'Código': m['Código'], 'Descrição': m['Descrição'], 'Família': m['Família'], 'Unidade': m['Unidade'], 'Local': m['Local'], 'Ativo': m['Ativo'] }; }),
       locais: ler_(ABA.LOCAIS), areas: ler_(ABA.AREAS), pessoas: [], destinos: [], cas: [], movimentacoes: [],
@@ -815,11 +982,11 @@ function dados_(d, eu) {
       movimentos: []
     };
   }
-  return {
+  const tudo = {
     ok: true,
     geradoEm: fmtData_(new Date(), true),
     eu: eu,
-    perfis: Object.keys(PERFIS).map(function (p) { return { perfil: p, permissoes: PERFIS[p] }; }),
+    perfis: perfisPublico_(pode('ver:usuarios')), catalogoPerfis: CATALOGO_PERFIS(),
     config: config_(),
     familias: ler_(ABA.FAMILIAS),
     materiais: ler_(ABA.MATERIAIS),
@@ -835,12 +1002,14 @@ function dados_(d, eu) {
     movimentacoes: ler_(ABA.MOV),
     inventarios: ler_(ABA.INV),
     inventarioItens: ler_(ABA.INV_ITENS),
-    usuarios: pode('usuarios') ? ler_(ABA.USUARIOS).map(publicoUsuario_) : [],
-    destinatarios: pode('alertas') ? ler_(ABA.DEST_EMAIL) : [],
+    usuarios: pode('ver:usuarios') ? ler_(ABA.USUARIOS).map(publicoUsuario_) : [],
+    destinatarios: pode('ver:alertas') ? ler_(ABA.DEST_EMAIL) : [],
     solicitacoes: ['solicitar', 'aprovar', 'saida'].some(pode) ? ler_(ABA.SOLIC) : [],
     ferramentas: ler_(ABA.FERR),
     movimentos: Object.keys(MOV).map(function (c) { return { codigo: c, nome: MOV[c][0], tipo: MOV[c][1], permissao: MOV[c][2], prefixo: MOV[c][3] }; })
   };
+  if (!pode('verCustos')) ['materiais', 'movimentacoes', 'inventarios', 'inventarioItens', 'cas', 'fechamentos', 'saldoBase'].forEach(function (k) { tudo[k] = semCustos_(tudo[k]); });
+  return tudo;
 }
 
 function mapaMateriais_() {
@@ -1552,7 +1721,7 @@ function salvarUsuario_(d, eu) {
   const login = String(d.usuario || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(login)) erro_('Login inválido: use de 3 a 30 letras minúsculas, números, ponto, hífen ou sublinhado.');
   if (!String(d.nome || '').trim()) erro_('Informe o nome.');
-  if (!PERFIS[d.perfil]) erro_('Perfil inválido.');
+  if (!defPerfil_(String(d.perfil || '').trim())) erro_('Perfil inválido.');
   if (d.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(d.email).trim())) erro_('E-mail inválido.');
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.USUARIOS);
   const lista = ler_(ABA.USUARIOS);
@@ -2433,7 +2602,7 @@ function justificarInventario_(d, eu) {
 
 function aplicarAjustesInv_(inv, it, eu) {
   // o ajuste é gerado pelo sistema em nome de quem aprovou / contou (o perfil Contador não lança ajuste por conta própria)
-  eu = { nome: eu.nome, perfil: eu.perfil, permissoes: PERFIS['Administrador'] };
+  eu = { nome: eu.nome, perfil: eu.perfil, permissoes: permsDe_(ADMIN) };
   const doc = String(inv['ID']).replace(/^I/, 'IV-');
   const data = dataStr_(inv['Data']);
   ['A01', 'A02'].forEach(function (c) {
@@ -2591,9 +2760,9 @@ function reabrirPeriodo_(d, eu) {
 }
 
 /** dados: { competencia } → foto de saldo e consumo daquele fechamento */
-function fechamentoDetalhe_(d) {
-  const comp = String(d.competencia || '').trim();
-  const f = function (aba) { return ler_(aba).filter(function (r) { return compStr_(r['Competência']) === comp; }); };
+function fechamentoDetalhe_(d, eu) {
+  const comp = String(d.competencia || '').trim(), vc = !eu || eu.permissoes.indexOf('verCustos') >= 0;
+  const f = function (aba) { const l = ler_(aba).filter(function (r) { return compStr_(r['Competência']) === comp; }); return vc ? l : semCustos_(l); };
   return { ok: true, competencia: comp, saldo: f(ABA.FECH_SALDO), consumo: f(ABA.FECH_CONS) };
 }
 

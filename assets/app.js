@@ -33,9 +33,11 @@
     return parseFloat(t) || 0;
   };
   const qtd = n => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
-  const brl = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const semCusto = () => !!(C && C.eu && !C.eu.permissoes.includes('verCustos'));
+  const brl = n => semCusto() ? 'R$ •••' : Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const brlCurto = n => {
     const v = Number(n || 0);
+    if (semCusto()) return 'R$ •••';
     if (Math.abs(v) >= 1e6) return 'R$ ' + (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi';
     if (Math.abs(v) >= 1e4) return 'R$ ' + (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
     return brl(v);
@@ -66,12 +68,23 @@
   function rotMes(ym) { return MESES[+ym.slice(5, 7) - 1] + '/' + ym.slice(2, 4); }
   function selPreset(id, atual) { return '<select id="' + id + '">' + PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === atual ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>'; }
   function pode(p) { return !!(C && C.eu && C.eu.permissoes.includes(p)); }
+  /** Nível do perfil no módulo (tela): 0 sem acesso, 1 leitura, 2 gravação */
+  const nivel = m => (C && C.eu && C.eu.modulos && C.eu.modulos[m]) || 0;
+  const verMod = m => nivel(m) >= 1, gravaMod = m => nivel(m) >= 2;
+  /** Tela em modo leitura: some com os formulários de gravação e avisa. */
+  function somenteLeitura(el, txt) {
+    $$('.rodape-form', el).forEach(r => { const p = r.closest('.painel'); (p || r).classList.add('oculto'); });
+    $$('#gDet', el).forEach(d => d.classList.add('oculto'));
+    $$('[data-cfg]', el).forEach(i => { i.disabled = true; });
+    const ref = $('.sub-abas', el) || $('h2.secao', el);
+    if (ref && !/mas não alterar/.test(el.textContent)) ref.insertAdjacentHTML('afterend', '<p class="aviso-leitura">' + (txt || 'Seu perfil tem só leitura nesta tela: você consulta, mas não grava alterações.') + '</p>');
+  }
   // Códigos de movimento — código: [nome, tipo-base (regra de saldo), permissão, prefixo do documento] (igual ao Code.gs)
   const MOVS = {
     E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'],
     E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'], E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
     E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
-    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'saida', 'EP'],
+    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
     T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
     A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
@@ -455,7 +468,7 @@
         sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
     }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
     const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
-    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], usuarios, destinatarios };
+    C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -636,6 +649,7 @@
       if (aba === 'movimentacoes') { UI.mov.preset = P.preset; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = 'Saída'; UI.mov.fam = UI.famPainel; }
       irPara(aba);
     });
+    if (semCusto()) { const g = $('#aba-painel .grade.g2'); if (g) g.outerHTML = '<p class="nota" style="margin-top:14px">Os gráficos de consumo em R$ não aparecem para o seu perfil (sem acesso a custos).</p>'; }
   }
   // ------------------------------------------------------------------ PAINEL · EPI
   function mediana(v) { if (!v.length) return null; const a = v.slice().sort((x, y) => x - y); const k = Math.floor(a.length / 2); return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2; }
@@ -1048,11 +1062,35 @@
   }
   function matDoTexto(v) { const cod = String(v || '').split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] || null; }
 
+  /** Tela de lançamento com perfil só de leitura: lista os lançamentos dela, sem formulário. */
+  function renderLancLeitura(tela, el) {
+    const cods = TELAS[tela].codigos;
+    UI.lancLe = UI.lancLe || {};
+    const b = String(UI.lancLe[tela] || '').trim().toLowerCase();
+    const linhas = C.movs.filter(m => cods.includes(m.mov) && (!b || [m.doc, m.cod, m.desc, m.pessoa, m.nf, m.forn, m.loc, m.dest].join(' ').toLowerCase().includes(b)));
+    const t = tabela('lancLe' + tela, [
+      { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data) },
+      { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' },
+      { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '">' + esc(r.mov) + '</span> <span class="nota">' + esc(r.movNome) + '</span>' },
+      { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) },
+      { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un) },
+      { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc) },
+      { t: 'Pessoa', k: r => r.pessoa, h: r => esc(r.pessoa) },
+      { t: 'NF / CC', k: r => r.nf + r.dest, h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.dest].filter(Boolean).join(' · ')) },
+      { t: 'Situação', k: r => r.ativo, h: r => r.ativo ? '' : '<span class="selo inativo">Estornado</span>' }
+    ].concat(semCusto() ? [] : [{ t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt) }]), linhas, { ordem: { c: 0, d: -1 } });
+    el.innerHTML = '<h2 class="secao">' + esc(TELAS[tela].titulo) + '</h2><p class="aviso-leitura">Seu perfil tem só leitura nesta tela: você vê os lançamentos (' + cods.join(', ') + '), mas não registra.</p>' +
+      '<div class="filtros"><div class="campo" style="flex:1;min-width:220px"><label>Buscar</label><input type="search" id="llBusca" value="' + esc(UI.lancLe[tela] || '') + '" placeholder="Documento, material, pessoa, NF…"></div></div>' +
+      '<p class="nota">' + linhas.length + ' lançamento(s)</p><div id="tLancLe">' + t.html + '</div>';
+    $('#llBusca').oninput = e => { UI.lancLe[tela] = e.target.value; clearTimeout(UI.llT); UI.llT = setTimeout(() => { renderLancLeitura(tela, el); const i = $('#llBusca'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+    ligarTabela($('#tLancLe'), t);
+  }
   function renderLancar(tela, alvo) {
     const el = alvo || $('#aba-' + tela);
     UI.lancTela = tela;
     const L = UI.lanc = UI.lancs[tela] = UI.lancs[tela] || { itens: [] };
     const codsOk = TELAS[tela].codigos.filter(x => pode(MOVS[x][2]));
+    if (!codsOk.length) return renderLancLeitura(tela, el);
     if (!codsOk.includes(L.mov)) { L.mov = codsOk[0]; L.itens = []; }
     const c = L.mov;
     const t = L.tipo = MOVS[c][1];
@@ -1323,7 +1361,7 @@
   // ------------------------------------------------------------------ REQUISIÇÃO (com ou sem aprovação)
   function renderRequisicao() {
     const el = $('#aba-requisicao');
-    if (!exigeAprovacao()) { if (podeTela('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
+    if (!exigeAprovacao()) { if (podeTela('requisicao') || verMod('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
     const S = C.solicitacoes, Q = UI.solic;
     const pend = S.filter(s => s.status === 'Pendente'), aprov = S.filter(s => s.status === 'Aprovada');
     const hist = S.filter(s => !['Pendente', 'Aprovada'].includes(s.status)).slice(0, 60);
@@ -2430,8 +2468,15 @@
   // ------------------------------------------------------------------ CADASTROS
   function renderCadastros() {
     const el = $('#aba-cadastros');
+    const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
+    Object.keys(todas).forEach(k => { if (verMod(CAD_MOD[k])) subs[k] = todas[k]; });
+    if (!Object.keys(subs).length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
+    if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
+    renderCadastrosCore(el, subs);
+    if (!gravaMod(CAD_MOD[UI.cad])) somenteLeitura(el);
+  }
+  function renderCadastrosCore(el, subs) {
     const sub = UI.cad;
-    const subs = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', destinos: 'Centros de custo', familias: 'Famílias' };
     if (sub === 'locais') return renderCadLocais(el, subs);
     if (sub === 'destinos') return renderCadCC(el, subs);
     let corpo = '';
@@ -2799,19 +2844,83 @@
 
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
-  const ROT_PERM = {
-    consultar: 'Consultar estoque, histórico e painel', entrada: 'Lançar entradas', saida: 'Lançar saídas', devolucao: 'Lançar devoluções', transferir: 'Transferir entre locais', descartar: 'Descartar material (sucata/lixo)',
-    ajuste: 'Ajustes de estoque (+/−)', estornar: 'Estornar lançamentos', inventario: 'Fazer inventário', materiais: 'Cadastrar materiais e CAs', locais: 'Cadastrar locais', historico: 'Entregas históricas de EPI (H01)', carga: 'Carga inicial (E05)',
-    emprestar: 'Emprestar e receber ferramentas (F01–F03) e cadastrar patrimônios', liberarAtraso: 'Liberar empréstimo para quem está com atraso', solicitar: 'Pedir material (requisição com aprovação)', aprovar: 'Aprovar requisições',
-    pessoas: 'Cadastrar pessoas', destinos: 'Cadastrar centros de custo', contar: 'Digitar contagem de inventário (cega)', aprovarInventario: 'Aprovar ajustes de inventário',
-    fechar: 'Fechar e reabrir períodos (fechamento mensal)', familias: 'Cadastrar famílias', usuarios: 'Gerenciar usuários e senhas',
-    alertas: 'Destinatários dos alertas por e-mail', config: 'Configurações'
-  };
 
+  // ------------------------------------------------------------------ PERFIS DE ACESSO
+  const NIVEIS = ['Sem acesso', 'Leitura', 'Gravação'];
+  function perfilEmEdicao() {
+    const P = UI.perf || (UI.perf = {});
+    if (P.novo) return P.novo;
+    const lista = C.perfis;
+    if (!lista.some(p => p.perfil === P.sel)) P.sel = (lista.find(p => !p.fixo) || lista[0] || {}).perfil;
+    return lista.find(p => p.perfil === P.sel) || null;
+  }
+  function htmlPerfis() {
+    const cat = C.catalogo, E = perfilEmEdicao(), ed = gravaMod('usuarios') && E && !E.fixo, P = UI.perf;
+    if (!cat.modulos.length) return '<p class="nota">Atualize o Code.gs (versão com perfis configuráveis) para usar esta tela.</p>';
+    const lista = '<div class="perf-lista">' + C.perfis.map(p => '<button type="button" data-perf="' + esc(p.perfil) + '" class="' + (!P.novo && E && p.perfil === E.perfil ? 'ativa' : '') + '">' +
+      '<strong>' + esc(p.perfil) + '</strong><span class="nota">' + (p.fixo ? 'fixo · ' : '') + p.usuarios + ' usuário(s)</span></button>').join('') +
+      (gravaMod('usuarios') ? '<button type="button" class="novo" id="pfNovo">+ Novo perfil</button>' : '') + '</div>';
+    if (!E) return '<div class="perf-grade">' + lista + '<div class="painel"><p class="nota">Nenhum perfil.</p></div></div>';
+    const dis = ed ? '' : ' disabled';
+    let grupo = '';
+    const linhas = cat.modulos.map(m => {
+      const n = E.modulos[m.chave] || 0, cab = m.grupo !== grupo ? '<tr class="perf-g"><td colspan="2">' + esc(grupo = m.grupo) + '</td></tr>' : '';
+      return cab + '<tr><td>' + esc(m.nome) + '</td><td><div class="perf-seg">' + [0, 1, 2].map(k => {
+        const ok = k === 0 || m.niveis.includes(k === 1 ? 'L' : 'G');
+        return '<label class="n' + k + (n === k ? ' on' : '') + (ok ? '' : ' na') + '"><input type="radio" name="pm_' + m.chave + '" value="' + k + '"' + (n === k ? ' checked' : '') + (ok ? dis : ' disabled') + '>' + NIVEIS[k] + '</label>';
+      }).join('') + '</div></td></tr>';
+    }).join('');
+    const esp = cat.especiais.map(e => '<label class="check"><input type="checkbox" data-pesp="' + e.chave + '"' + (E.especiais.includes(e.chave) ? ' checked' : '') + dis + '> ' + esc(e.nome) + '</label>').join('');
+    return '<p class="nota">Cada perfil define, tela por tela, se o usuário não vê, só consulta (Leitura) ou também registra (Gravação). O site e o servidor obedecem a estas regras. O Administrador é fixo e tem tudo.</p>' +
+      '<div class="perf-grade">' + lista + '<div class="painel">' +
+      '<div class="form-grade"><div class="campo"><label>Nome do perfil <span class="obr">*</span></label><input type="text" id="pfNome" maxlength="40" value="' + esc(E.perfil) + '"' + dis + '></div>' +
+      '<div class="campo largo"><label>Descrição</label><input type="text" id="pfDesc" value="' + esc(E.descricao || '') + '"' + dis + '></div></div>' +
+      (E.fixo ? '<p class="aviso-leitura">Administrador: acesso total, fixo (não pode ser alterado nem excluído).</p>' : !gravaMod('usuarios') ? '<p class="aviso-leitura">Seu perfil tem só leitura em Usuários e perfis.</p>' : '') +
+      (ed ? '<div class="linha-acoes" style="margin:10px 0 0"><span class="nota">Atalhos:</span><span><button class="btn peq" type="button" data-pftodos="1">Tudo leitura</button> <button class="btn peq" type="button" data-pftodos="2">Tudo gravação</button> <button class="btn peq" type="button" data-pftodos="0">Limpar</button></span></div>' : '') +
+      '<div class="tab-wrap" style="margin-top:8px"><table class="perf-tab"><thead><tr><th class="sem-ordem">Módulo (tela)</th><th class="sem-ordem">Acesso</th></tr></thead><tbody>' + linhas + '</tbody></table></div>' +
+      '<h3 style="margin-top:16px">Permissões especiais</h3><div class="perf-esp">' + esp + '</div>' +
+      (ed ? '<div class="perf-rodape">' + (!P.novo ? '<button class="btn perigo" type="button" id="pfExcluir">Excluir perfil</button><button class="btn" type="button" id="pfDuplicar">Duplicar</button>' : '<button class="btn" type="button" id="pfCancelar">Cancelar</button>') +
+        '<button class="btn prim" type="button" id="pfSalvar">' + (P.novo ? 'Criar perfil' : 'Salvar perfil') + '</button></div>' :
+        (gravaMod('usuarios') && E.fixo ? '<div class="perf-rodape"><button class="btn" type="button" id="pfDuplicar">Duplicar como novo perfil</button></div>' : '')) +
+      '</div></div>';
+  }
+  function lerPerfilTela() {
+    const mods = {};
+    C.catalogo.modulos.forEach(m => { const r = $('input[name="pm_' + m.chave + '"]:checked'); mods[m.chave] = r ? +r.value : 0; });
+    return { perfil: $('#pfNome').value.trim(), descricao: $('#pfDesc').value.trim(), modulos: mods, especiais: $$('[data-pesp]').filter(x => x.checked).map(x => x.dataset.pesp) };
+  }
+  function ligarPerfis(el) {
+    const P = UI.perf;
+    $$('[data-perf]', el).forEach(b => b.onclick = () => { P.novo = null; P.sel = b.dataset.perf; renderAdmin(); });
+    $$('.perf-seg input', el).forEach(i => i.onchange = () => { $$('label', i.closest('.perf-seg')).forEach(l => l.classList.toggle('on', l.contains(i))); });
+    $$('[data-pftodos]', el).forEach(b => b.onclick = () => {
+      const n = +b.dataset.pftodos;
+      C.catalogo.modulos.forEach(m => { const alvo = n === 0 ? 0 : m.niveis.includes(n === 1 ? 'L' : 'G') ? n : (n === 1 ? 0 : 1); const r = $('input[name="pm_' + m.chave + '"][value="' + alvo + '"]'); if (r) { r.checked = true; r.onchange(); } });
+    });
+    const novo = base => { P.novo = { perfil: base ? base.perfil + ' (cópia)' : '', descricao: base ? base.descricao : '', modulos: Object.assign({}, base ? base.modulos : {}), especiais: (base ? base.especiais : []).slice(), usuarios: 0 }; renderAdmin(); $('#pfNome').focus(); };
+    if ($('#pfNovo')) $('#pfNovo').onclick = () => novo(null);
+    if ($('#pfDuplicar')) $('#pfDuplicar').onclick = () => { const atual = perfilEmEdicao(); novo(atual.fixo ? atual : Object.assign({}, atual, lerPerfilTela(), { perfil: atual.perfil })); };
+    if ($('#pfCancelar')) $('#pfCancelar').onclick = () => { P.novo = null; renderAdmin(); };
+    if ($('#pfExcluir')) $('#pfExcluir').onclick = async e => {
+      const E = perfilEmEdicao();
+      if (E.usuarios) { toast('O perfil ' + E.perfil + ' tem ' + E.usuarios + ' usuário(s). Troque o perfil deles em Usuários antes de excluir.', 'erro'); return; }
+      if (!confirmar('Excluir o perfil ' + E.perfil + '?')) return;
+      if (await gravar('excluirPerfil', { perfil: E.perfil }, e.target, 'Perfil ' + E.perfil + ' excluído.')) { P.sel = null; renderAdmin(); }
+    };
+    if ($('#pfSalvar')) $('#pfSalvar').onclick = async e => {
+      const d = lerPerfilTela(), orig = P.novo ? '' : perfilEmEdicao().perfil;
+      if (!d.perfil) { toast('Informe o nome do perfil.', 'erro'); return; }
+      if (!Object.values(d.modulos).some(n => n > 0)) { toast('Marque pelo menos um módulo com Leitura ou Gravação.', 'erro'); return; }
+      d.original = orig;
+      const afetados = orig ? (perfilEmEdicao().usuarios || 0) : 0;
+      const r = await gravar('salvarPerfil', d, e.target, (P.novo ? 'Perfil ' + d.perfil + ' criado.' : 'Perfil ' + d.perfil + ' salvo.') + (afetados ? ' Vale para ' + afetados + ' usuário(s) no próximo acesso ou ao atualizar.' : ''));
+      if (r) { P.novo = null; P.sel = d.perfil; renderAdmin(); }
+    };
+  }
   function renderAdmin() {
     const el = $('#aba-administracao');
-    const subs = [['usuarios', 'Usuários', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['importar', 'Importação de lançamentos', '*']]
-      .filter(x => x[2] === '*' ? podeLancar() : pode(x[2]));
+    const subs = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['importar', 'Importação de lançamentos', 'importacao']]
+      .filter(x => verMod(x[2]));
     if (!subs.length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs.some(x => x[0] === UI.adm)) UI.adm = subs[0][0];
     const E = UI.edit && UI.edit.tipo === 'adm-' + UI.adm ? UI.edit.reg : null;
@@ -2837,12 +2946,10 @@
         '</div><p class="nota">' + (E ? 'Para bloquear o acesso, desmarque Ativo. O histórico do usuário é mantido.' : 'O usuário entra com a senha provisória e cria a própria senha no primeiro acesso.') + '</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="aNovo">Cancelar edição</button><button class="btn" type="button" id="uReset">Redefinir senha</button>' : '') +
         '<button class="btn prim" type="button" id="aSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar usuário') + '</button></div></div>';
-      const perms = Object.keys(ROT_PERM);
-      corpo += '<details class="painel" style="margin-top:16px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">O que cada perfil pode fazer</summary><div class="tab-wrap" style="margin-top:12px"><table><thead><tr><th class="sem-ordem">Permissão</th>' +
-        C.perfis.map(p => '<th class="sem-ordem" style="text-align:center">' + esc(p.perfil) + '</th>').join('') + '</tr></thead><tbody>' +
-        perms.map(k => '<tr><td>' + esc(ROT_PERM[k]) + '</td>' + C.perfis.map(p => '<td style="text-align:center">' + (p.permissoes.includes(k) ? '<span class="selo ok">Sim</span>' : '<span class="nota">—</span>') + '</td>').join('') + '</tr>').join('') +
-        '</tbody></table></div></details>';
+      corpo += '<p class="nota" style="margin-top:10px">O que cada perfil acessa: Admin. → Perfis de acesso.</p>';
     }
+
+    if (UI.adm === 'perfis') corpo = htmlPerfis();
 
     if (UI.adm === 'alertas') {
       t = tabela('admAl', [
@@ -2948,6 +3055,8 @@
       }
       if (r) { UI.edit = null; renderAdmin(); }
     };
+    if (UI.adm === 'perfis') ligarPerfis(el);
+    else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
   }
   function confirmar(msg) { return window.confirm(msg); }
 
@@ -2968,14 +3077,16 @@
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
   };
+  const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
-    painel: () => pode('consultar'), estoque: () => pode('consultar'), movimentacoes: () => pode('consultar'),
-    entradas: () => podeTela('entradas'), epi: () => podeTela('epi'), descarte: () => podeTela('descarte'), transferencia: () => podeTela('transferencia'),
-    requisicao: () => exigeAprovacao() ? ['solicitar', 'aprovar', 'saida'].some(pode) : podeTela('requisicao'),
-    ferramentas: () => pode('emprestar') || (C && C.emprestimos.some(e => e.q > 1e-9)),
-    inventario: () => pode('inventario') || pode('contar') || pode('aprovarInventario'), cadastros: () => pode('consultar'),
-    fechamento: () => pode('consultar'),
-    administracao: () => ['usuarios', 'alertas', 'config'].some(pode) || podeLancar()
+    painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
+    entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
+    requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
+    ferramentas: () => verMod('ferramentas'),
+    inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
+    cadastros: () => Object.values(CAD_MOD).some(verMod),
+    fechamento: () => verMod('fechamento') || pode('fechar'),
+    administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };
   function montarNav() {
     $$('nav.abas button').forEach(b => b.classList.toggle('oculto', !VISIVEL[b.dataset.aba]()));

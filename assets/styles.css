@@ -265,3 +265,24 @@ nav.abas .grupo-nav { align-self: center; background: var(--green-tpc, #80E0A7);
 nav.abas .grupo-nav:first-child { margin-left: 0; }
 nav.abas .grupo-nav + button { margin-left: 0; }
 nav.abas button { padding-left: 4.5px; padding-right: 4.5px; }
+
+/* ---------- Perfis de acesso ---------- */
+.aviso-leitura { background: #fff6db; border: 1px solid #f0d58a; color: #6b4e00; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin: 10px 0; }
+.perf-grade { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 12px; }
+.perf-lista { display: flex; flex-direction: column; gap: 4px; }
+.perf-lista button { text-align: left; border: 1px solid #d5dbe8; background: var(--white); padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.perf-lista button.ativa { border-color: var(--blue-2728); background: var(--wave); color: var(--blue-2728); }
+.perf-lista button.novo { color: var(--blue-2728); font-weight: 700; border-style: dashed; }
+.perf-tab td { padding: 5px 8px; vertical-align: middle; }
+.perf-tab tr.perf-g td { background: #eef2f8; color: var(--blue-2728); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.perf-seg { display: inline-flex; border: 1px solid #b9c4d8; border-radius: 6px; overflow: hidden; }
+.perf-seg label { padding: 4px 10px; font-size: 12.5px; cursor: pointer; border-left: 1px solid #d5dbe8; user-select: none; }
+.perf-seg label:first-child { border-left: 0; }
+.perf-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.perf-seg label.on.n0 { background: #e9ecf1; color: #333; font-weight: 700; }
+.perf-seg label.on.n1 { background: #fff1c7; color: #6b4e00; font-weight: 700; }
+.perf-seg label.on.n2 { background: #d9f2df; color: #155d2b; font-weight: 700; }
+.perf-seg label.na { color: #c3c8d2; cursor: not-allowed; background: repeating-linear-gradient(135deg, #fff 0 4px, #f3f4f7 4px 8px); }
+.perf-esp { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 16px; }
+.perf-rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+@media (max-width: 800px) { .perf-grade { grid-template-columns: 1fr; } }

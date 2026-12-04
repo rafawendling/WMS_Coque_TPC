@@ -215,6 +215,16 @@ Administração → Configurações → **Requisição exige aprovação**.
 - **Endereços flexíveis por área** (como no SAP): a 1ª parte é sempre a área. Cada área define de 0 a 4 partes, cada uma com nome e quantidade de dígitos (ex.: Corredor 3 · Coluna 3 · Nível 3 → `ALM-001-002-003`). Números são completados com zeros; letras são aceitas até o tamanho da parte. Área sem partes = local especial (o código do local é o da área). O gerador em lote pede uma faixa "de/até" por parte (máx. 500 por vez) e mostra a prévia antes de criar. Na planilha: aba Areas, coluna **Estrutura** (`Corredor:3|Coluna:3|Nível:3`); aba Locais, colunas **Posição 1–4**. Endereços antigos (A-P-N) continuam válidos. **O código de um endereço não muda** (padrão WMS): para trocar, cadastre o endereço novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e inative o antigo. **O tipo do endereço vem sempre da área**: mudar o tipo da área muda o de todos os endereços dela. Se a planilha não tiver as colunas Estrutura/Posição (menu 1 não rodado), o sistema as cria na primeira gravação de área ou endereço.
 - **Painel → Ficha de EPI**: terceiro botão ao lado de "Visão geral" e "EPI durabilidade", para abrir a ficha de qualquer pessoa.
 
+## Perfis de acesso configuráveis (dez/2026)
+
+- **Admin. → Perfis de acesso**: crie, duplique, renomeie e exclua perfis. Para cada módulo (tela) escolha **Sem acesso**, **Leitura** ou **Gravação**; mais as permissões especiais: ver custos e valores (R$), aprovar solicitações, aprovar ajuste de inventário, estornar, fechar/reabrir período e liberar empréstimo com atraso.
+- Os perfis ficam na aba **Perfis** da planilha (uma coluna por módulo). O menu 1 cria a aba e migra os perfis antigos com os mesmos acessos. O **Administrador** é fixo (tem tudo) e não aparece na aba.
+- **Leitura** numa tela de lançamento mostra os lançamentos daquela tela, sem o formulário. Nos cadastros e no Admin., mostra os dados sem os botões de gravar.
+- Sem **Ver custos**, o servidor nem envia custos e valores: o site mostra "R$ •••" e esconde os gráficos em R$.
+- O servidor confere tudo: mesmo que alguém force a tela, a ação é recusada se o perfil não tiver Gravação no módulo.
+- Entrega de EPI (S02) passou a ter permissão própria (módulo Entrega de EPI), separada da Requisição (S01).
+- Renomear um perfil leva junto os usuários dele; excluir só é possível sem usuários vinculados.
+
 ## Etiqueta de material (dez/2026)
 
 Etiqueta 8 × 5 cm com logo TPC, código, descrição, família, unidade, selo "CA nnn" (quando o material tem CA), lote/validade/entrada (só quando controla validade) e QR Code com o código do material (lido por leitor 2D ou celular).
