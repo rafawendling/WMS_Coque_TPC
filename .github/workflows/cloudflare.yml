@@ -12,14 +12,18 @@ on:
         default: 'teste'
         type: choice
         options: [teste, producao]
-concurrency: { group: cloudflare-${{ github.event.inputs.ambiente || 'teste' }}, cancel-in-progress: false }
+concurrency:
+  group: cloudflare-${{ github.event.inputs.ambiente || 'teste' }}
+  cancel-in-progress: false
 jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Conferir os secrets
-        env: { T: '${{ secrets.CLOUDFLARE_API_TOKEN }}', A: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}' }
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$T" ] || [ -z "$A" ]; then echo "::error::Crie os secrets CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID (Settings → Secrets and variables → Actions)."; exit 1; fi
       - name: Montar o site (dist)
@@ -30,7 +34,8 @@ jobs:
           # quando o servidor estiver migrado, o site passa a falar com o próprio servidor (/api) em vez do Apps Script
           if [ -f cloudflare/config.cloudflare.js ]; then cp cloudflare/config.cloudflare.js cloudflare/dist/config.js; fi
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with:
+          node-version: 22
       - name: Publicar
         working-directory: cloudflare
         env:
