@@ -1169,7 +1169,7 @@
       E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido.',
       E04: 'EPI devolvido pelo funcionário para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
       S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
-      S02: 'Entrega de EPI ao funcionário, com CA e assinatura na tela. Vale como ficha de EPI (NR-6).',
+      S02: 'Entrega de EPI ao funcionário, com CA e (se ativada na Configuração) assinatura na tela. Vale como ficha de EPI (NR-6).',
       D01: 'Material do estoque que vai para sucata ou lixo (avariado, vencido, contaminado, obsoleto). Sai do saldo do local, sem contar como consumo.',
       D02: 'O funcionário devolve um EPI/material usado que vai para o lixo. Registra a devolução, mas não volta ao saldo.',
       T01: 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
@@ -1403,7 +1403,7 @@
     if (falta.length) { toast('Preencha: ' + falta.join(', ') + '.', 'erro'); return; }
     const dados = { mov: c, tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || (c === 'S02' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
       justificativa: L.just || '', observacao: L.obs || '', motivo: c === 'S02' ? (L.motivo || '') : '', prevista: c === 'F01' ? L.prev : '', itens: L.itens };
-    if (c === 'S02' || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
+    if ((c === 'S02' && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
       const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
@@ -3065,6 +3065,7 @@
         ['Requisição exige aprovação', 'simnao', 'Sim = a requisição (S01) vira solicitação: alguém pede, o aprovador aprova e o almoxarifado atende. Não = o almoxarifado lança direto.'],
         ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
         ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
+        ['Assinatura na entrega de EPI', 'simnao', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura; o aceite fica na ficha física'],
         ['Bloquear empréstimo com atraso', 'simnao', 'Sim = quem está com ferramenta atrasada não retira outra até devolver; o administrador pode liberar com justificativa'],
         ['Tipo de fechamento', 'opcoes:Período de medição|Mês civil', 'Período de medição: do dia de início até a véspera dele no mês seguinte. Mês civil: dia 1 ao último dia.'],
         ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],

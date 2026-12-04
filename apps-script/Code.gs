@@ -436,6 +436,7 @@ const CONFIG_PADRAO = [
   ['Requisição exige aprovação', 'Não', 'Sim = a requisição de material (S01) vira solicitação, precisa ser aprovada e depois atendida pelo almoxarifado'],
   ['Prazo padrão de empréstimo (dias)', 1, 'Prazo sugerido para devolver a ferramenta (o almoxarife pode mudar no empréstimo)'],
   ['Assinatura no empréstimo de ferramentas', 'Sim', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
+  ['Assinatura na entrega de EPI', 'Sim', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura (use a ficha física)'],
   ['Bloquear empréstimo com atraso', 'Sim', 'Sim = quem tem ferramenta com devolução atrasada não retira outra; o administrador pode liberar com justificativa'],
   ['Tipo de fechamento', 'Período de medição', 'Período de medição (do dia de início até a véspera dele no mês seguinte) ou Mês civil'],
   ['Dia de início do período de medição', 26, 'Ex.: 26 = de 26/11 a 25/12 (competência 12). Só vale para o tipo Período de medição'],
@@ -701,6 +702,12 @@ function config_() {
   const c = {};
   ler_(ABA.CONFIG).forEach(function (l) { c[l['Parâmetro']] = l['Valor']; });
   return c;
+}
+
+/** Parâmetro "Assinatura na entrega de EPI": sem a linha na Config, vale Sim (comportamento anterior). */
+function exigeAssinaturaEPI_() {
+  const v = config_()['Assinatura na entrega de EPI'];
+  return v == null || String(v).trim() === '' ? true : sim_(v);
 }
 
 function sim_(v) { return v === true || String(v).trim().toLowerCase().startsWith('s'); }
@@ -1162,7 +1169,7 @@ function validarGrupos_(grupos, eu, ctx) {
     if (g.tipo === 'Saída' && temEPI) {
       if (MOTIVOS_EPI.indexOf(g.motivo) < 0) err('Informe o motivo da entrega do EPI.');
       // aceite: assinatura na tela (site) ou referência à ficha física (importação de fichas)
-      if (!g.assinatura && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura do funcionário.');
+      if (exigeAssinaturaEPI_() && !g.assinatura && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura do funcionário.');
       if (g.assinatura && (String(g.assinatura).indexOf('data:image/png;base64,') !== 0 || String(g.assinatura).length > 48000)) err('Assinatura inválida. Peça para assinar de novo.');
     }
     if (g.tipo.indexOf('Ajuste') === 0 && !String(g.justificativa || '').trim()) err('Ajuste exige justificativa.');
@@ -1829,6 +1836,7 @@ function salvarConfig_(d) {
     if (k === 'Inventário rotativo: dias entre contagens A/B/C' && !/^\d+\/\d+\/\d+$/.test(v)) erro_('Use o formato A/B/C, ex.: 30/90/180.');
     const idx = vals.findIndex(function (l, i) { return i > 0 && l[0] === k; });
     if (idx > 0) sh.getRange(idx + 1, 2).setValue(v);
+    else sh.appendRow([k, v, CONFIG_PADRAO.filter(function (l) { return l[0] === k; })[0][2]]);
   });
   return { ok: true };
 }

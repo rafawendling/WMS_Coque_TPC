@@ -208,7 +208,7 @@
         else { if (cc['Ativo'] !== 'Sim' && g.tipo !== 'Entrega histórica') err('Centro de custo inativo: ' + cc['Código']); g.destino = cc['Centro de custo']; g.cc = cc['Código']; }
       }
       const invsAb = invAbertos();
-      if (g.tipo === 'Saída' && temEPI && !g.assinatura && !g.aceite) err('Entrega de EPI exige a assinatura do funcionário.');
+      if (g.tipo === 'Saída' && temEPI && DB.config['Assinatura na entrega de EPI'] !== 'Não' && !g.assinatura && !g.aceite) err('Entrega de EPI exige a assinatura do funcionário.');
       if (g.tipo === 'Saída' && temEPI && !g.motivo) err('Informe o motivo da entrega do EPI.');
       if (g.tipo === 'Descarte' && !String(g.justificativa || '').trim()) err('Descarte exige o motivo.');
       if (g.tipo === 'Devolução' && !g.pessoa) err('Informe quem devolveu.');
@@ -748,7 +748,7 @@
     DB = {
       ok: true, geradoEm: hoje + 'T08:00:00', perfisDef: Object.keys(PERFIS_LEGADO).map(n => defDoLegado(n, PERFIS_LEGADO[n])),
       config: { 'Nome da operação': 'TPC · REFAP — Almoxarifado (demonstração)', 'Dias sem saída para item parado': 90, 'Janela do consumo médio (dias)': 90, 'Alerta de validade (dias)': 30, 'Prazo de reposição padrão (dias)': 15, 'Endereço do site': '',
-        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Bloquear empréstimo com atraso': 'Sim',
+        'Requisição exige aprovação': 'Não', 'Prazo padrão de empréstimo (dias)': 1, 'Assinatura no empréstimo de ferramentas': 'Sim', 'Assinatura na entrega de EPI': 'Sim', 'Bloquear empréstimo com atraso': 'Sim',
         'Tipo de fechamento': 'Período de medição', 'Dia de início do período de medição': 26, 'Inventário: aprovar ajustes acima de (R$)': 0, 'Inventário rotativo: dias entre contagens A/B/C': '30/90/180', 'Meses mantidos no site': 12 },
       usuarios: [['admin', 'Carlos Almeida', 'carlos.almeida@exemplo.com', 'Administrador'], ['almox', 'Fernanda Rocha', 'fernanda.rocha@exemplo.com', 'Entrada e saída'], ['inventario', 'Marcos Vieira', '', 'Inventário'], ['consulta', 'Juliana Prado', 'juliana.prado@exemplo.com', 'Consulta'], ['aprovador', 'Paulo Mendes', '', 'Aprovador'], ['solicitante', 'Ana Lima', '', 'Solicitante'], ['contador', 'Tiago Nunes', '', 'Contador']]
         .map(u => ({ 'Usuário': u[0], 'Nome': u[1], 'E-mail': u[2], 'Perfil': u[3], 'Ativo': 'Sim', 'Trocar senha': 'Não', senha: 'tpc123', 'Criado em': '', 'Último acesso': '' })),
