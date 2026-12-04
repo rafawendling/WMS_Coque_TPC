@@ -4,8 +4,9 @@
 
   const CFG = window.ALMOX_CONFIG || {};
   // ambiente de testes: endereço do site com ?teste usa a planilha de testes (apiUrlTeste em config.js)
-  const TESTE = /(^|[?&])teste(=|&|$)/.test(location.search.slice(1));
-  const API_URL = TESTE ? (CFG.apiUrlTeste || '') : (CFG.apiUrl || '');
+  // na Cloudflare (CFG.nuvem) o servidor é o próprio site (/api) e o ambiente vem da configuração publicada
+  const TESTE = CFG.nuvem ? !!CFG.teste : /(^|[?&])teste(=|&|$)/.test(location.search.slice(1));
+  const API_URL = CFG.nuvem ? (CFG.apiUrl || '/api') : TESTE ? (CFG.apiUrlTeste || '') : (CFG.apiUrl || '');
   const DEMO = !API_URL && !TESTE;
   const CHAVE_TOKEN = 'almox_token' + (TESTE ? '_teste' : '');
   let DB = null;   // dados brutos da planilha
@@ -152,7 +153,7 @@
       const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ acao, token: token(), dados }) });
       return await r.json();
     } catch (e) {
-      return { ok: false, erro: 'Falha de comunicação com a planilha: ' + e.message };
+      return { ok: false, erro: 'Falha de comunicação com o servidor: ' + e.message };
     }
   }
 

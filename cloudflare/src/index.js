@@ -1,17 +1,140 @@
-// WMS TPC · servidor na Cloudflare (etapa 1: verificação da publicação e do banco).
-// A regra de negócio do Code.gs entra aqui nas próximas etapas.
+// WMS TPC · servidor na Cloudflare: roda a mesma regra do Code.gs sobre o banco D1.
+import { criarApp } from './codigo.gen.js';
+import { Planilha, esquema } from './planilha.js';
+import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
+
+const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
+
+/** Roda uma ação do Code.gs: carrega, executa, grava (tenta de novo se outro usuário gravou ao mesmo tempo). */
+async function executar(env, ctx, fazer, opcCarga) {
+  let ultimoErro;
+  for (let t = 0; t < 4; t++) {
+    const pl = await Planilha.carregar(env.DB, opcCarga);
+    const emails = [];
+    const app = criarApp(ambienteGAS(pl, pl.ctrl, emails));
+    const r = fazer(app);
+    try {
+      await pl.gravar();
+      if (emails.length) ctx.waitUntil(enviarEmails(env, emails));
+      return r;
+    } catch (e) { if (!e.conflito) throw e; ultimoErro = e; await new Promise(ok => setTimeout(ok, 50 + Math.random() * 150)); }
+  }
+  throw ultimoErro;
+}
+
+async function enviarEmails(env, emails) {
+  if (!env.MAIL_URL) { console.log('E-mails não enviados (MAIL_URL não configurado):', emails.map(e => e.subject).join(' | ')); return; }
+  for (const e of emails) {
+    try { await fetch(env.MAIL_URL, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ chave: env.MAIL_CHAVE || '', email: e }) }); }
+    catch (x) { console.error('Falha ao enviar e-mail: ' + x); }
+  }
+}
+
+// ------------------------------------------------------------------ migração da planilha (Apps Script) para o D1
+const ORDEM_MIGRACAO = ['Config', 'Familias', 'CentrosCusto', 'CentrosCustoHist', 'Pessoas', 'Areas', 'Locais', 'CAs', 'Materiais', 'Perfis', 'Usuarios', 'AlertasEmail',
+  'Movimentacoes', 'MovArquivo', 'SaldoAbertura', 'Arquivamentos', 'Inventarios', 'InventarioItens', 'Solicitacoes', 'Ferramentas', 'Fechamentos', 'FechamentoSaldo', 'FechamentoConsumo', 'Assinaturas'];
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+function valorMigrado(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  if (typeof v === 'string' && ISO.test(v)) {
+    const d = new Date(new Date(v).getTime() - DESLOC_MS);
+    return formatarData(d, d.getUTCHours() || d.getUTCMinutes() || d.getUTCSeconds() ? "yyyy-MM-dd'T'HH:mm:ss" : 'yyyy-MM-dd');
+  }
+  if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
+  return v;
+}
+async function chamarOrigem(url, corpo) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo), redirect: 'follow' });
+  const t = await r.text();
+  try { return JSON.parse(t); } catch (e) { return { ok: false, erro: 'Resposta inválida da planilha (' + r.status + '): ' + t.slice(0, 200) }; }
+}
+async function adminNovo(env, token) {
+  if (!token) return false;
+  const s = await env.DB.prepare("SELECT valor FROM Controle WHERE chave = ? AND (expira IS NULL OR expira > ?)").bind('cache:sess_' + token, Date.now()).first();
+  if (!s) return false;
+  const u = await env.DB.prepare('SELECT "Perfil" AS p, "Ativo" AS a FROM "Usuarios" WHERE lower("Usuário") = lower(?)').bind(s.valor).first();
+  return !!u && u.p === 'Administrador' && /^s/i.test(String(u.a));
+}
+async function migrar(env, d) {
+  const db = env.DB;
+  if (d.passo === 'login') {
+    const n = await db.prepare('SELECT count(*) AS n FROM "Usuarios"').first();
+    if (n.n > 0 && !(await adminNovo(env, d.tokenNovo))) return { ok: false, erro: 'Este banco já tem dados. Para migrar de novo, entre antes no sistema novo como Administrador.' };
+    if (!/^https:\/\/script\.google\.com\//.test(String(d.origem || ''))) return { ok: false, erro: 'Informe o endereço do Apps Script (https://script.google.com/…/exec).' };
+    const r = await chamarOrigem(d.origem, { acao: 'login', dados: { usuario: d.usuario, senha: d.senha } });
+    if (!r.ok) return { ok: false, erro: 'Planilha: ' + r.erro };
+    if (r.eu.perfil !== 'Administrador') return { ok: false, erro: 'Use um usuário Administrador da planilha.' };
+    const id = crypto.randomUUID();
+    await db.prepare("INSERT INTO Controle (chave, valor, expira) VALUES (?, ?, ?)").bind('mig:' + id, JSON.stringify({ origem: d.origem, token: r.token }), Date.now() + 2 * 3600e3).run();
+    return { ok: true, id, abas: ORDEM_MIGRACAO };
+  }
+  const s = await db.prepare("SELECT valor FROM Controle WHERE chave = ? AND expira > ?").bind('mig:' + d.id, Date.now()).first();
+  if (!s) return { ok: false, erro: 'Migração expirada. Comece de novo.' };
+  const m = JSON.parse(s.valor);
+  if (d.passo === 'limpar') {
+    const esq = await esquema(db, true);
+    await db.batch(Object.keys(esq).map(t => db.prepare('DELETE FROM "' + t + '"')).concat([db.prepare("DELETE FROM Controle WHERE chave LIKE 'cache:%' OR chave LIKE 'prop:%'")]));
+    return { ok: true };
+  }
+  if (d.passo === 'aba') {
+    const qtd = d.aba === 'Assinaturas' ? 40 : 400;
+    const r = await chamarOrigem(m.origem, { acao: 'exportarAba', token: m.token, dados: { aba: d.aba, inicio: d.inicio || 0, quantidade: qtd } });
+    if (!r.ok) return { ok: false, erro: 'Planilha (' + d.aba + '): ' + r.erro };
+    if (!r.cab || !r.cab.length) return { ok: true, total: 0, feitas: 0, fim: true };
+    let esq = await esquema(db);
+    if (!esq[d.aba]) return { ok: true, total: 0, feitas: 0, fim: true, aviso: 'Tabela ' + d.aba + ' não existe no banco; ignorada.' };
+    const cab = r.cab.map(c => String(c).trim());
+    const novas = cab.filter((c, i) => c && cab.indexOf(c) === i && !esq[d.aba].includes(c));
+    if (novas.length) { await db.batch(novas.map(c => db.prepare('ALTER TABLE "' + d.aba + '" ADD COLUMN "' + c.replace(/"/g, '""') + '"'))); esq = await esquema(db, true); }
+    const cols = []; cab.forEach((c, i) => { if (c && !cols.some(x => x[0] === c)) cols.push([c, i]); });
+    const linhas = r.linhas.filter(l => l.some(v => v !== '' && v !== null));
+    const sql = 'INSERT INTO "' + d.aba + '" (' + cols.map(x => '"' + x[0].replace(/"/g, '""') + '"').join(', ') + ') VALUES (' + cols.map(() => '?').join(', ') + ')';
+    if (linhas.length) await db.batch(linhas.map(l => db.prepare(sql).bind(...cols.map(([, i]) => valorMigrado(l[i])))));
+    const feitas = (d.inicio || 0) + r.linhas.length;
+    return { ok: true, total: r.total, feitas, gravadas: linhas.length, fim: feitas >= r.total };
+  }
+  if (d.passo === 'concluir') {
+    await db.prepare("DELETE FROM Controle WHERE chave = ?").bind('mig:' + d.id).run();
+    const esq = await esquema(db, true), nomes = Object.keys(esq);
+    const c = await db.batch(nomes.map(t => db.prepare('SELECT count(*) AS n FROM "' + t + '"')));
+    const contagem = {}; nomes.forEach((t, i) => { contagem[t] = c[i].results[0].n; });
+    return { ok: true, contagem };
+  }
+  return { ok: false, erro: 'Passo desconhecido.' };
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname === '/api/saude') {
       let tabelas = null, erro = null;
-      try {
-        const r = await env.DB.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").first();
-        tabelas = r.n;
-      } catch (e) { erro = String(e.message || e); }
-      return Response.json({ ok: !erro, servico: 'WMS TPC · Almoxarifado', ambiente: env.AMBIENTE, tabelas, erro, agora: new Date().toISOString() });
+      try { tabelas = Object.keys(await esquema(env.DB, true)).length; } catch (e) { erro = String(e.message || e); }
+      return resp({ ok: !erro, servico: 'WMS TPC · Almoxarifado', ambiente: env.AMBIENTE, tabelas, erro, agora: new Date().toISOString() });
     }
-    if (url.pathname.startsWith('/api/')) return Response.json({ ok: false, erro: 'Ainda não migrado: ' + url.pathname }, { status: 404 });
+    if (url.pathname === '/api/migrar' && req.method === 'POST') {
+      try { return resp(await migrar(env, await req.json())); } catch (e) { return resp({ ok: false, erro: String(e.message || e) }); }
+    }
+    if (url.pathname === '/api' && req.method === 'POST') {
+      const corpo = await req.text();
+      let acao = ''; try { acao = JSON.parse(corpo).acao; } catch (e) { return resp({ ok: false, erro: 'Requisição inválida.' }); }
+      const t0 = Date.now();
+      try {
+        const saida = await executar(env, ctx, app => app.doPost({ postData: { contents: corpo } }),
+          { semArquivo: acao !== 'arquivar', assinaturasCompletas: acao === 'assinaturas' });
+        const r = resp(saida.texto);
+        r.headers.set('x-tempo-ms', String(Date.now() - t0));
+        return r;
+      } catch (e) {
+        console.error(acao, e && e.stack || e);
+        return resp({ ok: false, erro: 'Erro no servidor: ' + String(e.message || e) });
+      }
+    }
+    if (url.pathname.startsWith('/api')) return resp({ ok: false, erro: 'Endereço não encontrado.' }, 404);
     return env.ASSETS.fetch(req);
+  },
+  // resumo diário (7h de Brasília, segunda a sábado) e alertas
+  async scheduled(evento, env, ctx) {
+    await executar(env, ctx, app => app.resumoDiario(), {});
   }
 };

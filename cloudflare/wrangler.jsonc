@@ -12,13 +12,16 @@
   ],
   "vars": { "AMBIENTE": "Testes" },
   "observability": { "enabled": true },
+  // resumo diário: 7h de Brasília (10h UTC), segunda a sábado
+  "triggers": { "crons": ["0 10 * * 1-6"] },
   "env": {
     "producao": {
       "name": "almox",
       "d1_databases": [
         { "binding": "DB", "database_name": "almox-producao", "database_id": "c7849599-211d-4298-bb71-f78be380adf9" }
       ],
-      "vars": { "AMBIENTE": "Produção" }
+      "vars": { "AMBIENTE": "Produção" },
+      "triggers": { "crons": ["0 10 * * 1-6"] }
     }
   }
 }

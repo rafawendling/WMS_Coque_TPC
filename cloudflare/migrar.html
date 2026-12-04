@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migração da planilha · WMS TPC</title>
+<link rel="stylesheet" href="assets/styles.css">
+<style>
+  .mig { max-width: 760px; margin: 28px auto; padding: 0 16px; }
+  .mig .painel { margin-top: 14px; }
+  .mig label { display: block; font-weight: 600; margin: 10px 0 4px; font-size: 13px; }
+  .mig input { width: 100%; padding: 9px 10px; border: 1px solid #b9c4d8; border-radius: 4px; font: inherit; }
+  .mig table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  .mig td { padding: 5px 8px; border-bottom: 1px solid #eef1f6; }
+  .mig td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .ok { color: #155d2b; font-weight: 700; } .erro { color: #b3261e; font-weight: 700; } .and { color: #8a6200; }
+</style>
+</head>
+<body>
+<header class="topo"><div class="topo-int" style="max-width:1200px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:16px">
+  <img src="assets/tpc-logo-branco.png" alt="TPC" style="height:34px" onerror="this.style.display='none'"><div><div style="font-weight:800;letter-spacing:.04em">MIGRAÇÃO DA PLANILHA</div><div style="font-size:13px;opacity:.85">WMS TPC · Cloudflare</div></div></div></header>
+<main class="mig">
+  <p>Copia todos os dados de uma planilha (Apps Script) para o banco deste ambiente. <strong>Tudo o que existir no banco será apagado antes.</strong> A planilha não é alterada.</p>
+  <div class="painel">
+    <label>Endereço do Apps Script da planilha (termina em /exec)</label><input id="origem" placeholder="https://script.google.com/macros/s/…/exec">
+    <label>Usuário administrador da planilha</label><input id="usuario" autocomplete="username">
+    <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
+    <p class="nota" style="margin-top:10px">Se este banco já tiver dados, entre antes no sistema novo como Administrador (neste mesmo navegador).</p>
+    <div class="rodape-form"><button class="btn prim" id="ir" type="button">Copiar dados</button></div>
+  </div>
+  <div class="painel oculto" id="prog"><h3>Andamento</h3><div id="msg"></div><table id="tab"></table></div>
+</main>
+<script src="config.js"></script>
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  const teste = (window.ALMOX_CONFIG || {}).teste;
+  if (teste) $('#origem').value = 'https://script.google.com/macros/s/AKfycbz6C9Es5UhdIpGO7TrqT-OYxmSAYFfW316aBV7nQC59zM9JquryKyCKqDoHOILkWBUq6g/exec';
+  const post = d => fetch('/api/migrar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(d) }).then(r => r.json());
+  const linha = (aba, txt, cls) => { let tr = document.getElementById('l_' + aba); if (!tr) { tr = document.createElement('tr'); tr.id = 'l_' + aba; tr.innerHTML = '<td>' + aba + '</td><td class="n"></td>'; $('#tab').appendChild(tr); } tr.lastChild.textContent = txt; tr.lastChild.className = 'n ' + (cls || ''); };
+  $('#ir').onclick = async () => {
+    const b = $('#ir'); b.disabled = true;
+    $('#prog').classList.remove('oculto'); $('#tab').innerHTML = ''; $('#msg').textContent = 'Entrando na planilha…';
+    try {
+      const tokenNovo = localStorage.getItem('almox_token' + (teste ? '_teste' : '')) || '';
+      const lg = await post({ passo: 'login', origem: $('#origem').value.trim(), usuario: $('#usuario').value.trim(), senha: $('#senha').value, tokenNovo });
+      if (!lg.ok) throw new Error(lg.erro);
+      if (!confirm('Apagar os dados deste banco e copiar tudo da planilha?')) throw new Error('Cancelado.');
+      $('#msg').textContent = 'Limpando o banco…';
+      const lp = await post({ passo: 'limpar', id: lg.id }); if (!lp.ok) throw new Error(lp.erro);
+      for (const aba of lg.abas) {
+        let inicio = 0, total = 0, gravadas = 0;
+        linha(aba, 'copiando…', 'and');
+        for (;;) {
+          const r = await post({ passo: 'aba', id: lg.id, aba, inicio });
+          if (!r.ok) throw new Error(r.erro);
+          total = r.total; gravadas += r.gravadas || 0; inicio = r.feitas;
+          linha(aba, (r.aviso || (gravadas + ' de ' + total)), r.fim ? 'ok' : 'and');
+          if (r.fim) break;
+        }
+      }
+      const c = await post({ passo: 'concluir', id: lg.id });
+      $('#msg').innerHTML = '<span class="ok">Migração concluída.</span> Os usuários entram com as mesmas senhas da planilha. <a href="/">Abrir o sistema</a>';
+    } catch (e) { $('#msg').innerHTML = '<span class="erro">' + e.message + '</span>'; }
+    b.disabled = false;
+  };
+})();
+</script>
+</body>
+</html>

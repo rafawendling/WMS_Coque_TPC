@@ -380,6 +380,16 @@ function salvarPerfil_(d, eu) {
   gravarPerfil_(def, eu ? eu.nome : '');
   return { ok: true, perfil: nome };
 }
+/** Migração para a Cloudflare: devolve uma aba crua, em páginas. dados: { aba, inicio, quantidade } (só administrador). */
+function exportarAba_(d) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(String(d.aba || ''));
+  if (!sh || sh.getLastRow() < 1) return { ok: true, cab: [], linhas: [], total: 0 };
+  const lc = sh.getLastColumn(), total = Math.max(sh.getLastRow() - 1, 0);
+  const cab = sh.getRange(1, 1, 1, lc).getValues()[0];
+  const ini = Math.max(0, parseInt(d.inicio, 10) || 0), qtd = Math.min(1000, Math.max(1, parseInt(d.quantidade, 10) || 400));
+  const n = Math.min(qtd, total - ini);
+  return { ok: true, cab: cab, linhas: n > 0 ? sh.getRange(2 + ini, 1, n, lc).getValues() : [], total: total };
+}
 /** dados: { perfil } — só sem usuários vinculados. */
 function excluirPerfil_(d) {
   const nome = String(d.perfil || '').trim();
@@ -915,6 +925,7 @@ const ACOES = {
   salvarDestino: { perm: 'destinos', fn: salvarCentroCusto_ },
   salvarCentroCusto: { perm: 'destinos', fn: salvarCentroCusto_ },
   salvarFamilia: { perm: 'familias', fn: salvarFamilia_ },
+  exportarAba: { perm: 'config', fn: exportarAba_, leitura: true },
   salvarPerfil: { perm: 'usuarios', fn: salvarPerfil_ },
   excluirPerfil: { perm: 'usuarios', fn: excluirPerfil_ },
   salvarUsuario: { perm: 'usuarios', fn: salvarUsuario_ },

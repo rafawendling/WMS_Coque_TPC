@@ -3,7 +3,7 @@ name: Publicar na Cloudflare
 on:
   push:
     branches: [main]
-    paths: ['cloudflare/**', 'index.html', 'assets/**', '.github/workflows/cloudflare.yml']
+    paths: ['cloudflare/**', 'index.html', 'assets/**', 'apps-script/Code.gs', '.github/workflows/cloudflare.yml']
   workflow_dispatch:
     inputs:
       ambiente:
@@ -31,8 +31,15 @@ jobs:
           mkdir -p cloudflare/dist
           cp index.html config.js cloudflare/dist/
           cp -r assets cloudflare/dist/
-          # quando o servidor estiver migrado, o site passa a falar com o próprio servidor (/api) em vez do Apps Script
-          if [ -f cloudflare/config.cloudflare.js ]; then cp cloudflare/config.cloudflare.js cloudflare/dist/config.js; fi
+          cp cloudflare/migrar.html cloudflare/dist/
+          # na Cloudflare o site fala com o próprio servidor (/api), não com o Apps Script
+          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
+            echo "window.ALMOX_CONFIG = { nuvem: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+          else
+            echo "window.ALMOX_CONFIG = { nuvem: true, teste: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+          fi
+      - name: Gerar o servidor a partir do Code.gs
+        run: node cloudflare/tools/gerar.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: 22
