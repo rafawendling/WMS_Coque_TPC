@@ -552,8 +552,13 @@
     gerarEnderecos(d) {
       const area = String(d.area || '').toUpperCase(), a = DB.areas.find(x => x['Área'] === area); if (!a) erro('Área não cadastrada.');
       const est = estruturaDemo(a); if (!est.length) erro('A área ' + area + ' não tem estrutura de endereço.');
-      const fx = (d.faixas || []).map(f => ({ de: +f.de, ate: +f.ate })); if (fx.length !== est.length) erro('Informe a faixa de cada parte.');
-      let combos = [[]]; fx.forEach(f => { const nn = []; combos.forEach(c => { for (let v = f.de; v <= f.ate; v++) nn.push(c.concat([v])); }); combos = nn; });
+      if ((d.faixas || []).length !== est.length) erro('Informe a faixa de cada parte.');
+      const seq = (f, e) => { const x = String(f.de).trim().toUpperCase(), y = String(f.ate).trim().toUpperCase();
+        if (/^\d+$/.test(x) && /^\d+$/.test(y)) { if (+x > +y || +y >= Math.pow(10, e.dig)) erro(e.nome + ': números de 0 a ' + (Math.pow(10, e.dig) - 1) + '.'); const l = []; for (let v = +x; v <= +y; v++) l.push(v); return l; }
+        if (/^[A-Z]+$/.test(x) && /^[A-Z]+$/.test(y)) { const n = t => t.split('').reduce((s, c) => s * 26 + c.charCodeAt(0) - 64, 0), t = v => { let s = ''; while (v > 0) { const r = (v - 1) % 26; s = String.fromCharCode(65 + r) + s; v = Math.floor((v - 1) / 26); } return s; };
+          if (n(x) > n(y) || y.length > e.dig) erro(e.nome + ': confira as letras.'); const l = []; for (let v = n(x); v <= n(y); v++) l.push(t(v)); return l; }
+        erro(e.nome + ': use números nos dois campos ou letras nos dois.'); };
+      let combos = [[]]; d.faixas.forEach((f, i) => { const l = seq(f, est[i]), nn = []; combos.forEach(c => l.forEach(v => nn.push(c.concat([v])))); combos = nn; });
       if (combos.length > 500) erro('No máximo 500 endereços por vez.');
       let n = 0, ja = 0;
       combos.forEach(c => { const m = montarDemo(area, est, c); if (DB.locais.some(l => l['Código'] === m.cod)) { ja++; return; }

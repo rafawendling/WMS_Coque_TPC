@@ -2355,6 +2355,24 @@ function salvarLocal_(d, eu) {
 }
 
 /** Cria vários endereços pela estrutura da área. dados: { area, faixas: [{ de, ate }] (uma por parte), tipo, descricao } */
+/** Valores de uma faixa do gerador: números (1 a 12) ou letras (A a D, AA a AC), respeitando o tamanho da parte. */
+function seqFaixa_(de, ate, e) {
+  const a = String(de == null ? '' : de).trim().toUpperCase(), b = String(ate == null ? '' : ate).trim().toUpperCase(), nome = e.nome || e.n || 'Parte', dig = e.digitos || e.dig;
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const x = parseInt(a, 10), y = parseInt(b, 10), max = Math.pow(10, dig) - 1;
+    if (x > y || y > max) erro_(nome + ': números de 0 a ' + max + ', com o início menor ou igual ao fim.');
+    const l = []; for (let v = x; v <= y && l.length <= 500; v++) l.push(v); return l;
+  }
+  if (/^[A-Z]+$/.test(a) && /^[A-Z]+$/.test(b)) {
+    const n = t => t.split('').reduce(function (s, c) { return s * 26 + c.charCodeAt(0) - 64; }, 0);
+    const t = v => { let s = ''; while (v > 0) { const r = (v - 1) % 26; s = String.fromCharCode(65 + r) + s; v = Math.floor((v - 1) / 26); } return s; };
+    const x = n(a), y = n(b);
+    if (x > y) erro_(nome + ': a letra inicial vem depois da final.');
+    if (b.length > dig) erro_(nome + ': no máximo ' + dig + ' letra(s).');
+    const l = []; for (let v = x; v <= y && l.length <= 500; v++) l.push(t(v)); return l;
+  }
+  erro_(nome + ': use números nos dois campos (ex.: 1 a 12) ou letras nos dois (ex.: A a D).');
+}
 function gerarEnderecos_(d, eu) {
   garantirColunas_(ABA.LOCAIS);
   const area = String(d.area || '').trim().toUpperCase();
@@ -2363,14 +2381,10 @@ function gerarEnderecos_(d, eu) {
   if (!sim_(a['Ativo'])) erro_('A área ' + area + ' está inativa.');
   const est = estruturaDe_(a['Estrutura']);
   if (!est.length) erro_('A área ' + area + ' não tem estrutura de endereço. Defina em Cadastros → Endereços → Áreas.');
-  const fx = (d.faixas || []).map(function (f) { return { de: parseInt(f.de, 10), ate: parseInt(f.ate, 10) }; });
-  if (fx.length !== est.length) erro_('Informe a faixa de cada parte: ' + est.map(function (e) { return e.nome; }).join(', ') + '.');
+  if ((d.faixas || []).length !== est.length) erro_('Informe a faixa de cada parte: ' + est.map(function (e) { return e.nome; }).join(', ') + '.');
+  const fx = d.faixas.map(function (f, i) { return seqFaixa_(f.de, f.ate, est[i]); });
   let total = 1;
-  fx.forEach(function (f, i) {
-    const max = Math.pow(10, est[i].digitos) - 1;
-    if (!(f.de >= 0 && f.ate <= max && f.de <= f.ate)) erro_(est[i].nome + ': de 0 a ' + max + ', início menor ou igual ao fim.');
-    total *= f.ate - f.de + 1;
-  });
+  fx.forEach(function (l) { total *= l.length; });
   if (total > 500) erro_('No máximo 500 endereços por vez (pedido: ' + total + ').');
   const existe = {}; ler_(ABA.LOCAIS).forEach(function (l) { existe[String(l['Código']).toUpperCase()] = true; });
   const tipo = TIPOS_LOCAL.indexOf(a['Tipo']) >= 0 ? a['Tipo'] : 'Armazenagem'; // o tipo vem sempre da área
@@ -2384,7 +2398,7 @@ function gerarEnderecos_(d, eu) {
         'Posição 1': m.partes[0] || '', 'Posição 2': m.partes[1] || '', 'Posição 3': m.partes[2] || '', 'Posição 4': m.partes[3] || '' });
       return;
     }
-    for (let v = fx[i].de; v <= fx[i].ate; v++) combinar(i + 1, atual.concat([v]));
+    fx[i].forEach(function (v) { combinar(i + 1, atual.concat([v])); });
   };
   combinar(0, []);
   anexar_(ABA.LOCAIS, novos);

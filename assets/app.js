@@ -2838,8 +2838,8 @@
         const aG = areaDe(V.gerArea || V.area || ''), estG = aG ? aG.est : [];
         corpo += '<details class="painel" style="margin-top:12px"' + (V.gerAberto ? ' open' : '') + ' id="gDet"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
           '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
-          estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gde="' + i + '" value="1"></div>' +
-            '<div class="campo"><label>até</label><input type="number" min="0" max="' + (Math.pow(10, e.dig) - 1) + '" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
+          estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="1 ou A" data-gde="' + i + '" value="1"></div>' +
+            '<div class="campo"><label>até</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + (Math.pow(10, e.dig) - 1) + ' ou Z" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
           tipoDa(aG) +
           '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
           '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>A área ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Áreas → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
@@ -2872,12 +2872,24 @@
     $$('[data-parte]', el).forEach(x => x.oninput = prev);
     if ($('#lcArea')) $('#lcArea').onchange = e => { V.novaArea = e.target.value; renderCadastros(); };
     prev();
-    const faixas = () => { const a = areaDe($('#gArea') ? $('#gArea').value : ''); return a ? a.est.map((x, i) => ({ de: num($('[data-gde="' + i + '"]').value), ate: num($('[data-gate="' + i + '"]').value) })) : []; };
+    const faixas = () => { const a = areaDe($('#gArea') ? $('#gArea').value : ''); return a ? a.est.map((x, i) => ({ de: $('[data-gde="' + i + '"]').value.trim().toUpperCase(), ate: $('[data-gate="' + i + '"]').value.trim().toUpperCase() })) : []; };
+    /** valores de uma faixa: números (1 a 12) ou letras (A a D, AA a AC); devolve texto de erro se não der */
+    const seqFaixa = (f, e) => {
+      if (/^\d+$/.test(f.de) && /^\d+$/.test(f.ate)) { const x = +f.de, y = +f.ate, max = Math.pow(10, e.dig) - 1; if (x > y || y > max) return e.nome + ': números de 0 a ' + max + ', início menor ou igual ao fim.'; const l = []; for (let v = x; v <= y && l.length <= 500; v++) l.push(v); return l; }
+      if (/^[A-Z]+$/.test(f.de) && /^[A-Z]+$/.test(f.ate)) {
+        const n = t => t.split('').reduce((s, c) => s * 26 + c.charCodeAt(0) - 64, 0), t = v => { let s = ''; while (v > 0) { const r = (v - 1) % 26; s = String.fromCharCode(65 + r) + s; v = Math.floor((v - 1) / 26); } return s; };
+        if (n(f.de) > n(f.ate)) return e.nome + ': a letra inicial vem depois da final.'; if (f.ate.length > e.dig) return e.nome + ': no máximo ' + e.dig + ' letra(s).';
+        const l = []; for (let v = n(f.de); v <= n(f.ate) && l.length <= 500; v++) l.push(t(v)); return l;
+      }
+      return e.nome + ': use números nos dois campos (1 a 12) ou letras nos dois (A a D).';
+    };
     const listaGer = () => { const a = areaDe($('#gArea').value); if (!a || !a.est.length) return [];
-      let combos = [[]]; faixas().forEach(f => { const n = []; combos.forEach(c => { for (let v = f.de; v <= f.ate; v++) n.push(c.concat([v])); }); combos = n; });
+      const seqs = faixas().map((f, i) => seqFaixa(f, a.est[i])), erro = seqs.find(x => typeof x === 'string');
+      if (erro) return erro;
+      let combos = [[]]; seqs.forEach(l => { const n = []; combos.forEach(c => l.forEach(v => n.push(c.concat([v])))); combos = n.length > 501 ? n.slice(0, 501) : n; });
       return combos.length > 500 ? null : combos.map(c => codEnd(a.cod, a.est, c)); };
     const prevG = () => { if (!$('#gPrev') || !areaDe($('#gArea').value) || !areaDe($('#gArea').value).est.length) return; const l = listaGer();
-      $('#gPrev').textContent = l === null ? 'Mais de 500 endereços: diminua as faixas.' : l.length ? l.length + ' endereços: ' + l[0] + ' … ' + l[l.length - 1] : 'Confira as faixas (início menor ou igual ao fim).'; };
+      $('#gPrev').textContent = typeof l === 'string' ? l : l === null ? 'Mais de 500 endereços: diminua as faixas.' : l.length ? l.length + ' endereços: ' + l[0] + ' … ' + l[l.length - 1] : 'Confira as faixas.'; };
     $$('[data-gde],[data-gate]', el).forEach(x => { x.oninput = prevG; x.onchange = prevG; });
     if ($('#gArea')) $('#gArea').onchange = e => { V.gerArea = e.target.value; V.gerAberto = true; renderCadastros(); };
     prevG();
@@ -2885,6 +2897,7 @@
       const a = areaDe($('#gArea').value);
       if (!a) { toast('Escolha a área.', 'erro'); return; }
       const l = listaGer();
+      if (typeof l === 'string') { toast(l, 'erro'); return; }
       if (l === null) { toast('No máximo 500 endereços por vez.', 'erro'); return; }
       if (!l.length) { toast('Confira as faixas: o início não pode ser maior que o fim.', 'erro'); return; }
       const ja = l.filter(c => C.mapaLoc[c]), novos = l.filter(c => !C.mapaLoc[c]);
