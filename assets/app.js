@@ -189,7 +189,7 @@
     $('#atualizadoEm').textContent = '';
     const el = $('#login');
     el.classList.remove('oculto');
-    if (TESTE && !CFG.apiUrlTeste && !msg) msg = 'O ambiente de testes ainda não está configurado: falta o apiUrlTeste em config.js.';
+    if (TESTE && !CFG.nuvem && !CFG.apiUrlTeste && !msg) msg = 'O ambiente de testes ainda não está configurado: falta o apiUrlTeste em config.js.';
     el.innerHTML = '<div class="login-caixa"><h2 class="secao">Entrar</h2>' +
       (msg ? '<p class="msg erro" style="box-shadow:none">' + esc(msg) + '</p>' : '') +
       '<div class="campo"><label for="lgUser">Usuário</label><input type="text" id="lgUser" autocomplete="username" autocapitalize="none"></div>' +
