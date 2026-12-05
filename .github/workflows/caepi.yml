@@ -2,6 +2,7 @@ name: Atualizar base do CAEPI
 # Baixa todo dia a base oficial de CAs do Ministério do Trabalho (CAEPI) e carrega no banco.
 # A base do governo é atualizada às 20h (Brasília); este robô roda às 21h17.
 # O site do CAEPI barra consultas por sistema: por isso o download é feito com um navegador de verdade (Chromium no xvfb).
+# Grava só os CAs novos, alterados ou removidos (limite gratuito do banco: 100 mil gravações por dia).
 # Para rodar na hora: Actions → Atualizar base do CAEPI → Run workflow.
 on:
   schedule:
@@ -35,19 +36,12 @@ jobs:
       - name: Baixar a base no site do CAEPI
         working-directory: /tmp/pw
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" node caepi-baixar.mjs "$GITHUB_WORKSPACE/caepi.csv.gz"
-      - name: Gerar a carga
-        run: node cloudflare/tools/caepi-sql.mjs caepi.csv.gz caepi.sql
-      - name: Carregar no banco
+      - name: Gravar no banco só o que mudou
         working-directory: cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
-            npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file ../caepi.sql
-          else
-            npx --yes wrangler@4 d1 execute almox-teste --remote --yes --file ../caepi.sql
-          fi
+        run: node tools/caepi-atualizar.mjs ../caepi.csv.gz "${{ github.event.inputs.ambiente || 'teste' }}"
       - name: Guardar o arquivo baixado (3 dias)
         if: always()
         uses: actions/upload-artifact@v4

@@ -124,30 +124,47 @@ export async function perfilSessao(db, token) {
 }
 
 /** Envio manual da base (Cadastros → CAs): o site lê o arquivo e manda os CAs em lotes.
- *  passo 'inicio' → tabela nova; 'lote' → { registros: [...] }; 'fim' → troca a base em uso. */
+ *  Grava só o que mudou (limite gratuito do banco: 100 mil gravações por dia).
+ *  passo 'inicio' → cria a tabela se não existir; 'lote' → { registros }; 'fim' → { cas: [todos os números], novos, alterados }. */
+const igual = (a, b) => COLS.every(c => String(a[c] == null ? '' : a[c]) === String(b[c] == null ? '' : b[c]));
+const pedacos = (lista, n) => { const out = []; for (let i = 0; i < lista.length; i += n) out.push(lista.slice(i, i + n)); return out; };
+
 export async function cargaCaepi(db, d, usuario) {
   if (d.passo === 'inicio') {
-    await db.batch([db.prepare('DROP TABLE IF EXISTS CaepiNova'),
-      db.prepare('CREATE TABLE CaepiNova (' + COLS.map(c => c + (c === 'ca' ? ' TEXT PRIMARY KEY' : ' TEXT')).join(', ') + ')')]);
+    await db.prepare('CREATE TABLE IF NOT EXISTS CaepiBase (' + COLS.map(c => c + (c === 'ca' ? ' TEXT PRIMARY KEY' : ' TEXT')).join(', ') + ') WITHOUT ROWID').run();
     return { ok: true };
   }
   if (d.passo === 'lote') {
-    const regs = Array.isArray(d.registros) ? d.registros.slice(0, 1000) : [];
-    const sql = 'INSERT OR REPLACE INTO CaepiNova (' + COLS.join(', ') + ') VALUES (' + COLS.map(() => '?').join(', ') + ')';
-    const st = regs.filter(r => r && /^\d+$/.test(String(r.ca || ''))).map(r => db.prepare(sql).bind(...COLS.map(c => (r[c] == null || r[c] === '' ? null : String(r[c]).slice(0, 4000)))));
+    const regs = (Array.isArray(d.registros) ? d.registros.slice(0, 1000) : []).filter(r => r && /^\d+$/.test(String(r.ca || '')))
+      .map(r => Object.fromEntries(COLS.map(c => [c, r[c] == null || r[c] === '' ? null : String(r[c]).slice(0, 4000)])));
+    const atual = new Map();
+    for (const p of pedacos(regs.map(r => r.ca), 90)) {
+      const res = await db.prepare('SELECT * FROM CaepiBase WHERE ca IN (' + p.map(() => '?').join(',') + ')').bind(...p).all();
+      (res.results || []).forEach(r => atual.set(String(r.ca), r));
+    }
+    let novos = 0, alterados = 0;
+    const sql = 'INSERT OR REPLACE INTO CaepiBase (' + COLS.join(', ') + ') VALUES (' + COLS.map(() => '?').join(', ') + ')';
+    const st = [];
+    for (const r of regs) {
+      const a = atual.get(r.ca);
+      if (a && igual(a, r)) continue;
+      if (a) alterados++; else novos++;
+      st.push(db.prepare(sql).bind(...COLS.map(c => r[c])));
+    }
     try { if (st.length) await db.batch(st); }
-    catch (e) { return { ok: false, erro: 'Falha ao gravar o lote: ' + (e.message || e) + '. Comece o envio de novo.' }; }
-    return { ok: true, gravados: st.length };
+    catch (e) { return { ok: false, erro: 'Falha ao gravar o lote: ' + (e.message || e) + '. Envie de novo.' }; }
+    return { ok: true, novos, alterados };
   }
   if (d.passo === 'fim') {
-    let n;
-    try { n = (await db.prepare('SELECT count(*) AS n FROM CaepiNova').first()).n; }
-    catch (e) { return { ok: false, erro: 'O envio não foi iniciado. Comece de novo.' }; }
-    if (n < 10000) return { ok: false, erro: 'Só ' + n + ' CAs chegaram: a base atual foi mantida. Comece o envio de novo.' };
+    const vistos = new Set((Array.isArray(d.cas) ? d.cas : []).map(String));
+    if (vistos.size < 10000) return { ok: false, erro: 'A lista de CAs veio incompleta (' + vistos.size + '): nada foi removido. Envie de novo.' };
+    const todos = ((await db.prepare('SELECT ca FROM CaepiBase').all()).results || []).map(r => String(r.ca));
+    const saiu = todos.filter(ca => !vistos.has(ca));
+    for (const p of pedacos(saiu, 90)) await db.prepare('DELETE FROM CaepiBase WHERE ca IN (' + p.map(() => '?').join(',') + ')').bind(...p).run();
     const agora = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
-    const info = { data: agora, cas: n, origem: 'envio manual (' + usuario + ')' + (d.arquivo ? ' · ' + String(d.arquivo).slice(0, 80) : '') };
-    await db.batch([db.prepare('DROP TABLE IF EXISTS CaepiBase'), db.prepare('ALTER TABLE CaepiNova RENAME TO CaepiBase'),
-      db.prepare("INSERT OR REPLACE INTO Controle (chave, valor, expira) VALUES ('caepi:atualizado', ?, NULL)").bind(JSON.stringify(info))]);
+    const info = { data: agora, cas: vistos.size, origem: 'envio manual (' + usuario + ')' + (d.arquivo ? ' · ' + String(d.arquivo).slice(0, 80) : ''),
+      novos: Number(d.novos) || 0, alterados: Number(d.alterados) || 0, removidos: saiu.length };
+    await db.prepare("INSERT OR REPLACE INTO Controle (chave, valor, expira) VALUES ('caepi:atualizado', ?, NULL)").bind(JSON.stringify(info)).run();
     return { ok: true, info };
   }
   return { ok: false, erro: 'Passo desconhecido.' };

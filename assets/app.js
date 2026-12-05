@@ -2740,7 +2740,8 @@
     }
     // base do CAEPI: situação e envio manual (Cadastros → CAs)
     if ($('#cbInfo')) {
-      const infoTxt = i => i ? 'Base de ' + esc(String(i.data).slice(0, 10).split('-').reverse().join('/') + String(i.data).slice(10)) + ' · ' + Number(i.cas).toLocaleString('pt-BR') + ' CAs' + (i.origem ? ' · ' + esc(i.origem) : '') : 'A base ainda não foi carregada.';
+      const infoTxt = i => i ? 'Base de ' + esc(String(i.data).slice(0, 10).split('-').reverse().join('/') + String(i.data).slice(10)) + ' · ' + Number(i.cas).toLocaleString('pt-BR') + ' CAs' + (i.origem ? ' · ' + esc(i.origem) : '') +
+        (i.novos != null ? ' · última atualização: ' + i.novos + ' novos, ' + i.alterados + ' alterados, ' + i.removidos + ' removidos' : '') : 'A base ainda não foi carregada.';
       enviar('caepiInfo', {}).then(r => { if ($('#cbInfo')) $('#cbInfo').innerHTML = r.ok ? infoTxt(r.info) : esc(r.erro); });
       if ($('#cbEnviar')) $('#cbEnviar').onclick = async () => {
         const arq = $('#cbArq').files[0], prog = $('#cbProg'), bt = $('#cbEnviar');
@@ -2763,21 +2764,23 @@
           let r = await enviar('caepiCarga', { passo: 'inicio' });
           if (!r.ok) throw new Error(r.erro);
           const LOTE = 500;
+          let novos = 0, alterados = 0;
           for (let i = 0; i < lista.length; i += LOTE) {
-            passo('Enviando ' + Math.min(i + LOTE, lista.length).toLocaleString('pt-BR') + ' de ' + lista.length.toLocaleString('pt-BR') + ' CAs…');
+            passo('Comparando ' + Math.min(i + LOTE, lista.length).toLocaleString('pt-BR') + ' de ' + lista.length.toLocaleString('pt-BR') + ' CAs (grava só o que mudou)…');
             for (let t = 0; ; t++) {
               r = await enviar('caepiCarga', { passo: 'lote', registros: lista.slice(i, i + LOTE) });
               if (r.ok) break;
               if (t >= 2) throw new Error(r.erro);
               await new Promise(ok => setTimeout(ok, 1500));
             }
+            novos += r.novos || 0; alterados += r.alterados || 0;
           }
           passo('Concluindo…');
-          r = await enviar('caepiCarga', { passo: 'fim', arquivo: arq.name });
+          r = await enviar('caepiCarga', { passo: 'fim', arquivo: arq.name, cas: lista.map(x => x.ca), novos, alterados });
           if (!r.ok) throw new Error(r.erro);
           passo('');
           $('#cbInfo').innerHTML = infoTxt(r.info);
-          toast('Base do CAEPI atualizada: ' + Number(r.info.cas).toLocaleString('pt-BR') + ' CAs.', 'ok');
+          toast('Base do CAEPI atualizada: ' + r.info.novos + ' novos, ' + r.info.alterados + ' alterados, ' + r.info.removidos + ' removidos.', 'ok');
         } catch (e) { passo(''); toast('Base do CAEPI não atualizada: ' + e.message, 'erro'); }
         bt.disabled = false;
       };
