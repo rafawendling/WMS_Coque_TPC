@@ -16,7 +16,7 @@ const GRUPOS = [
   ['protetor auditivo', /AUDITIV|AURICULAR|\bPLUG|ABAFADOR|CONCHA/],
   ['proteção respiratória', /RESPIRA|\bPFF|SEMIFACIAL|FACIAL INTEIRA|PECA FACIAL|MASCARA|FILTRO/],
   ['capuz / balaclava', /CAPUZ|BALACLAVA|TOUCA|GORRO/],
-  ['vestimenta', /VESTIMENTA|JAQUETA|\bCALCA\b|MACACAO|BLUSAO|CAMISA|\bCAPA\b|CONJUNTO|JALECO|ALUMINIZAD|TRONCO/],
+  ['vestimenta', /VESTIMENTA|JAQUETA|\bCALCA\b|MACACAO|BLUSAO|CAMISA|\bCAPA\b|CONJUNTO|JALECO|ALUMINIZAD|TRONCO|AVENTAL/], // avental: o CA costuma vir como "vestimenta para proteção do tronco"
   ['avental', /AVENTAL/],
   ['perneira', /PERNEIRA/],
   ['manga / mangote', /\bMANGAS?\b|MANGOTE/],
@@ -35,7 +35,11 @@ const VAZIAS = new Set(('LTDA ME EPP SA S A EIRELI INDUSTRIA INDUSTRIAL INDUSTRI
   'LUVA LUVAS BOTA BOTAS BOTINA BOTINAS SAPATO CALCADO CAPACETE OCULOS PROTETOR AUDITIVO AURICULAR PLUG RESPIRADOR MASCARA FILTRO CAPUZ ' +
   'BALACLAVA VESTIMENTA JAQUETA CALCA MACACAO BLUSAO CAMISA CAPA CONJUNTO AVENTAL PERNEIRA MANGA CINTO CINTURAO TALABARTE CREME VAQUETA ' +
   'RASPA NITRILICA NITRILO COURO ELASTICO PRETO PRETA BRANCO BRANCA AZUL CINZA AMARELO AMARELA TAM TAMANHO UNICO MOD MODELO REF CANO LONGO CURTO').split(' '));
-const palavras = txt => semAcento(txt).replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(p => p.length >= 3 && !VAZIAS.has(p) && !/^\d+$/.test(p));
+const palavras = txt => semAcento(txt).replace(/[^A-Z0-9]+/g, ' ').trim().split(' ')
+  .filter(p => (p.length >= 3 || (/\d/.test(p) && /[A-Z]/.test(p))) && !VAZIAS.has(p) && !/^\d+$/.test(p));
+const compacto = txt => semAcento(txt).replace(/[^A-Z0-9]/g, '');
+// referências do CA (ex.: "DA-36.200 (sem forro); DA-36.201") em pedaços compactos com número: DA36200, DA36201
+const refs = txt => String(txt || '').split(/[;,/()]| E | OU /i).map(compacto).filter(p => p.length >= 4 && /\d/.test(p) && /[A-Z]/.test(p));
 
 /** Confere o item com o CA oficial. Devolve a lista de problemas: nivel 'erro' (precisa corrigir) ou 'aviso'. */
 export function conferir(item, base) {
@@ -55,7 +59,8 @@ export function conferir(item, base) {
 
   const desc = ' ' + semAcento(item.descricao).replace(/[^A-Z0-9]+/g, ' ') + ' ';
   const marcas = palavras(base.fabricante).concat(palavras(base.referencia).filter(p => p.length >= 4 || (/\d/.test(p) && /[A-Z]/.test(p))));
-  if (base.fabricante && !marcas.some(p => desc.includes(' ' + p + ' ')))
+  const descC = compacto(item.descricao);
+  if (base.fabricante && !marcas.some(p => desc.includes(' ' + p + ' ')) && !refs(base.referencia).some(r => descC.includes(r)))
     prob.push({ nivel: 'erro', msg: 'O fabricante do CA (' + base.fabricante + ') não aparece na descrição do item. Confira se é o mesmo produto e coloque a marca na descrição.' });
   return prob;
 }
