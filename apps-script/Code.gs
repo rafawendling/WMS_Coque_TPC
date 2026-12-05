@@ -1569,11 +1569,11 @@ function salvarFerramenta_(d, eu) {
   if (!locais[local]) erro_('Local não cadastrado ou inativo: ' + local);
   const existentes = ler_(ABA.FERR).filter(function (u) { return u['Código'] === d.codigo; });
   let max = 0;
-  existentes.forEach(function (u) { const k = parseInt(String(u['Patrimônio']).split('-').pop(), 10); if (!isNaN(k) && k > max) max = k; });
+  existentes.forEach(function (u) { const k = parseInt(String(u['Patrimônio']).split('-').pop().replace(/^P/i, ''), 10); if (!isNaN(k) && k > max) max = k; });
   const dig = max + n > 99 ? 3 : 2;
   const agora = new Date(), novos = [];
   for (let i = 1; i <= n; i++) {
-    const p = d.codigo + '-' + String(max + i).padStart(dig, '0');
+    const p = d.codigo + '-P' + String(max + i).padStart(dig, '0');
     novos.push([p, d.codigo, mat['Descrição'], n === 1 ? (d.serie || '') : '', d.modelo || '', local, 'Disponível', d.observacao || '', agora, eu.nome, '', '', '']);
   }
   // sem entrada: as unidades precisam caber no que já está no estoque (saldo + emprestado - já cadastradas)
@@ -1666,16 +1666,32 @@ function salvarMaterial_(d, eu) {
     Object.keys(valores).forEach(function (c) { if (cab.indexOf(c) >= 0) sh.getRange(linha + 1, cab.indexOf(c) + 1).setValue(valores[c]); });
     return { ok: true, codigo: d.codigo };
   }
+  // Código TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o modelo é o produto (fabricante/referência/CA); a variação é tamanho ou cor.
   const prefixo = String(fam['Prefixo']).trim().toUpperCase();
-  let max = 0;
-  mats.forEach(function (m) { const p = String(m['Código']).split('-'); if (p[0] === prefixo) max = Math.max(max, parseInt(p[1], 10) || 0); });
-  const codigo = prefixo + '-' + String(max + 1).padStart(4, '0');
+  const vari = String(d.variacao || '').trim().toUpperCase();
+  if (vari && (!/^[A-Z0-9]{1,3}$/.test(vari) || /^P\d+$/.test(vari))) erro_('Variação inválida: use até 3 letras ou números (ex.: 42, G, XXG, AZ).');
+  let base;
+  if (d.modelo) {
+    base = String(d.modelo).trim().toUpperCase();
+    if (base.split('-')[0] !== prefixo) erro_('O modelo ' + base + ' não é da família ' + d.familia + '.');
+    if (!mats.some(function (m) { return modeloDe_(m['Código']) === base; })) erro_('Modelo não encontrado: ' + base + '.');
+    if (!vari) erro_('Informe a variação (tamanho ou cor) para incluir no modelo ' + base + '.');
+  } else {
+    let max = 0;
+    mats.forEach(function (m) { const p = String(m['Código']).split('-'); if (p[0] === prefixo) max = Math.max(max, parseInt(p[1], 10) || 0); });
+    base = prefixo + '-' + String(max + 1).padStart(3, '0');
+  }
+  const codigo = base + (vari ? '-' + vari : '');
+  if (mats.some(function (m) { return m['Código'] === codigo; })) erro_('Já existe o código ' + codigo + '.');
   valores['Código'] = codigo;
   valores['Cadastrado em'] = new Date();
   valores['Cadastrado por'] = eu ? eu.nome : '';
   sh.appendRow(CAB.Materiais.map(function (c) { return valores[c] === undefined ? '' : valores[c]; }));
   return { ok: true, codigo: codigo };
 }
+
+/** Modelo de um código TIPO-MODELO-VARIAÇÃO: BOT-001-42 → BOT-001; OCU-004 → OCU-004. */
+function modeloDe_(codigo) { return String(codigo || '').split('-').slice(0, 2).join('-'); }
 
 /** dados: { ca, tipo, fabricante, descricao, validade (aaaa-mm-dd), preco, base, ativo, novo } */
 function salvarCA_(d) {

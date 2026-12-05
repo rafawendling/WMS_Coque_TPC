@@ -2568,6 +2568,8 @@
       corpo = '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo material') + '</h3><div class="form-grade">' +
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
+        (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span></div>' +
+          '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>' +
@@ -2578,7 +2580,7 @@
         '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
-        '</div><p class="nota">O código é gerado pela família (ex.: FER-0001). A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
+        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
     if (sub === 'cas') {
@@ -2685,13 +2687,28 @@
     ligarTabela($('#tCad'), t);
     $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
     if (!editavel) return;
+    if ($('#cModelo')) {
+      const encheModelos = () => {
+        const fam = $('#cFam').value, vistos = {};
+        C.mats.filter(m => m.fam === fam).forEach(m => { const mod = String(m.cod).split('-').slice(0, 2).join('-'); if (!vistos[mod]) vistos[mod] = m.desc; });
+        $('#cModelo').innerHTML = '<option value="">Novo modelo</option>' + Object.keys(vistos).sort().map(k => '<option value="' + esc(k) + '">' + esc(k + ' · ' + vistos[k]) + '</option>').join('');
+      };
+      $('#cFam').addEventListener('change', encheModelos); encheModelos();
+      $('#cModelo').onchange = () => {
+        const mod = $('#cModelo').value; if (!mod) return;
+        const irmao = C.mats.find(m => String(m.cod).split('-').slice(0, 2).join('-') === mod);
+        if (irmao) { if (!$('#cUn').value) $('#cUn').value = irmao.un || ''; if (!$('#cCA').value && irmao.caPadrao) $('#cCA').value = irmao.caPadrao; if (!$('#cDesc').value) $('#cDesc').value = String(irmao.desc || '').replace(/\s*TAM\.?\s*\S+\s*$/i, ' TAM '); }
+        $('#cVar').focus();
+      };
+    }
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
         dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
-          minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim() };
+          minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim(),
+          modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';

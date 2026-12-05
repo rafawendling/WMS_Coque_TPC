@@ -359,9 +359,9 @@
         const livre = Math.round(s + emp - ex.filter(u => u['Situação'] !== 'Baixada').length);
         if (n > livre) erro('O estoque de ' + d.codigo + ' comporta mais ' + Math.max(livre, 0) + ' unidade(s). Marque "dar entrada" para lançar as novas unidades no estoque.');
       }
-      let max = 0; ex.forEach(u => { max = Math.max(max, +u['Patrimônio'].split('-').pop() || 0); });
+      let max = 0; ex.forEach(u => { max = Math.max(max, +u['Patrimônio'].split('-').pop().replace(/^P/i, '') || 0); });
       const local = d.local || mat['Local'], novos = [];
-      for (let i = 1; i <= n; i++) { const p = d.codigo + '-' + String(max + i).padStart(max + n > 99 ? 3 : 2, '0'); novos.push(p); DB.ferramentas.push({ 'Patrimônio': p, 'Código': d.codigo, 'Material': mat['Descrição'], 'Nº de série': n === 1 ? d.serie || '' : '', 'Marca / modelo': d.modelo || '', 'Local': local, 'Situação': 'Disponível', 'Observação': d.observacao || '', 'Motivo da situação': '' }); }
+      for (let i = 1; i <= n; i++) { const p = d.codigo + '-P' + String(max + i).padStart(max + n > 99 ? 3 : 2, '0'); novos.push(p); DB.ferramentas.push({ 'Patrimônio': p, 'Código': d.codigo, 'Material': mat['Descrição'], 'Nº de série': n === 1 ? d.serie || '' : '', 'Marca / modelo': d.modelo || '', 'Local': local, 'Situação': 'Disponível', 'Observação': d.observacao || '', 'Motivo da situação': '' }); }
       let doc = '';
       if (d.darEntrada) doc = movimentar({ mov: 'E02', data: ds(new Date()), fornecedor: 'Cadastro de patrimônio', itens: [{ codigo: d.codigo, quantidade: n, valorUnitario: Number(d.valorUnitario) || 0, local }] }, eu).documento;
       return { ok: true, patrimonios: novos, documento: doc };
@@ -430,8 +430,13 @@
       if (DB.materiais.some(m => m['Código'] !== d.codigo && m['Descrição'].toLowerCase() === d.descricao.toLowerCase())) erro('Já existe material com essa descrição.');
       if (d.codigo) { Object.assign(DB.materiais.find(m => m['Código'] === d.codigo), val); return { ok: true, codigo: d.codigo }; }
       const pre = DB.familias.find(f => f['Família'] === d.familia)['Prefixo'];
-      const n = DB.materiais.filter(m => m['Código'].startsWith(pre + '-')).length + 1;
-      const codigo = pre + '-' + String(n).padStart(4, '0');
+      const vari = String(d.variacao || '').trim().toUpperCase();
+      if (vari && (!/^[A-Z0-9]{1,3}$/.test(vari) || /^P\d+$/.test(vari))) erro('Variação inválida: use até 3 letras ou números (ex.: 42, G, XXG, AZ).');
+      let base = String(d.modelo || '').trim().toUpperCase();
+      if (base) { if (!vari) erro('Informe a variação (tamanho ou cor) para incluir no modelo ' + base + '.'); }
+      else { const max = Math.max(0, ...DB.materiais.filter(m => m['Código'].split('-')[0] === pre).map(m => parseInt(m['Código'].split('-')[1], 10) || 0)); base = pre + '-' + String(max + 1).padStart(3, '0'); }
+      const codigo = base + (vari ? '-' + vari : '');
+      if (DB.materiais.some(m => m['Código'] === codigo)) erro('Já existe o código ' + codigo + '.');
       DB.materiais.push(Object.assign({ 'Código': codigo }, val));
       return { ok: true, codigo };
     },
