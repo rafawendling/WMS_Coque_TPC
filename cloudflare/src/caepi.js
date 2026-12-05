@@ -112,3 +112,43 @@ export async function prepararMaterial(db, d) {
     .bind(ca, d.familia, base.fabricante || '', desc, base.validade || null, 'Dados do CAEPI', 'Sim').run();
   return null;
 }
+
+const COLS = ['ca', 'situacao', 'validade', 'cnpj', 'fabricante', 'equipamento', 'descricao', 'marcacao', 'referencia', 'natureza', 'cor', 'aprovado_para', 'restricao'];
+
+/** Perfil do usuário da sessão (ou null). */
+export async function perfilSessao(db, token) {
+  const u = await usuarioSessao(db, token);
+  if (!u) return null;
+  const r = await db.prepare('SELECT "Perfil" AS p FROM "Usuarios" WHERE lower("Usuário") = lower(?)').bind(u).first();
+  return { usuario: u, perfil: r ? r.p : '' };
+}
+
+/** Envio manual da base (Cadastros → CAs): o site lê o arquivo e manda os CAs em lotes.
+ *  passo 'inicio' → tabela nova; 'lote' → { registros: [...] }; 'fim' → troca a base em uso. */
+export async function cargaCaepi(db, d, usuario) {
+  if (d.passo === 'inicio') {
+    await db.batch([db.prepare('DROP TABLE IF EXISTS CaepiNova'),
+      db.prepare('CREATE TABLE CaepiNova (' + COLS.map(c => c + (c === 'ca' ? ' TEXT PRIMARY KEY' : ' TEXT')).join(', ') + ')')]);
+    return { ok: true };
+  }
+  if (d.passo === 'lote') {
+    const regs = Array.isArray(d.registros) ? d.registros.slice(0, 1000) : [];
+    const sql = 'INSERT OR REPLACE INTO CaepiNova (' + COLS.join(', ') + ') VALUES (' + COLS.map(() => '?').join(', ') + ')';
+    const st = regs.filter(r => r && /^\d+$/.test(String(r.ca || ''))).map(r => db.prepare(sql).bind(...COLS.map(c => (r[c] == null || r[c] === '' ? null : String(r[c]).slice(0, 4000)))));
+    try { if (st.length) await db.batch(st); }
+    catch (e) { return { ok: false, erro: 'Falha ao gravar o lote: ' + (e.message || e) + '. Comece o envio de novo.' }; }
+    return { ok: true, gravados: st.length };
+  }
+  if (d.passo === 'fim') {
+    let n;
+    try { n = (await db.prepare('SELECT count(*) AS n FROM CaepiNova').first()).n; }
+    catch (e) { return { ok: false, erro: 'O envio não foi iniciado. Comece de novo.' }; }
+    if (n < 10000) return { ok: false, erro: 'Só ' + n + ' CAs chegaram: a base atual foi mantida. Comece o envio de novo.' };
+    const agora = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+    const info = { data: agora, cas: n, origem: 'envio manual (' + usuario + ')' + (d.arquivo ? ' · ' + String(d.arquivo).slice(0, 80) : '') };
+    await db.batch([db.prepare('DROP TABLE IF EXISTS CaepiBase'), db.prepare('ALTER TABLE CaepiNova RENAME TO CaepiBase'),
+      db.prepare("INSERT OR REPLACE INTO Controle (chave, valor, expira) VALUES ('caepi:atualizado', ?, NULL)").bind(JSON.stringify(info))]);
+    return { ok: true, info };
+  }
+  return { ok: false, erro: 'Passo desconhecido.' };
+}

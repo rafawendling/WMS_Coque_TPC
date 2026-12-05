@@ -2,7 +2,7 @@
 import { criarApp } from './codigo.gen.js';
 import { Planilha, esquema } from './planilha.js';
 import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
-import { consultarCA, prepararMaterial, usuarioSessao, soDigitos } from './caepi.js';
+import { consultarCA, prepararMaterial, usuarioSessao, soDigitos, baseInfo, perfilSessao, cargaCaepi } from './caepi.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
@@ -125,6 +125,16 @@ export default {
         if (acao === 'consultarCA') {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
           return resp(await consultarCA(env.DB, pedido.dados || {}));
+        }
+        if (acao === 'caepiInfo') {
+          if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
+          return resp({ ok: true, info: await baseInfo(env.DB) });
+        }
+        if (acao === 'caepiCarga') {
+          const p = await perfilSessao(env.DB, pedido.token);
+          if (!p) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
+          if (p.perfil !== 'Administrador') return resp({ ok: false, erro: 'Só o Administrador pode enviar a base do CAEPI.' });
+          return resp(await cargaCaepi(env.DB, pedido.dados || {}, p.usuario));
         }
         if (acao === 'salvarMaterial' && pedido.dados && pedido.dados.ca) {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });

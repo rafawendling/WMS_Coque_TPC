@@ -2611,6 +2611,14 @@
         (E ? '<label class="check"><input type="checkbox" id="caAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '</div><p class="nota">O preço de referência é usado no custo das entregas enquanto o EPI não tiver entrada com nota fiscal. Com a validade preenchida, o sistema bloqueia entrega com CA vencido e avisa no painel de EPI. Consulte a validade no site do CAEPI (Ministério do Trabalho).</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar CA') + '</button></div></div>';
+      if (CFG.nuvem && pode('materiais')) corpo += '<div class="painel" style="margin-top:16px"><h3>Base oficial do CAEPI</h3>' +
+        '<p id="cbInfo" class="nota">Consultando…</p>' +
+        '<p class="nota">A base é baixada sozinha todo dia às 21h17. Se precisar atualizar na hora (ou se o robô falhar), baixe a base no site do CAEPI ' +
+        '(<a href="https://caepi.trabalho.gov.br/internet/ConsultaCAInternet.aspx" target="_blank" rel="noopener">Consulta CA</a> → "Base de dados do sistema CAEPI (Download)") e envie o arquivo aqui, do jeito que veio (.csv.gz) ou descompactado (.csv). Leva alguns minutos; use um computador.</p>' +
+        (C.eu.perfil === 'Administrador'
+          ? '<div class="form-grade"><div class="campo largo"><label>Arquivo da base</label><input type="file" id="cbArq" accept=".gz,.csv,.txt"></div></div>' +
+            '<p id="cbProg" class="nota"></p><div class="rodape-form"><button class="btn prim" type="button" id="cbEnviar">Enviar base</button></div>'
+          : '<p class="nota">Só o Administrador pode enviar a base.</p>') + '</div>';
     }
     if (sub === 'locais') {
       const nMat = {}, nSaldo = {}, valor = {};
@@ -2729,6 +2737,50 @@
       $('#cCA').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); consultarCA(); } });
       UI.caConf = null;
       if (E && E.caPadrao && ehEPI(E.fam)) consultarCA();
+    }
+    // base do CAEPI: situação e envio manual (Cadastros → CAs)
+    if ($('#cbInfo')) {
+      const infoTxt = i => i ? 'Base de ' + esc(String(i.data).slice(0, 10).split('-').reverse().join('/') + String(i.data).slice(10)) + ' · ' + Number(i.cas).toLocaleString('pt-BR') + ' CAs' + (i.origem ? ' · ' + esc(i.origem) : '') : 'A base ainda não foi carregada.';
+      enviar('caepiInfo', {}).then(r => { if ($('#cbInfo')) $('#cbInfo').innerHTML = r.ok ? infoTxt(r.info) : esc(r.erro); });
+      if ($('#cbEnviar')) $('#cbEnviar').onclick = async () => {
+        const arq = $('#cbArq').files[0], prog = $('#cbProg'), bt = $('#cbEnviar');
+        if (!arq) { toast('Escolha o arquivo da base.', 'erro'); return; }
+        const passo = t => { prog.textContent = t; };
+        bt.disabled = true;
+        try {
+          passo('Lendo o arquivo…');
+          let u8 = new Uint8Array(await arq.arrayBuffer());
+          if (u8[0] === 0x50 && u8[1] === 0x4b) throw new Error('Arquivo .zip: descompacte e envie o .csv, ou envie o .csv.gz como veio do site.');
+          if (u8[0] === 0x1f && u8[1] === 0x8b) {
+            passo('Descompactando…');
+            const abrir = b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+            try { u8 = new Uint8Array(await abrir(window.CaepiCSV.cortarHtml(u8))); } catch (e) { u8 = new Uint8Array(await abrir(u8)); }
+          }
+          passo('Lendo os CAs…');
+          await new Promise(ok => setTimeout(ok, 30));
+          const { lista } = window.CaepiCSV.registros(window.CaepiCSV.textoDe(u8));
+          if (lista.length < window.CaepiCSV.MINIMO) throw new Error('Só ' + lista.length + ' CAs no arquivo: não parece a base completa do CAEPI.');
+          let r = await enviar('caepiCarga', { passo: 'inicio' });
+          if (!r.ok) throw new Error(r.erro);
+          const LOTE = 500;
+          for (let i = 0; i < lista.length; i += LOTE) {
+            passo('Enviando ' + Math.min(i + LOTE, lista.length).toLocaleString('pt-BR') + ' de ' + lista.length.toLocaleString('pt-BR') + ' CAs…');
+            for (let t = 0; ; t++) {
+              r = await enviar('caepiCarga', { passo: 'lote', registros: lista.slice(i, i + LOTE) });
+              if (r.ok) break;
+              if (t >= 2) throw new Error(r.erro);
+              await new Promise(ok => setTimeout(ok, 1500));
+            }
+          }
+          passo('Concluindo…');
+          r = await enviar('caepiCarga', { passo: 'fim', arquivo: arq.name });
+          if (!r.ok) throw new Error(r.erro);
+          passo('');
+          $('#cbInfo').innerHTML = infoTxt(r.info);
+          toast('Base do CAEPI atualizada: ' + Number(r.info.cas).toLocaleString('pt-BR') + ' CAs.', 'ok');
+        } catch (e) { passo(''); toast('Base do CAEPI não atualizada: ' + e.message, 'erro'); }
+        bt.disabled = false;
+      };
     }
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
