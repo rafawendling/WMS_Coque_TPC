@@ -335,3 +335,13 @@ html.teste nav.abas .grupo-nav { color: #7a0000 !important; }
 html.teste .perf-tab tr.perf-g td { background: #f8eeee !important; }
 html.teste .ic.azul { background: #fdecec !important; }
 html.teste .alerta-card[data-ir]:hover { box-shadow: 0 2px 8px rgba(192, 0, 0,.12) !important; }
+
+/* conferência do CA com a base do CAEPI (cadastro de material) */
+.ca-oficial { border: 1px solid #d8dde6; border-radius: 6px; padding: 10px 14px; background: #f8fafc; font-size: 13px; }
+.ca-oficial dl { display: grid; grid-template-columns: 130px 1fr; gap: 3px 10px; margin: 6px 0 8px; }
+.ca-oficial dt { color: #5b6573; } .ca-oficial dd { margin: 0; }
+.ca-oficial .prob { padding: 6px 10px; border-radius: 4px; margin-top: 6px; font-weight: 600; }
+.ca-oficial .prob.erro { background: var(--red-bg); color: var(--red); }
+.ca-oficial .prob.aviso { background: var(--amber-bg); color: var(--amber); }
+.ca-oficial .prob.ok { background: var(--green-bg); color: var(--green-ink); }
+.campo-ca { display: flex; gap: 6px; } .campo-ca input { flex: 1; min-width: 0; }

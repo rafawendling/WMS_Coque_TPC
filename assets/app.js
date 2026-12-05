@@ -2572,7 +2572,9 @@
           '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
-        '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>' +
+        (CFG.nuvem
+          ? '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><div class="campo-ca"><input type="text" id="cCA" inputmode="numeric" value="' + esc(E ? E.caPadrao : '') + '" placeholder="Nº do CA"><button class="btn" type="button" id="cCAok">Consultar</button></div><span class="nota">Confere com a base oficial do CAEPI</span></div>'
+          : '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>') +
         '<div class="campo"><label>Último custo (R$)</label><input type="number" min="0" step="0.01" id="cUC" value="' + (E && E.uc > 0 ? E.uc.toFixed(2) : '') + '" placeholder="Atualiza sozinho nas entradas"><span class="nota">' + (E && E.uc > 0 ? esc((fmtD(E.ucData) || '') + (E.ucOrigem ? ' · ' + E.ucOrigem : '')) : '') + '</span></div>' +
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
@@ -2580,6 +2582,7 @@
         '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
+        (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
         '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
@@ -2701,6 +2704,32 @@
         $('#cVar').focus();
       };
     }
+    // CA: consulta na base oficial do CAEPI e conferência com o item (tipo de EPI e fabricante)
+    const caChave = () => [String($('#cCA').value).replace(/\D/g, ''), E ? E.fam : $('#cFam').value, $('#cDesc').value.trim().toUpperCase()].join('|');
+    const consultarCA = async () => {
+      const ca = String($('#cCA').value).replace(/\D/g, ''), fam = E ? E.fam : $('#cFam').value, desc = $('#cDesc').value.trim().toUpperCase();
+      const box = $('#caRes');
+      if (!ca) { box.classList.add('oculto'); UI.caConf = null; return { ok: true, erros: 0 }; }
+      box.classList.remove('oculto'); box.innerHTML = '<div class="ca-oficial">Consultando o CA ' + esc(ca) + '…</div>';
+      const r = await enviar('consultarCA', { ca, familia: fam, descricao: desc });
+      if (!r.ok) { box.innerHTML = '<div class="ca-oficial"><div class="prob erro">' + esc(r.erro) + '</div></div>'; return { ok: false, erros: 1 }; }
+      const b = r.base, probs = r.problemas || [], erros = probs.filter(p => p.nivel === 'erro').length;
+      const linha = (t, v) => v ? '<dt>' + t + '</dt><dd>' + esc(v) + '</dd>' : '';
+      box.innerHTML = '<div class="ca-oficial"><strong>CA ' + esc(r.ca) + ' no CAEPI</strong>' + (r.atualizadoEm ? ' <span class="nota">(base de ' + esc(String(r.atualizadoEm).slice(0, 10).split('-').reverse().join('/')) + ')</span>' : '') +
+        (b ? '<dl>' + linha('Situação', b.situacao) + linha('Validade', b.validade ? b.validade.split('-').reverse().join('/') : '') + linha('Fabricante', b.fabricante + (b.cnpj ? ' · CNPJ ' + b.cnpj : '')) +
+          linha('Equipamento', b.equipamento) + linha('Descrição', String(b.descricao || '').slice(0, 400)) + linha('Referência', b.referencia) + linha('Cor', b.cor) + linha('Aprovado para', b.aprovado_para) + '</dl>' : '') +
+        probs.map(p => '<div class="prob ' + p.nivel + '">' + (p.nivel === 'erro' ? 'Corrija: ' : 'Atenção: ') + esc(p.msg) + '</div>').join('') +
+        (b && !probs.length ? '<div class="prob ok">O CA confere com o item.</div>' : '') +
+        '<p class="nota" style="margin:8px 0 0"><a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ver no site do CAEPI</a></p></div>';
+      UI.caConf = { chave: caChave(), erros };
+      return { ok: true, erros };
+    };
+    if ($('#cCAok')) {
+      $('#cCAok').onclick = consultarCA;
+      $('#cCA').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); consultarCA(); } });
+      UI.caConf = null;
+      if (E && E.caPadrao && ehEPI(E.fam)) consultarCA();
+    }
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
@@ -2711,6 +2740,11 @@
           modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
+        if (CFG.nuvem && dados.ca && ehEPI(dados.familia)) {
+          dados.ca = String(dados.ca).replace(/\D/g, '');
+          const conf = UI.caConf && UI.caConf.chave === caChave() ? UI.caConf : await consultarCA();
+          if (conf.erros) { toast('O CA não confere com o item. Veja o que corrigir abaixo do formulário.', 'erro'); $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+        }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';
       }
       if (sub === 'cas') {

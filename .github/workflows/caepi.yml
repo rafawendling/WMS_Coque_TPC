@@ -1,0 +1,58 @@
+name: Atualizar base do CAEPI
+# Baixa todo dia a base oficial de CAs do Ministério do Trabalho (CAEPI) e carrega no banco.
+# A base do governo é atualizada às 20h (Brasília); este robô roda às 21h17.
+# O site do CAEPI barra consultas por sistema: por isso o download é feito com um navegador de verdade (Chromium no xvfb).
+# Para rodar na hora: Actions → Atualizar base do CAEPI → Run workflow.
+on:
+  schedule:
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: 'Ambiente'
+        required: true
+        default: 'teste'
+        type: choice
+        options: [teste, producao]
+concurrency:
+  group: caepi-${{ github.event.inputs.ambiente || 'teste' }}
+  cancel-in-progress: false
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar o navegador
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null
+          npm i playwright@1 >/dev/null
+          npx playwright install --with-deps chromium
+          cp "$GITHUB_WORKSPACE/cloudflare/tools/caepi-baixar.mjs" /tmp/pw/
+      - name: Baixar a base no site do CAEPI
+        working-directory: /tmp/pw
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" node caepi-baixar.mjs "$GITHUB_WORKSPACE/caepi.csv.gz"
+      - name: Gerar a carga
+        run: node cloudflare/tools/caepi-sql.mjs caepi.csv.gz caepi.sql
+      - name: Carregar no banco
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
+            npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file ../caepi.sql
+          else
+            npx --yes wrangler@4 d1 execute almox-teste --remote --yes --file ../caepi.sql
+          fi
+      - name: Guardar o arquivo baixado (3 dias)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caepi-base
+          path: caepi.csv.gz
+          retention-days: 3
+          if-no-files-found: ignore

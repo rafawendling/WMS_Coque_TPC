@@ -2,6 +2,7 @@
 import { criarApp } from './codigo.gen.js';
 import { Planilha, esquema } from './planilha.js';
 import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
+import { consultarCA, prepararMaterial, usuarioSessao, soDigitos } from './caepi.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
@@ -116,10 +117,22 @@ export default {
       try { return resp(await migrar(env, await req.json())); } catch (e) { return resp({ ok: false, erro: String(e.message || e) }); }
     }
     if (url.pathname === '/api' && req.method === 'POST') {
-      const corpo = await req.text();
-      let acao = ''; try { acao = JSON.parse(corpo).acao; } catch (e) { return resp({ ok: false, erro: 'Requisição inválida.' }); }
+      let corpo = await req.text();
+      let acao = '', pedido; try { pedido = JSON.parse(corpo); acao = pedido.acao; } catch (e) { return resp({ ok: false, erro: 'Requisição inválida.' }); }
       const t0 = Date.now();
       try {
+        // CA: consulta na base do CAEPI (fora do Code.gs, porque a base é grande demais para a "planilha")
+        if (acao === 'consultarCA') {
+          if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
+          return resp(await consultarCA(env.DB, pedido.dados || {}));
+        }
+        if (acao === 'salvarMaterial' && pedido.dados && pedido.dados.ca) {
+          if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
+          pedido.dados.ca = soDigitos(pedido.dados.ca);
+          const barrado = await prepararMaterial(env.DB, pedido.dados);
+          if (barrado) return resp(barrado);
+          corpo = JSON.stringify(pedido);
+        }
         const saida = await executar(env, ctx, app => app.doPost({ postData: { contents: corpo } }),
           { semArquivo: acao !== 'arquivar', assinaturasCompletas: acao === 'assinaturas' });
         const r = resp(saida.texto);
