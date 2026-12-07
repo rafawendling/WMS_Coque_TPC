@@ -7,6 +7,10 @@ on:
       confirmar:
         description: 'Digite CONFIRMAR para apagar a produção e copiar os dados de testes'
         required: true
+      tabelas:
+        description: 'Só estas tabelas (separadas por espaço). Vazio = todas'
+        required: false
+        default: ''
 concurrency:
   group: copiar-producao
   cancel-in-progress: false
@@ -28,7 +32,7 @@ jobs:
       - name: Listar as tabelas de testes
         run: |
           npx --yes wrangler@4 d1 execute almox-teste --remote --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name" > tabelas.json
-          node -e "const j=JSON.parse(require('fs').readFileSync('tabelas.json','utf8'));const t=j[0].results.map(r=>r.name);console.log(t.join(' '));require('fs').writeFileSync('tabelas.txt',t.join('\n'))"
+          node -e "const j=JSON.parse(require('fs').readFileSync('tabelas.json','utf8'));const so='${{ github.event.inputs.tabelas }}'.trim().split(/\s+/).filter(Boolean);const t=j[0].results.map(r=>r.name).filter(n=>!so.length||so.includes(n));console.log(t.join(' '));require('fs').writeFileSync('tabelas.txt',t.join('\n')+'\n')"
       - name: Exportar a base de testes
         run: |
           ARGS=""; while read -r t; do ARGS="$ARGS --table $t"; done < tabelas.txt
@@ -44,7 +48,7 @@ jobs:
       - name: Apagar as tabelas da produção
         run: |
           npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'" > prod.json
-          node -e "const j=JSON.parse(require('fs').readFileSync('prod.json','utf8'));require('fs').writeFileSync('apagar.sql',j[0].results.map(r=>'DROP TABLE IF EXISTS \"'+r.name+'\";').join('\n')+'\n')"
+          node -e "const fs=require('fs');const so=fs.readFileSync('tabelas.txt','utf8').split('\n').filter(Boolean);const j=JSON.parse(fs.readFileSync('prod.json','utf8'));fs.writeFileSync('apagar.sql',j[0].results.map(r=>r.name).filter(n=>so.includes(n)).map(n=>'DROP TABLE IF EXISTS \"'+n+'\";').join('\n')+'\n')"
           cat apagar.sql
           npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file apagar.sql
       - name: Importar na produção
