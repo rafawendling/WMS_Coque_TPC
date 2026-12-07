@@ -1,5 +1,5 @@
 name: Atualizar base do CAEPI
-# Baixa todo dia a base oficial de CAs do Ministério do Trabalho (CAEPI) e carrega no banco.
+# Baixa todo dia a base oficial de CAs do Ministério do Trabalho (CAEPI) e carrega nos bancos de produção e de testes.
 # A base do governo é atualizada às 20h (Brasília); este robô roda às 21h17.
 # O site do CAEPI barra consultas por sistema: por isso o download é feito com um navegador de verdade (Chromium no xvfb).
 # Grava só os CAs novos, alterados ou removidos (limite gratuito do banco: 100 mil gravações por dia).
@@ -12,11 +12,11 @@ on:
       ambiente:
         description: 'Ambiente'
         required: true
-        default: 'teste'
+        default: 'ambos'
         type: choice
-        options: [teste, producao]
+        options: [ambos, producao, teste]
 concurrency:
-  group: caepi-${{ github.event.inputs.ambiente || 'teste' }}
+  group: caepi
   cancel-in-progress: false
 jobs:
   atualizar:
@@ -41,7 +41,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node tools/caepi-atualizar.mjs ../caepi.csv.gz "${{ github.event.inputs.ambiente || 'teste' }}"
+        run: |
+          AMB="${{ github.event.inputs.ambiente || 'ambos' }}"
+          if [ "$AMB" = "ambos" ]; then LISTA="producao teste"; else LISTA="$AMB"; fi
+          for a in $LISTA; do echo "== $a"; node tools/caepi-atualizar.mjs ../caepi.csv.gz "$a"; done
       - name: Guardar o arquivo baixado (3 dias)
         if: always()
         uses: actions/upload-artifact@v4

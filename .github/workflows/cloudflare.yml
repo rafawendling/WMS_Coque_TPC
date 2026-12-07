@@ -1,5 +1,6 @@
 name: Publicar na Cloudflare
-# Testes: a cada atualização do site ou do servidor. Produção: só manualmente (Actions → Publicar na Cloudflare → Run workflow → producao).
+# A cada atualização do site ou do servidor publica primeiro em testes e, se der certo, na produção (os dois ficam sempre na mesma versão).
+# Manual: Actions → Publicar na Cloudflare → Run workflow → ambos, teste ou producao.
 on:
   push:
     branches: [main]
@@ -9,14 +10,17 @@ on:
       ambiente:
         description: 'Ambiente'
         required: true
-        default: 'teste'
+        default: 'ambos'
         type: choice
-        options: [teste, producao]
+        options: [ambos, teste, producao]
 concurrency:
-  group: cloudflare-${{ github.event.inputs.ambiente || 'teste' }}
+  group: cloudflare
   cancel-in-progress: false
 jobs:
-  publicar:
+  teste:
+    if: ${{ github.event_name == 'push' || github.event.inputs.ambiente != 'producao' }}
+    env:
+      AMB: teste
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,13 +33,13 @@ jobs:
       - name: Montar o site (dist)
         run: |
           mkdir -p cloudflare/dist
-          cp index.html config.js cloudflare/dist/
+          cp index.html cloudflare/dist/
           cp -r assets cloudflare/dist/
-          cp cloudflare/migrar.html cloudflare/dist/
-          # na Cloudflare o site fala com o próprio servidor (/api), não com o Apps Script
-          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
+          # na Cloudflare o site fala com o próprio servidor (/api)
+          if [ "$AMB" = "producao" ]; then
             echo "window.ALMOX_CONFIG = { nuvem: true, apiUrl: '/api' };" > cloudflare/dist/config.js
           else
+            cp cloudflare/migrar.html cloudflare/dist/
             echo "window.ALMOX_CONFIG = { nuvem: true, teste: true, apiUrl: '/api' };" > cloudflare/dist/config.js
           fi
       - name: Gerar o servidor a partir do Code.gs
@@ -49,4 +53,43 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then npx --yes wrangler@4 deploy --env producao; else npx --yes wrangler@4 deploy; fi
+          if [ "$AMB" = "producao" ]; then npx --yes wrangler@4 deploy --env producao; else npx --yes wrangler@4 deploy; fi
+
+  producao:
+    needs: teste
+    if: ${{ always() && (github.event_name == 'push' || github.event.inputs.ambiente != 'teste') && (needs.teste.result == 'success' || needs.teste.result == 'skipped') }}
+    env:
+      AMB: producao
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir os secrets
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$T" ] || [ -z "$A" ]; then echo "::error::Crie os secrets CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID (Settings → Secrets and variables → Actions)."; exit 1; fi
+      - name: Montar o site (dist)
+        run: |
+          mkdir -p cloudflare/dist
+          cp index.html cloudflare/dist/
+          cp -r assets cloudflare/dist/
+          # na Cloudflare o site fala com o próprio servidor (/api)
+          if [ "$AMB" = "producao" ]; then
+            echo "window.ALMOX_CONFIG = { nuvem: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+          else
+            cp cloudflare/migrar.html cloudflare/dist/
+            echo "window.ALMOX_CONFIG = { nuvem: true, teste: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+          fi
+      - name: Gerar o servidor a partir do Code.gs
+        run: node cloudflare/tools/gerar.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publicar
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$AMB" = "producao" ]; then npx --yes wrangler@4 deploy --env producao; else npx --yes wrangler@4 deploy; fi
