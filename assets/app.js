@@ -1009,7 +1009,7 @@
     const movs = C.movs.filter(m => m.cod === it.cod).sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
     let s = it.base || 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
-    const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão na aba MovArquivo da planilha).</p>' : '';
+    const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão ' + (CFG.nuvem ? 'arquivadas' : 'na aba MovArquivo da planilha') + ').</p>' : '';
     const lotes = abertura + (it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
@@ -2264,7 +2264,7 @@
         (C.invAbertos.some(i => i.data <= p.fim) ? '<p class="msg erro" style="box-shadow:none">Há inventário em andamento com data dentro do período. Conclua ou cancele antes.</p>' : '') +
         '<div class="rodape-form">' + (ult ? '<button class="btn" type="button" id="fReabrir">Reabrir ' + esc(ult.comp.slice(5) + '/' + ult.comp.slice(0, 4)) + '</button>' : '') + '<button class="btn prim" type="button" id="fFechar"' + (p.fim >= C.hoje ? ' disabled' : '') + '>Fechar ' + esc(sug.slice(5) + '/' + sug.slice(0, 4)) + '</button></div></div>' : '') +
       '<div style="margin-top:16px" id="tFech">' + t.html + '</div><p class="nota">Clique numa competência para ver o consumo por centro de custo e o saldo do fechamento (com exportação CSV).</p>' +
-      (pode('config') ? '<div class="painel" style="margin-top:16px"><h3>Arquivar movimentações antigas</h3><p class="nota">Deixa o site e a planilha leves: as movimentações até o fim de uma competência fechada há mais de ' + esc(C.cfg['Meses mantidos no site'] || 12) +
+      (pode('config') ? '<div class="painel" style="margin-top:16px"><h3>Arquivar movimentações antigas</h3><p class="nota">Deixa o site ' + (CFG.nuvem ? 'e o banco de dados leves' : 'e a planilha leves') + ': as movimentações até o fim de uma competência fechada há mais de ' + esc(C.cfg['Meses mantidos no site'] || 12) +
         ' meses vão para a aba <strong>MovArquivo</strong>, e o saldo daquela data vira o saldo de abertura. Nada é apagado. ' + (C.dataBase ? 'Já arquivado até <strong>' + fmtD(C.dataBase) + '</strong>.' : 'Nada arquivado ainda.') + '</p>' +
         '<div class="form-grade"><div class="campo"><label>Arquivar até a competência</label><select id="arqComp"><option value="">Selecione…</option>' +
         fech.filter(f => (!C.dataBase || f.fim > C.dataBase) && f.fim <= somaDias(C.hoje, -30 * (num(C.cfg['Meses mantidos no site']) || 12))).map(f => '<option value="' + f.comp + '">' + f.comp.slice(5) + '/' + f.comp.slice(0, 4) + ' (até ' + fmtD(f.fim) + ')</option>').join('') +
@@ -2583,7 +2583,7 @@
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
-        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada (ou a aba CargaInicial da planilha).</p>' +
+        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
     if (sub === 'cas') {
@@ -3177,7 +3177,7 @@
         ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],
         ['Inventário: aprovar ajustes acima de (R$)', 'number0', '0 = todo ajuste de inventário precisa da aprovação do administrador'],
         ['Inventário rotativo: dias entre contagens A/B/C', 'text', 'Curva ABC pelo valor consumido em 12 meses. Ex.: 30/90/180'],
-        ['Ambiente', 'opcoes:Produção|Testes', 'Testes = planilha de testes: o site mostra a faixa laranja e nenhum e-mail de alerta é enviado'],
+        ['Ambiente', 'opcoes:Produção|Testes', CFG.nuvem ? 'Testes = base de testes: o site mostra a faixa laranja e nenhum e-mail de alerta é enviado' : 'Testes = planilha de testes: o site mostra a faixa laranja e nenhum e-mail de alerta é enviado'],
         ['Meses mantidos no site', 'number', 'Arquivamento (Gestão → Fechamento): só períodos fechados há mais que isto podem ir para a aba MovArquivo']
       ];
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
@@ -3193,7 +3193,7 @@
     if (UI.adm === 'importar') {
       corpo = '<div class="painel"><p>Lance de uma vez as fichas preenchidas à mão na planilha <strong>TPC_Solicitacao_Material.xlsx</strong> (aba Lançamentos). ' +
         'Na coluna <em>Tipo</em> use o código do movimento (E01, E02, E03, E04, S01, S02, D01, D02 ou T01). Nada é gravado antes de você conferir a prévia.</p>' +
-        '<p class="nota">A carga inicial do estoque (E05) é feita pela própria planilha Google: menu Almoxarifado TPC → 3. Importar carga inicial.</p>' +
+        (CFG.nuvem ? '' : '<p class="nota">A carga inicial do estoque (E05) é feita pela própria planilha Google: menu Almoxarifado TPC → 3. Importar carga inicial.</p>') +
         '<div class="rodape-form" style="justify-content:flex-start"><button class="btn" type="button" id="admBaixar">Baixar lista de materiais</button>' +
         '<button class="btn prim" type="button" id="admImportar">Importar planilha de lançamentos manuais</button></div></div>';
     }
@@ -3294,8 +3294,8 @@
   function renderTudo() {
     $('#nomeOperacao').textContent = (TESTE || C.cfg['Ambiente'] === 'Testes' ? '[TESTE] ' : '') + (C.cfg['Nome da operação'] || 'Almoxarifado');
     const av = $('#avisoTeste');
-    if (TESTE && C.cfg['Ambiente'] !== 'Testes') { av.textContent = 'ATENÇÃO: o endereço de testes está ligado a uma planilha marcada como PRODUÇÃO. Confira o apiUrlTeste em config.js e o parâmetro "Ambiente" da planilha de testes.'; av.classList.add('perigo'); av.classList.remove('oculto'); }
-    else if (!TESTE && C.cfg['Ambiente'] === 'Testes') { av.textContent = 'ATENÇÃO: este endereço está ligado à planilha de TESTES. Os lançamentos não vão para a base real.'; av.classList.remove('oculto'); }
+    if (TESTE && C.cfg['Ambiente'] !== 'Testes') { av.textContent = CFG.nuvem ? 'ATENÇÃO: o endereço de testes está com a base marcada como PRODUÇÃO (Admin. → Configurações → Ambiente).' : 'ATENÇÃO: o endereço de testes está ligado a uma planilha marcada como PRODUÇÃO. Confira o apiUrlTeste em config.js e o parâmetro "Ambiente" da planilha de testes.'; av.classList.add('perigo'); av.classList.remove('oculto'); }
+    else if (!TESTE && C.cfg['Ambiente'] === 'Testes') { av.textContent = CFG.nuvem ? 'ATENÇÃO: a base deste endereço está marcada como TESTES (Admin. → Configurações → Ambiente).' : 'ATENÇÃO: este endereço está ligado à planilha de TESTES. Os lançamentos não vão para a base real.'; av.classList.remove('oculto'); }
     $('#atualizadoEm').textContent = 'Atualizado ' + (DB.geradoEm ? fmtD(DB.geradoEm).slice(0, 5) + ' ' + String(DB.geradoEm).slice(11, 16) : '');
     renderAba(UI.aba);
   }

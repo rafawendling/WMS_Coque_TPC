@@ -1,0 +1,67 @@
+name: Copiar base de testes para a produção
+# ATENÇÃO: apaga a base de produção e põe no lugar uma cópia da base de testes.
+# Usado na migração da produção para a Cloudflare (dez/2026). Só roda manualmente, digitando CONFIRMAR.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: 'Digite CONFIRMAR para apagar a produção e copiar os dados de testes'
+        required: true
+concurrency:
+  group: copiar-producao
+  cancel-in-progress: false
+jobs:
+  copiar:
+    if: ${{ github.event.inputs.confirmar == 'CONFIRMAR' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Listar as tabelas de testes
+        run: |
+          npx --yes wrangler@4 d1 execute almox-teste --remote --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name" > tabelas.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('tabelas.json','utf8'));const t=j[0].results.map(r=>r.name);console.log(t.join(' '));require('fs').writeFileSync('tabelas.txt',t.join('\n'))"
+      - name: Exportar a base de testes
+        run: |
+          ARGS=""; while read -r t; do ARGS="$ARGS --table $t"; done < tabelas.txt
+          npx --yes wrangler@4 d1 export almox-teste --remote $ARGS --output ../teste.sql
+          ls -la ../teste.sql; grep -c "^INSERT" ../teste.sql || true
+      - name: Guardar uma cópia da produção atual (7 dias)
+        run: npx --yes wrangler@4 d1 export almox-producao --env producao --remote --output ../producao-antes.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: producao-antes-da-copia
+          path: producao-antes.sql
+          retention-days: 7
+      - name: Apagar as tabelas da produção
+        run: |
+          npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'" > prod.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('prod.json','utf8'));require('fs').writeFileSync('apagar.sql',j[0].results.map(r=>'DROP TABLE IF EXISTS \"'+r.name+'\";').join('\n')+'\n')"
+          cat apagar.sql
+          npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file apagar.sql
+      - name: Importar na produção
+        run: npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file ../teste.sql
+      - name: Ajustar a produção
+        run: |
+          cat > ajustes.sql <<'SQL'
+          DELETE FROM "Usuarios" WHERE "Usuário" IN ('t.almox', 't.inv', 't.cont', 't.aprov', 't.solic', 't.cons', 'rafael_wendling');
+          DELETE FROM "Sessoes";
+          DELETE FROM "Controle" WHERE chave LIKE 'cache:%' OR chave LIKE 'mig:%' OR chave = 'conflito';
+          UPDATE "Config" SET "Valor" = 'Produção' WHERE "Parâmetro" = 'Ambiente';
+          UPDATE "Controle" SET valor = CAST(CAST(valor AS INT) + 1 AS TEXT) WHERE chave = 'versao';
+          SQL
+          npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file ajustes.sql
+      - name: Conferir
+        run: |
+          for db in "almox-teste" "almox-producao --env producao"; do
+            echo "== $db"
+            npx --yes wrangler@4 d1 execute $db --remote --command "SELECT (SELECT count(*) FROM Materiais) materiais, (SELECT count(*) FROM Movimentacoes) movs, (SELECT count(*) FROM MovArquivo) arquivo, (SELECT count(*) FROM CaepiBase) cas_caepi, (SELECT count(*) FROM Usuarios) usuarios, (SELECT \"Valor\" FROM Config WHERE \"Parâmetro\" = 'Ambiente') ambiente"
+          done
