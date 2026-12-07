@@ -53,6 +53,12 @@ jobs:
           npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file apagar.sql
       - name: Importar na produção
         run: npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file ../teste.sql
+      - name: Recriar os índices (o export por tabela não leva os índices)
+        run: |
+          npx --yes wrangler@4 d1 execute almox-teste --remote --json --command "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL" > indices.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('indices.json','utf8'));require('fs').writeFileSync('indices.sql',j[0].results.map(r=>r.sql.replace(/^CREATE (UNIQUE )?INDEX /,'CREATE \$1INDEX IF NOT EXISTS ')+';').join('\n')+'\n')"
+          cat indices.sql
+          npx --yes wrangler@4 d1 execute almox-producao --env producao --remote --yes --file indices.sql
       - name: Ajustar a produção
         run: |
           cat > ajustes.sql <<'SQL'
