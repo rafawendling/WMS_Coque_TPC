@@ -769,30 +769,30 @@
     };
     // [código, descrição, família, UN, local, mín, máx, validade, custo, prob. saída/dia, qtd máx saída, destinos, repõe]
     const M = [
-      ['FER-0001', 'Disco de corte 7"', 'Ferramentas', 'UN', 'A-01', 10, 40, 0, 9.8, .35, 3, [0, 1, 2, 3], 1],
-      ['FER-0002', 'Disco de desbaste 7"', 'Ferramentas', 'UN', 'A-01', 6, 25, 0, 14.5, .22, 2, [0, 1, 2], 0],
-      ['FER-0003', 'Broca aço rápido 10 mm', 'Ferramentas', 'UN', 'A-02', 4, 15, 0, 18.9, .06, 1, [3], 1],
-      ['FER-0004', 'Lâmina de serra manual 12"', 'Ferramentas', 'UN', 'A-02', 5, 20, 0, 7.4, .08, 2, [3, 0], 1],
-      ['PLI-0001', 'Detergente neutro 5 L', 'Produtos de limpeza', 'GL', 'B-01', 4, 16, 1, 27.9, .25, 1, [5, 8], 1],
-      ['PLI-0002', 'Desengraxante industrial 5 L', 'Produtos de limpeza', 'GL', 'B-01', 6, 20, 1, 64.0, .3, 2, [5, 4], 1],
-      ['PLI-0003', 'Água sanitária 5 L', 'Produtos de limpeza', 'GL', 'B-02', 3, 12, 1, 15.5, .12, 1, [8, 5], 1],
-      ['PLI-0004', 'Álcool 70% 1 L', 'Produtos de limpeza', 'UN', 'B-02', 6, 24, 1, 9.2, .06, 1, [8], 1],
-      ['ALI-0001', 'Vassoura de piaçava', 'Acessórios de limpeza', 'UN', 'C-01', 4, 12, 0, 22.0, .07, 1, [5, 7], 1],
-      ['ALI-0002', 'Rodo de borracha 60 cm', 'Acessórios de limpeza', 'UN', 'C-01', 3, 10, 0, 26.5, .04, 1, [5], 1],
-      ['ALI-0003', 'Pano de chão alvejado', 'Acessórios de limpeza', 'UN', 'C-02', 10, 40, 0, 4.9, .3, 4, [5, 8], 1],
-      ['ALI-0004', 'Saco de lixo 100 L (pct 100)', 'Acessórios de limpeza', 'PCT', 'C-02', 3, 10, 0, 58.0, .1, 1, [7, 8, 5], 1],
-      ['ALI-0005', 'Escova de nylon com cabo', 'Acessórios de limpeza', 'UN', 'C-03', 4, 12, 0, 19.0, .09, 1, [5], 1],
-      ['LUB-0001', 'Graxa EP2', 'Lubrificantes e fluidos', 'KG', 'D-01', 20, 60, 0, 24.0, .28, 3, [0, 1, 2], 1],
-      ['LUB-0002', 'Óleo hidráulico ISO 68', 'Lubrificantes e fluidos', 'L', 'D-02', 40, 200, 0, 21.5, .1, 20, [0, 1, 2], 1],
-      ['LUB-0003', 'Óleo de motor 15W40', 'Lubrificantes e fluidos', 'L', 'D-02', 30, 120, 0, 26.0, .08, 18, [0, 1, 2], 1],
-      ['PEC-0001', 'Filtro de óleo motor SEM 656D', 'Peças e componentes', 'UN', 'E-01', 2, 6, 0, 148.0, .02, 1, [0, 1], 1],
-      ['PEC-0002', 'Filtro de ar CAT 320GC', 'Peças e componentes', 'UN', 'E-01', 1, 4, 0, 412.0, .012, 1, [2], 1],
-      ['PEC-0003', 'Dente de caçamba', 'Peças e componentes', 'UN', 'E-02', 4, 12, 0, 189.0, .02, 2, [0, 1, 2], 1],
-      ['ELE-0001', 'Lâmpada LED tubular 18 W', 'Material elétrico', 'UN', 'F-01', 6, 20, 0, 16.0, .05, 2, [6, 7, 3], 1],
-      ['ELE-0002', 'Fita isolante 19 mm x 20 m', 'Material elétrico', 'RL', 'F-01', 5, 20, 0, 6.5, .1, 2, [3, 6], 1],
-      ['ESC-0001', 'Papel A4 (resma 500 fl)', 'Material de escritório', 'PCT', 'G-01', 2, 10, 0, 29.9, 0, 1, [8], 0],
-      ['CON-0001', 'Abraçadeira de nylon 200 mm (pct 100)', 'Consumíveis gerais', 'PCT', 'G-02', 3, 12, 0, 21.0, .06, 1, [3, 0], 1],
-      ['CON-0002', 'Estopa', 'Consumíveis gerais', 'KG', 'G-02', 10, 40, 0, 11.0, .32, 2, [0, 1, 2, 5], 1]
+      ['FER-001', 'Disco de corte 7"', 'Ferramentas', 'UN', 'A-01', 10, 40, 0, 9.8, .35, 3, [0, 1, 2, 3], 1],
+      ['FER-002', 'Disco de desbaste 7"', 'Ferramentas', 'UN', 'A-01', 6, 25, 0, 14.5, .22, 2, [0, 1, 2], 0],
+      ['FER-003', 'Broca aço rápido 10 mm', 'Ferramentas', 'UN', 'A-02', 4, 15, 0, 18.9, .06, 1, [3], 1],
+      ['FER-004', 'Lâmina de serra manual 12"', 'Ferramentas', 'UN', 'A-02', 5, 20, 0, 7.4, .08, 2, [3, 0], 1],
+      ['PLI-001', 'Detergente neutro 5 L', 'Produtos de limpeza', 'GL', 'B-01', 4, 16, 1, 27.9, .25, 1, [5, 8], 1],
+      ['PLI-002', 'Desengraxante industrial 5 L', 'Produtos de limpeza', 'GL', 'B-01', 6, 20, 1, 64.0, .3, 2, [5, 4], 1],
+      ['PLI-003', 'Água sanitária 5 L', 'Produtos de limpeza', 'GL', 'B-02', 3, 12, 1, 15.5, .12, 1, [8, 5], 1],
+      ['PLI-004', 'Álcool 70% 1 L', 'Produtos de limpeza', 'UN', 'B-02', 6, 24, 1, 9.2, .06, 1, [8], 1],
+      ['ALI-001', 'Vassoura de piaçava', 'Acessórios de limpeza', 'UN', 'C-01', 4, 12, 0, 22.0, .07, 1, [5, 7], 1],
+      ['ALI-002', 'Rodo de borracha 60 cm', 'Acessórios de limpeza', 'UN', 'C-01', 3, 10, 0, 26.5, .04, 1, [5], 1],
+      ['ALI-003', 'Pano de chão alvejado', 'Acessórios de limpeza', 'UN', 'C-02', 10, 40, 0, 4.9, .3, 4, [5, 8], 1],
+      ['ALI-004', 'Saco de lixo 100 L (pct 100)', 'Acessórios de limpeza', 'PCT', 'C-02', 3, 10, 0, 58.0, .1, 1, [7, 8, 5], 1],
+      ['ALI-005', 'Escova de nylon com cabo', 'Acessórios de limpeza', 'UN', 'C-03', 4, 12, 0, 19.0, .09, 1, [5], 1],
+      ['LUB-001', 'Graxa EP2', 'Lubrificantes e fluidos', 'KG', 'D-01', 20, 60, 0, 24.0, .28, 3, [0, 1, 2], 1],
+      ['LUB-002', 'Óleo hidráulico ISO 68', 'Lubrificantes e fluidos', 'L', 'D-02', 40, 200, 0, 21.5, .1, 20, [0, 1, 2], 1],
+      ['LUB-003', 'Óleo de motor 15W40', 'Lubrificantes e fluidos', 'L', 'D-02', 30, 120, 0, 26.0, .08, 18, [0, 1, 2], 1],
+      ['PEC-001', 'Filtro de óleo motor SEM 656D', 'Peças e componentes', 'UN', 'E-01', 2, 6, 0, 148.0, .02, 1, [0, 1], 1],
+      ['PEC-002', 'Filtro de ar CAT 320GC', 'Peças e componentes', 'UN', 'E-01', 1, 4, 0, 412.0, .012, 1, [2], 1],
+      ['PEC-003', 'Dente de caçamba', 'Peças e componentes', 'UN', 'E-02', 4, 12, 0, 189.0, .02, 2, [0, 1, 2], 1],
+      ['ELE-001', 'Lâmpada LED tubular 18 W', 'Material elétrico', 'UN', 'F-01', 6, 20, 0, 16.0, .05, 2, [6, 7, 3], 1],
+      ['ELE-002', 'Fita isolante 19 mm x 20 m', 'Material elétrico', 'RL', 'F-01', 5, 20, 0, 6.5, .1, 2, [3, 6], 1],
+      ['ESC-001', 'Papel A4 (resma 500 fl)', 'Material de escritório', 'PCT', 'G-01', 2, 10, 0, 29.9, 0, 1, [8], 0],
+      ['CON-001', 'Abraçadeira de nylon 200 mm (pct 100)', 'Consumíveis gerais', 'PCT', 'G-02', 3, 12, 0, 21.0, .06, 1, [3, 0], 1],
+      ['CON-002', 'Estopa', 'Consumíveis gerais', 'KG', 'G-02', 10, 40, 0, 11.0, .32, 2, [0, 1, 2, 5], 1]
     ];
     const AREA = { A: 'Ferramentas', B: 'Produtos de limpeza', C: 'Acessórios de limpeza', D: 'Lubrificantes', E: 'Peças', F: 'Elétrico', G: 'Escritório e consumíveis' };
     DB.locais = [{ 'Código': 'GERAL', 'Descrição': 'Local geral / não definido', 'Área': '', 'Ativo': 'Sim' }]
@@ -805,11 +805,11 @@
     const quem = { 0: 'Rafael Souza', 1: 'Rafael Souza', 2: 'Diego Martins', 3: 'Bruno Costa', 4: 'Bruno Costa', 5: 'Lucas Pereira', 6: 'Bruno Costa', 7: 'Paulo Henrique', 8: 'Lucas Pereira' };
     const dest = DB.ccs.map(d => d['Centro de custo']);
     let nf = 18230;
-    const loteVal = (m, dia, ix) => m[7] ? { lote: 'L' + dia.replace(/-/g, '').slice(2) + ix, validade: addD(dia, m[0] === 'PLI-0004' ? 175 : 360) } : {};
+    const loteVal = (m, dia, ix) => m[7] ? { lote: 'L' + dia.replace(/-/g, '').slice(2) + ix, validade: addD(dia, m[0] === 'PLI-004' ? 175 : 360) } : {};
     // saldo inicial
     M.forEach((m, ix) => {
       const lv = loteVal(m, ini, ix);
-      movimentar({ tipo: 'Entrada', data: ini, fornecedor: 'SALDO INICIAL', justificativa: 'Carga inicial do estoque', itens: [{ codigo: m[0], quantidade: m[0] === 'ESC-0001' ? 8 : Math.round(m[6] * .8), valorUnitario: m[8], lote: lv.lote, validade: lv.validade }] }, resp[0]);
+      movimentar({ tipo: 'Entrada', data: ini, fornecedor: 'SALDO INICIAL', justificativa: 'Carga inicial do estoque', itens: [{ codigo: m[0], quantidade: m[0] === 'ESC-001' ? 8 : Math.round(m[6] * .8), valorUnitario: m[8], lote: lv.lote, validade: lv.validade }] }, resp[0]);
     });
     const pend = {};
     for (let dia = addD(ini, 1); dia <= hoje; dia = addD(dia, 1)) {
@@ -845,7 +845,7 @@
       DB.familias.push({ 'Família': fam, 'Prefixo': pre, 'Ativo': 'Sim' });
       cas.forEach((c, k) => {
         DB.cas.push({ 'CA': c[0], 'Tipo de EPI': fam, 'Fabricante': c[1], 'Descrição': desc, 'Validade do CA': c[0] === '39773' ? addD(hoje, 20) : '', 'Preço de referência': c[2], 'Base do preço': 'Pesquisa online', 'Ativo': 'Sim' });
-        DB.materiais.push({ 'Código': pre + '-000' + (k + 1), 'Descrição': desc + ' ' + c[1].split(' ')[0].toUpperCase(), 'Família': fam, 'Unidade': un, 'Local': 'E-02', 'Estoque mínimo': 5, 'Estoque máximo': 30, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': c[0], 'Último custo': c[2], 'Data do último custo': addD(hoje, -40), 'Origem do custo': 'Pesquisa online' });
+        DB.materiais.push({ 'Código': pre + '-00' + (k + 1), 'Descrição': desc + ' ' + c[1].split(' ')[0].toUpperCase(), 'Família': fam, 'Unidade': un, 'Local': 'E-02', 'Estoque mínimo': 5, 'Estoque máximo': 30, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': c[0], 'Último custo': c[2], 'Data do último custo': addD(hoje, -40), 'Origem do custo': 'Pesquisa online' });
       });
     });
     const funcEPI = ['Rafael Souza', 'Diego Martins', 'Lucas Pereira', 'Bruno Costa', 'Paulo Henrique'];
@@ -854,31 +854,31 @@
       let d = addD(ini, pi);
       let k = 0;
       while (d < hoje) {
-        movimentar({ tipo: 'Entrega histórica', data: d, pessoa: p, destino: 'Uso individual (EPI)', motivo: k === 0 ? 'Kit de admissão' : 'Troca por desgaste', aceite: 'Ficha física RE0492', itens: [{ codigo: pre + '-000' + (kc + 1), quantidade: 1, ca: c[0] }] }, { nome: 'Carga histórica' });
+        movimentar({ tipo: 'Entrega histórica', data: d, pessoa: p, destino: 'Uso individual (EPI)', motivo: k === 0 ? 'Kit de admissão' : 'Troca por desgaste', aceite: 'Ficha física RE0492', itens: [{ codigo: pre + '-00' + (kc + 1), quantidade: 1, ca: c[0] }] }, { nome: 'Carga histórica' });
         k++;
         d = addD(d, Math.max(2, Math.round(c[3] * (0.6 + rnd() * 0.9) * (pi === 0 ? 0.6 : 1))));
       }
     }));
-    EPIF.forEach(([fam, pre, desc, un, cas]) => movimentar({ tipo: 'Entrada', data: addD(hoje, -5), nf: '20111', fornecedor: 'Distribuidora EPI Sul', itens: [{ codigo: pre + '-0001', quantidade: 20, valorUnitario: cas[0][2], ca: cas[0][0], local: 'E-02' }] }, resp[0]));
+    EPIF.forEach(([fam, pre, desc, un, cas]) => movimentar({ tipo: 'Entrada', data: addD(hoje, -5), nf: '20111', fornecedor: 'Distribuidora EPI Sul', itens: [{ codigo: pre + '-001', quantidade: 20, valorUnitario: cas[0][2], ca: cas[0][0], local: 'E-02' }] }, resp[0]));
     // ferramentas de empréstimo: família própria, entrada sem NF e três empréstimos (um devolvido, um em aberto e um atrasado)
     DB.familias.push({ 'Família': 'Ferramentas de empréstimo', 'Prefixo': 'FEM', 'Ativo': 'Sim' });
-    [['FEM-0001', 'Chave de impacto pneumática 1/2"', 3, 'Schulz CPC-1/2'], ['FEM-0002', 'Lixadeira angular 7" 2200 W', 2, 'Bosch GWS 22-180'], ['FEM-0003', 'Talha manual de corrente 1 t', 2, 'Vonder TM-1000']].forEach(f => {
+    [['FEM-001', 'Chave de impacto pneumática 1/2"', 3, 'Schulz CPC-1/2'], ['FEM-002', 'Lixadeira angular 7" 2200 W', 2, 'Bosch GWS 22-180'], ['FEM-003', 'Talha manual de corrente 1 t', 2, 'Vonder TM-1000']].forEach(f => {
       DB.materiais.push({ 'Código': f[0], 'Descrição': f[1], 'Família': 'Ferramentas de empréstimo', 'Unidade': 'UN', 'Local': 'A-02', 'Estoque mínimo': 0, 'Estoque máximo': 0, 'Prazo de reposição (dias)': '', 'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': '', 'CA padrão': '' });
       API.salvarFerramenta({ codigo: f[0], quantidade: f[2], modelo: f[3], local: 'A-02', darEntrada: true, valorUnitario: 0 }, resp[0]);
     });
     const ass = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
     const termo = { assinatura: ass, declaracao: 'Termo de responsabilidade (demonstração)' };
-    const e1 = movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -12), pessoa: 'Bruno Costa', destino: 'Pá carregadeira SEM 656D — 01', prevista: addD(hoje, -11), itens: [{ patrimonio: 'FEM-0001-01' }] }, termo), resp[0]);
-    movimentar({ mov: 'F02', data: addD(hoje, -11), docOrigem: e1.documento, motivo: 'Precisa de manutenção', observacao: 'Gatilho travando', itens: [{ patrimonio: 'FEM-0001-01' }] }, resp[0]);
-    movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -4), pessoa: 'Rafael Souza', destino: 'Descoque', prevista: addD(hoje, -2), itens: [{ patrimonio: 'FEM-0002-01' }] }, termo), resp[0]);
-    movimentar(Object.assign({ mov: 'F01', data: hoje, pessoa: 'Diego Martins', destino: 'Ponte rolante', prevista: addD(hoje, 1), itens: [{ patrimonio: 'FEM-0003-01' }, { patrimonio: 'FEM-0001-02' }] }, termo), resp[0]);
+    const e1 = movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -12), pessoa: 'Bruno Costa', destino: 'Pá carregadeira SEM 656D — 01', prevista: addD(hoje, -11), itens: [{ patrimonio: 'FEM-001-P01' }] }, termo), resp[0]);
+    movimentar({ mov: 'F02', data: addD(hoje, -11), docOrigem: e1.documento, motivo: 'Precisa de manutenção', observacao: 'Gatilho travando', itens: [{ patrimonio: 'FEM-001-P01' }] }, resp[0]);
+    movimentar(Object.assign({ mov: 'F01', data: addD(hoje, -4), pessoa: 'Rafael Souza', destino: 'Descoque', prevista: addD(hoje, -2), itens: [{ patrimonio: 'FEM-002-P01' }] }, termo), resp[0]);
+    movimentar(Object.assign({ mov: 'F01', data: hoje, pessoa: 'Diego Martins', destino: 'Ponte rolante', prevista: addD(hoje, 1), itens: [{ patrimonio: 'FEM-003-P01' }, { patrimonio: 'FEM-001-P02' }] }, termo), resp[0]);
     // transferências de exemplo: parte da graxa e da estopa vai para o armário da oficina; um galão de desengraxante para o container
     const dT = addD(hoje, -20);
     movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Estoque de uso rápido na oficina', itens: [
-      { codigo: 'LUB-0001', quantidade: Math.min(10, Math.floor(estado()['LUB-0001'].locais['D-01'] / 2)), local: 'D-01', localDestino: 'OFICINA' },
-      { codigo: 'CON-0002', quantidade: Math.min(8, Math.floor(estado()['CON-0002'].locais['G-02'] / 2)), local: 'G-02', localDestino: 'OFICINA' }] }, resp[0]);
-    const dz = estado()['PLI-0002'].locais['B-01'];
-    if (dz >= 2) movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Apoio à limpeza no pátio', itens: [{ codigo: 'PLI-0002', quantidade: 2, local: 'B-01', localDestino: 'CONTAINER-1' }] }, resp[1]);
+      { codigo: 'LUB-001', quantidade: Math.min(10, Math.floor(estado()['LUB-001'].locais['D-01'] / 2)), local: 'D-01', localDestino: 'OFICINA' },
+      { codigo: 'CON-002', quantidade: Math.min(8, Math.floor(estado()['CON-002'].locais['G-02'] / 2)), local: 'G-02', localDestino: 'OFICINA' }] }, resp[0]);
+    const dz = estado()['PLI-002'].locais['B-01'];
+    if (dz >= 2) movimentar({ tipo: 'Transferência', data: dT, justificativa: 'Apoio à limpeza no pátio', itens: [{ codigo: 'PLI-002', quantidade: 2, local: 'B-01', localDestino: 'CONTAINER-1' }] }, resp[1]);
     // endereços com estrutura por área: ALM = Corredor(3)·Coluna(3)·Nível(3); estante A..G vira coluna 001..007 do corredor 001
     DB.areas = [['ALM', 'Almoxarifado principal', 'Armazenagem', 'Corredor:3|Coluna:3|Nível:3'], ['OFICINA', 'Armário da oficina (uso rápido)', 'Armazenagem', ''], ['PATIO', 'Container de apoio no pátio', 'Armazenagem', 'Posição:2'],
       ['HIGIENIZACAO', 'EPIs aguardando higienização', 'Higienização', ''], ['GERAL', 'Local geral / não definido', 'Armazenagem', '']].map(a => ({ 'Área': a[0], 'Descrição': a[1], 'Tipo': a[2], 'Ativo': 'Sim', 'Estrutura': a[3] }));
@@ -901,10 +901,10 @@
     const adm = { nome: 'Carlos Almeida', permissoes: PERM_ADMIN() };
     const iv = API.abrirInventario({ data: dInv, tipo: 'Geral', familia: 'Acessórios de limpeza', observacao: 'Inventário mensal' }, { nome: 'Marcos Vieira' });
     const lin = DB.inventarioItens.filter(r => r['Inventário'] === iv.id);
-    const cont = r => ({ codigo: r['Código'], local: r['Local'], contado: r['Código'] === 'ALI-0003' ? Math.max(r['Saldo no sistema'] - 3, 0) : r['Saldo no sistema'], justificativa: 'Panos descartados por contaminação com óleo sem registro de saída' });
+    const cont = r => ({ codigo: r['Código'], local: r['Local'], contado: r['Código'] === 'ALI-003' ? Math.max(r['Saldo no sistema'] - 3, 0) : r['Saldo no sistema'], justificativa: 'Panos descartados por contaminação com óleo sem registro de saída' });
     API.contarInventario({ id: iv.id, itens: lin.map(cont) }, { nome: 'Tiago Nunes' });
-    API.contarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-0003').map(cont) }, { nome: 'Marcos Vieira' });
-    API.justificarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-0003').map(cont) }, { nome: 'Marcos Vieira' });
+    API.contarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-003').map(cont) }, { nome: 'Marcos Vieira' });
+    API.justificarInventario({ id: iv.id, itens: lin.filter(r => r['Código'] === 'ALI-003').map(cont) }, { nome: 'Marcos Vieira' });
     API.decidirInventario({ id: iv.id, aprovar: true, motivo: 'Conferido' }, adm);
     DB.movimentacoes.forEach(m => { if (m['Data'] > dInv && m['Inventário']) m['Data'] = dInv; });
     // centro de custo nas movimentações geradas
