@@ -1114,6 +1114,21 @@
   }
 
   // ------------------------------------------------------------------ LANÇAR
+  /** Entregas a convidados (S03) com EPI ainda não devolvido: { doc, pessoa, empresa, data, pend: {cod: q} } */
+  function convidadosAbertos() {
+    const docs = {};
+    C.movs.forEach(m => { if (!m.ativo || m.mov !== 'S03') return; const d = docs[m.doc] = docs[m.doc] || { doc: m.doc, pessoa: m.pessoa, empresa: (String(m.obs || '').match(/^Empresa: ([^|]+)/) || [])[1] || '', data: m.data, pend: {} }; d.pend[m.cod] = (d.pend[m.cod] || 0) + m.q; });
+    C.movs.forEach(m => { if (m.ativo && docs[m.docOrig] && (m.mov === 'E03' || m.mov === 'E04')) docs[m.docOrig].pend[m.cod] = (docs[m.docOrig].pend[m.cod] || 0) - m.q; });
+    return Object.values(docs).filter(d => Object.values(d.pend).some(q => q > 1e-9)).sort((a, b) => b.data.localeCompare(a.data));
+  }
+  /** "Devolvido por": funcionários + convidados com EPI pendente (valor "EV:documento") */
+  function selDevolvidoPor(id, valor) {
+    const conv = convidadosAbertos();
+    return '<select id="' + id + '"><option value="">Selecione…</option><optgroup label="Funcionários">' +
+      C.pessoas.filter(p => p.ativo).map(p => '<option' + (p.nome === valor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</optgroup>' +
+      (conv.length ? '<optgroup label="Convidados (EPI entregue em S03)">' + conv.map(d => '<option value="EV:' + esc(d.doc) + '"' + ('EV:' + d.doc === valor ? ' selected' : '') + '>' +
+        esc(d.pessoa + (d.empresa ? ' · ' + d.empresa.trim() : '') + ' · ' + d.doc + ' · ' + Object.keys(d.pend).filter(k => d.pend[k] > 1e-9).map(k => k + ' (' + qtd(d.pend[k]) + ')').join(', ')) + '</option>').join('') + '</optgroup>' : '') + '</select>';
+  }
   function selPessoas(id, valor) {
     const lista = C.pessoas.filter(p => p.ativo);
     return '<select id="' + id + '"><option value="">Selecione…</option>' + lista.map(p => '<option' + (p.nome === valor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select>';
@@ -1167,8 +1182,8 @@
     const ajuda = {
       E01: 'Recebimento de compra com nota fiscal. Informe NF, fornecedor e o local onde o material foi guardado. O valor unitário forma o custo médio.',
       E02: 'Entrada sem nota fiscal (bonificação, doação, material vindo de outra unidade). Informe a origem na observação.',
-      E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido.',
-      E04: 'EPI devolvido pelo funcionário para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
+      E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido. Para EPI de convidado, escolha a entrega (EV) em "Devolvido por".',
+      E04: 'EPI devolvido pelo funcionário ou pelo convidado (escolha a entrega EV em "Devolvido por") para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
       S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
       S02: 'Entrega de EPI ao funcionário, com CA e (se ativada na Configuração) assinatura na tela. Vale como ficha de EPI (NR-6).',
       S03: 'EPI para convidado ou visitante, sem cadastro: informe o nome e a empresa. Sai para o centro de custo de visitantes e não entra na ficha de EPI nem na durabilidade dos funcionários.',
@@ -1190,7 +1205,7 @@
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
       (c === 'S03' ? '<div class="campo"><label>Nome do convidado <span class="obr">*</span></label><input type="text" id="lPessoa" value="' + esc(L.pessoa || '') + '" placeholder="Nome completo" style="text-transform:uppercase"></div>' +
         '<div class="campo"><label>Empresa <span class="obr">*</span></label><input type="text" id="lEmpresa" value="' + esc(L.empresa || '') + '" placeholder="Ex.: PETROBRAS" style="text-transform:uppercase"></div>'
-        : t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
+        : t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + (c === 'E03' || c === 'E04' ? selDevolvidoPor('lPessoa', L.pessoa) + '<span class="nota">Convidado: escolha a entrega (EV) no fim da lista</span>' : selPessoas('lPessoa', L.pessoa)) + '</div>' : '') +
       (['S01', 'S03', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Centro de custo' + (c === 'S01' || c === 'S03' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest || (c === 'S03' ? ccVisitantes() : '')) + '</div>' : '') +
       (c === 'S02' ? '<div class="campo"><label>Motivo da entrega <span class="obr">*</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
       (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + esc(L.data || C.hoje) + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
@@ -1409,6 +1424,10 @@
     const dados = { mov: c, tipo: t, data: L.data, pessoa: c === 'S03' ? String(L.pessoa || '').trim().toUpperCase() : (L.pessoa || ''), destino: L.dest || (c === 'S02' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
       justificativa: L.just || '', observacao: L.obs || '', motivo: c === 'S02' ? (L.motivo || '') : c === 'S03' ? 'Convidado' : '', prevista: c === 'F01' ? L.prev : '', itens: L.itens,
       empresa: c === 'S03' ? String(L.empresa || '').trim().toUpperCase() : '' };
+    if ((c === 'E03' || c === 'E04') && /^EV:/.test(dados.pessoa)) {
+      const conv = convidadosAbertos().find(d => 'EV:' + d.doc === dados.pessoa);
+      dados.docOrigem = dados.pessoa.slice(3); dados.pessoa = conv ? conv.pessoa : '';
+    }
     if (((c === 'S02' || c === 'S03') && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
       const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;

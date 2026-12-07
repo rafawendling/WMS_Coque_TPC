@@ -1097,6 +1097,26 @@ function validarGrupos_(grupos, eu, ctx) {
       if (emp && String(g.observacao || '').indexOf('Empresa: ') !== 0) g.observacao = 'Empresa: ' + emp + (String(g.observacao || '').trim() ? ' | ' + String(g.observacao).trim() : '');
     }
     if (c === 'E04') (g.itens || []).forEach(function (it) { it.local = LOCAL_HIGIENIZACAO; });
+    // devolução de EPI entregue a convidado (S03): referência ao documento EV, sem cadastro em Pessoas
+    if ((c === 'E03' || c === 'E04') && /^EV-/i.test(String(g.docOrigem || '').trim())) {
+      const doc = String(g.docOrigem).trim().toUpperCase(); g.docOrigem = doc;
+      const ent = ctx.movs.filter(function (m) { return m['Status'] !== 'Estornado' && String(m['Documento']).trim() === doc && codMov_(m) === 'S03'; });
+      if (!ent.length) err('Entrega a convidado não encontrada: ' + doc + '.');
+      else {
+        g.pessoa = String(ent[0]['Entregue a / Devolvido por'] || '').trim();
+        const emp = String(ent[0]['Observação'] || '').match(/^Empresa: ([^|]+)/);
+        const marca = 'Devolução de convidado' + (emp ? ' (' + emp[1].trim() + ')' : '');
+        if (String(g.observacao || '').indexOf('Devolução de convidado') !== 0) g.observacao = marca + (String(g.observacao || '').trim() ? ' | ' + String(g.observacao).trim() : '');
+        const aberto = {};
+        ent.forEach(function (m) { aberto[m['Código']] = arred_((aberto[m['Código']] || 0) + num_(m['Quantidade'])); });
+        ctx.movs.forEach(function (m) { if (m['Status'] !== 'Estornado' && String(m['Doc. origem'] || '').trim() === doc && ['E03', 'E04'].indexOf(codMov_(m)) >= 0) aberto[m['Código']] = arred_((aberto[m['Código']] || 0) - num_(m['Quantidade'])); });
+        (g.itens || []).forEach(function (it) {
+          if (!(it.codigo in aberto)) err(it.codigo + ' não foi entregue ao convidado no ' + doc + '.');
+          else if (num_(it.quantidade) > aberto[it.codigo] + 1e-9) err('Quantidade maior que a pendente do convidado em ' + it.codigo + ' (' + Math.max(aberto[it.codigo], 0) + ').');
+          else aberto[it.codigo] = arred_(aberto[it.codigo] - num_(it.quantidade));
+        });
+      }
+    }
     if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias de ferramentas (nome começando com "Ferrament").');
     // ferramentas com patrimônio: cada item é uma unidade (quantidade 1)
     if (!ctx.unid) ctx.unid = unidades_(ctx.movs);
@@ -1410,8 +1430,8 @@ function estornar_(d, eu) {
   });
   // empréstimo com devolução/baixa registrada: estornar antes o retorno
   const docsAlvo = {}; alvos.forEach(function (m) { docsAlvo[m['Documento']] = true; });
-  const dep = movs.filter(function (m) { return m['Status'] !== 'Estornado' && m['Doc. origem'] && docsAlvo[m['Doc. origem']] && ['F02', 'F03'].indexOf(codMov_(m)) >= 0; });
-  if (dep.length) erro_('Este empréstimo já tem devolução/baixa (' + dep[0]['Documento'] + '). Estorne essa antes.');
+  const dep = movs.filter(function (m) { return m['Status'] !== 'Estornado' && m['Doc. origem'] && docsAlvo[m['Doc. origem']] && ['F02', 'F03', 'E03', 'E04'].indexOf(codMov_(m)) >= 0; });
+  if (dep.length) erro_('Este documento já tem devolução registrada (' + dep[0]['Documento'] + '). Estorne essa antes.');
   // estornar algo que colocou saldo num local não pode deixar esse local negativo
   const est = estado_(movs);
   const tira = {};
