@@ -35,6 +35,9 @@ jobs:
           mkdir -p cloudflare/dist
           cp index.html cloudflare/dist/
           cp -r assets cloudflare/dist/
+          # leitor de código de barras para iPhone/Firefox (ZXing, Apache 2.0); se falhar, o site busca na CDN
+          mkdir -p cloudflare/dist/assets/vendor
+          curl -fsSL --retry 3 https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js -o cloudflare/dist/assets/vendor/zxing.min.js || echo "::warning::ZXing não baixado; o site usa a CDN"
           # na Cloudflare o site fala com o próprio servidor (/api)
           if [ "$AMB" = "producao" ]; then
             echo "window.ALMOX_CONFIG = { nuvem: true, apiUrl: '/api' };" > cloudflare/dist/config.js
@@ -74,6 +77,9 @@ jobs:
           mkdir -p cloudflare/dist
           cp index.html cloudflare/dist/
           cp -r assets cloudflare/dist/
+          # leitor de código de barras para iPhone/Firefox (ZXing, Apache 2.0); se falhar, o site busca na CDN
+          mkdir -p cloudflare/dist/assets/vendor
+          curl -fsSL --retry 3 https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js -o cloudflare/dist/assets/vendor/zxing.min.js || echo "::warning::ZXing não baixado; o site usa a CDN"
           # na Cloudflare o site fala com o próprio servidor (/api)
           if [ "$AMB" = "producao" ]; then
             echo "window.ALMOX_CONFIG = { nuvem: true, apiUrl: '/api' };" > cloudflare/dist/config.js
