@@ -11,7 +11,7 @@
   const MOV = {
     E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'], E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'],
     E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'], E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
-    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
+    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'], S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
     T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'], A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'],
     A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'], H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'],
@@ -155,7 +155,8 @@
       const mats = (g.itens || []).map(it => DB.materiais.find(x => x['Código'] === it.codigo)).filter(Boolean);
       if (c === 'E01' && (!g.nf || !g.fornecedor)) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
       if (c === 'S01' && mats.some(m => ehEPI(m['Família']))) err('EPI se entrega pela tela Entrega de EPI (S02), com CA e assinatura.');
-      if ((c === 'S02' || c === 'E04') && mats.some(m => !ehEPI(m['Família']))) err(c + ' aceita somente materiais de famílias de EPI.');
+      if ((c === 'S02' || c === 'S03' || c === 'E04') && mats.some(m => !ehEPI(m['Família']))) err(c + ' aceita somente materiais de famílias de EPI.');
+      if (c === 'S03') { g.pessoa = String(g.pessoa || '').trim().toUpperCase(); if (!g.pessoa) err('Informe o nome do convidado.'); if (!String(g.empresa || '').trim()) err('Informe a empresa do convidado.'); g.motivo = 'Convidado'; if (String(g.observacao || '').indexOf('Empresa: ') !== 0) g.observacao = 'Empresa: ' + String(g.empresa || '').trim().toUpperCase() + (String(g.observacao || '').trim() ? ' | ' + g.observacao : ''); }
       if (c === 'E04') (g.itens || []).forEach(it => { it.local = 'HIGIENIZACAO'; });
       if (['F01', 'F02', 'F03'].includes(c) && mats.some(m => !ehFer(m['Família']))) err('Empréstimo é só para materiais de famílias de ferramentas.');
       const comPatr = new Set(DB.ferramentas.map(u => u['Código']));

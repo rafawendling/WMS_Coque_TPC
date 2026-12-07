@@ -86,7 +86,7 @@
     E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'],
     E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'], E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
     E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
-    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
+    S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'], S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
     T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
     A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
@@ -99,7 +99,7 @@
   const TELAS = {
     entradas: { titulo: 'Entradas', codigos: ['E01', 'E02', 'E03', 'E04'] },
     requisicao: { titulo: 'Requisição de material', codigos: ['S01'] },
-    epi: { titulo: 'Entrega de EPI', codigos: ['S02'] },
+    epi: { titulo: 'Entrega de EPI', codigos: ['S02', 'S03'] },
     descarte: { titulo: 'Sucata / descarte', codigos: ['D01', 'D02'] },
     transferencia: { titulo: 'Transferência entre locais', codigos: ['T01'] },
     ferramentas: { titulo: 'Novo empréstimo de ferramenta', codigos: ['F01'] }
@@ -662,7 +662,7 @@
   /** Análise de EPI: mesma regra da análise das fichas (intervalo entre entregas do mesmo tipo para a mesma pessoa ÷ quantidade). */
   function analiseEPI() {
     const funcaoDe = {}; C.pessoas.forEach(p => { funcaoDe[String(p.nome).trim().toLowerCase()] = p.funcao || '(sem função)'; });
-    const ents = C.movs.filter(m => m.ativo && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica') && m.pessoa && ehEPI(m.fam));
+    const ents = C.movs.filter(m => m.ativo && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica') && m.pessoa && m.mov !== 'S03' && ehEPI(m.fam));
     const primeira = {};
     ents.forEach(m => { const k = m.pessoa; if (!primeira[k] || m.data < primeira[k]) primeira[k] = m.data; });
     ents.forEach(m => {
@@ -824,7 +824,7 @@
   // Ficha de EPI por pessoa: escolhe a pessoa e abre a ficha para imprimir
   function renderPainelFicha() {
     const el = $('#aba-painel');
-    const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEPI(m.fam) && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
+    const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEPI(m.fam) && m.mov !== 'S03' && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
     const lista = C.pessoas.filter(p => p.ativo || ent[p.nome]);
     el.innerHTML = modoPainel() + '<div class="painel" style="margin-top:16px"><h3>Ficha de EPI</h3><div class="form-grade">' +
       '<div class="campo largo"><label>Pessoa</label><select id="fiPessoa"><option value="">Selecione…</option>' + lista.map(p => '<option value="' + esc(p.nome) + '">' + esc(p.nome + (p.funcao ? ' · ' + p.funcao : '') + (ent[p.nome] ? ' · ' + ent[p.nome].n + ' entrega(s)' : ' · sem entregas')) + '</option>').join('') + '</select></div>' +
@@ -1162,6 +1162,7 @@
     const c = L.mov;
     const t = L.tipo = MOVS[c][1];
     const semPessoas = !C.pessoas.some(p => p.ativo) && ['S01', 'S02', 'E03', 'E04', 'F01', 'D02'].includes(c);
+    const ccVisitantes = () => { const d = (C.destinos || []).find(x => x.ativo && /^visitante/i.test(String(x.nome || ''))); return d ? d.cod : ''; };
     const prazoEmp = num(C.cfg['Prazo padrão de empréstimo (dias)']) || 1;
     const ajuda = {
       E01: 'Recebimento de compra com nota fiscal. Informe NF, fornecedor e o local onde o material foi guardado. O valor unitário forma o custo médio.',
@@ -1170,6 +1171,7 @@
       E04: 'EPI devolvido pelo funcionário para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
       S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
       S02: 'Entrega de EPI ao funcionário, com CA e (se ativada na Configuração) assinatura na tela. Vale como ficha de EPI (NR-6).',
+      S03: 'EPI para convidado ou visitante, sem cadastro: informe o nome e a empresa. Sai para o centro de custo de visitantes e não entra na ficha de EPI nem na durabilidade dos funcionários.',
       D01: 'Material do estoque que vai para sucata ou lixo (avariado, vencido, contaminado, obsoleto). Sai do saldo do local, sem contar como consumo.',
       D02: 'O funcionário devolve um EPI/material usado que vai para o lixo. Registra a devolução, mas não volta ao saldo.',
       T01: 'Muda material de um local para outro sem alterar o saldo total. Use "Tudo" para transferir o saldo inteiro do item no local, ou "Esvaziar um local" para mover tudo o que há num local.',
@@ -1186,8 +1188,10 @@
       '<div class="painel"><div class="form-grade">' +
       '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(L.data || C.hoje) + '">' + (C.fimFechado ? '<span class="nota">Fechado até ' + fmtD(C.fimFechado) + '</span>' : '') + '</div>' +
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
-      (t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
-      (['S01', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Centro de custo' + (c === 'S01' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest) + '</div>' : '') +
+      (c === 'S03' ? '<div class="campo"><label>Nome do convidado <span class="obr">*</span></label><input type="text" id="lPessoa" value="' + esc(L.pessoa || '') + '" placeholder="Nome completo" style="text-transform:uppercase"></div>' +
+        '<div class="campo"><label>Empresa <span class="obr">*</span></label><input type="text" id="lEmpresa" value="' + esc(L.empresa || '') + '" placeholder="Ex.: PETROBRAS" style="text-transform:uppercase"></div>'
+        : t === 'Saída' || t.startsWith('Devolução') || t === 'Empréstimo' ? '<div class="campo"><label>' + (t === 'Saída' ? 'Entregue a' : t === 'Empréstimo' ? 'Retirado por' : 'Devolvido por') + ' <span class="obr">*</span></label>' + selPessoas('lPessoa', L.pessoa) + '</div>' : '') +
+      (['S01', 'S03', 'E03', 'F01'].includes(c) ? '<div class="campo"><label>Centro de custo' + (c === 'S01' || c === 'S03' ? ' <span class="obr">*</span>' : '') + '</label>' + selDestinos('lDest', L.dest || (c === 'S03' ? ccVisitantes() : '')) + '</div>' : '') +
       (c === 'S02' ? '<div class="campo"><label>Motivo da entrega <span class="obr">*</span></label><select id="lMotivo"><option value="">—</option>' + MOTIVOS_EPI.map(x => '<option' + (x === L.motivo ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '') +
       (c === 'F01' ? '<div class="campo"><label>Devolução prevista <span class="obr">*</span></label><input type="date" id="lPrev" min="' + esc(L.data || C.hoje) + '" value="' + esc(L.prev || somaDias(C.hoje, prazoEmp)) + '"></div>' : '') +
       (c === 'E01' ? '<div class="campo"><label>Nota fiscal <span class="obr">*</span></label><input type="text" id="lNf" value="' + esc(L.nf || '') + '"></div>' : '') +
@@ -1295,7 +1299,7 @@
   }
   /** quais materiais cada código aceita */
   function filtroMat(c) {
-    if (c === 'S02' || c === 'E04') return m => m.epi;
+    if (c === 'S02' || c === 'S03' || c === 'E04') return m => m.epi;
     if (c === 'S01') return m => !m.epi && !(C.unidades || []).some(u => u.cod === m.cod);
     if (c === 'F01') return m => ehFerramenta(m.fam);
     return null;
@@ -1317,7 +1321,7 @@
 
   function guardaLanc() {
     const L = UI.lanc, v = id => { const x = $('#' + id); return x ? x.value : undefined; };
-    L.data = v('lData'); L.pessoa = v('lPessoa'); L.dest = v('lDest');
+    L.data = v('lData'); L.pessoa = v('lPessoa'); L.dest = v('lDest'); L.empresa = v('lEmpresa');
     L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs'); L.motivo = v('lMotivo'); L.prev = v('lPrev');
   }
 
@@ -1392,8 +1396,9 @@
     const L = UI.lanc, t = L.tipo, c = L.mov;
     const falta = [];
     if (!L.data) falta.push('data');
-    if ((t === 'Saída' || t.startsWith('Devolução') || c === 'F01') && !L.pessoa) falta.push(t === 'Saída' ? 'entregue a' : c === 'F01' ? 'retirado por' : 'devolvido por');
-    if (c === 'S01' && !L.dest) falta.push('centro de custo');
+    if ((t === 'Saída' || t.startsWith('Devolução') || c === 'F01') && !String(L.pessoa || '').trim()) falta.push(c === 'S03' ? 'nome do convidado' : t === 'Saída' ? 'entregue a' : c === 'F01' ? 'retirado por' : 'devolvido por');
+    if ((c === 'S01' || c === 'S03') && !L.dest) falta.push('centro de custo');
+    if (c === 'S03' && !String(L.empresa || '').trim()) falta.push('empresa');
     if (L.data && C.fimFechado && L.data <= C.fimFechado) { toast('Período fechado até ' + fmtD(C.fimFechado) + '. Use uma data posterior.', 'erro'); return; }
     if (c === 'S02' && !L.motivo) falta.push('motivo da entrega');
     if (c === 'E01' && (!String(L.nf || '').trim() || !String(L.forn || '').trim())) falta.push('nota fiscal e fornecedor');
@@ -1401,9 +1406,10 @@
     if ((t.startsWith('Ajuste') || t === 'Descarte') && !String(L.just || '').trim()) falta.push(t === 'Descarte' ? 'motivo do descarte' : 'justificativa');
     if (!L.itens.length) falta.push('itens');
     if (falta.length) { toast('Preencha: ' + falta.join(', ') + '.', 'erro'); return; }
-    const dados = { mov: c, tipo: t, data: L.data, pessoa: L.pessoa || '', destino: L.dest || (c === 'S02' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
-      justificativa: L.just || '', observacao: L.obs || '', motivo: c === 'S02' ? (L.motivo || '') : '', prevista: c === 'F01' ? L.prev : '', itens: L.itens };
-    if ((c === 'S02' && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
+    const dados = { mov: c, tipo: t, data: L.data, pessoa: c === 'S03' ? String(L.pessoa || '').trim().toUpperCase() : (L.pessoa || ''), destino: L.dest || (c === 'S02' ? DESTINO_EPI : ''), nf: L.nf || '', fornecedor: L.forn || '', requisicao: L.req || '',
+      justificativa: L.just || '', observacao: L.obs || '', motivo: c === 'S02' ? (L.motivo || '') : c === 'S03' ? 'Convidado' : '', prevista: c === 'F01' ? L.prev : '', itens: L.itens,
+      empresa: c === 'S03' ? String(L.empresa || '').trim().toUpperCase() : '' };
+    if (((c === 'S02' || c === 'S03') && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
       const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;

@@ -124,6 +124,7 @@ const MOV = {
   E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
   S01: ['Requisição de material', 'Saída', 'saida', 'RQ'],
   S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
+  S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
   D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'],
   D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
   T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
@@ -1084,7 +1085,17 @@ function validarGrupos_(grupos, eu, ctx) {
     const mats = function () { return (g.itens || []).map(function (it) { return ctx.mats[it.codigo]; }).filter(Boolean); };
     if (c === 'E01' && (!String(g.nf || '').trim() || !String(g.fornecedor || '').trim())) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
     if (c === 'S01' && mats().some(function (m) { return ehEPI_(m['Família']); })) err('EPI se entrega pela tela Entrega de EPI (S02), com CA e assinatura.');
-    if ((c === 'S02' || c === 'E04') && mats().some(function (m) { return !ehEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI.');
+    if ((c === 'S02' || c === 'S03' || c === 'E04') && mats().some(function (m) { return !ehEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI.');
+    // S03: convidado/visitante, sem cadastro em Pessoas; vai para o centro de custo de visitantes e não entra na ficha nem na durabilidade
+    if (c === 'S03') {
+      g.pessoa = String(g.pessoa || '').trim().toUpperCase();
+      const emp = String(g.empresa || '').trim().toUpperCase();
+      if (!g.pessoa) err('Informe o nome do convidado.');
+      if (!emp) err('Informe a empresa do convidado.');
+      if (!String(g.destino || '').trim()) err('Informe o centro de custo (ex.: Visitantes / convidados).');
+      g.motivo = 'Convidado';
+      if (emp && String(g.observacao || '').indexOf('Empresa: ') !== 0) g.observacao = 'Empresa: ' + emp + (String(g.observacao || '').trim() ? ' | ' + String(g.observacao).trim() : '');
+    }
     if (c === 'E04') (g.itens || []).forEach(function (it) { it.local = LOCAL_HIGIENIZACAO; });
     if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias de ferramentas (nome começando com "Ferrament").');
     // ferramentas com patrimônio: cada item é uma unidade (quantidade 1)
@@ -1153,7 +1164,7 @@ function validarGrupos_(grupos, eu, ctx) {
     else if (ctx.fimFechado && fmtData_(dt) <= ctx.fimFechado) err('Período fechado até ' + dataBR_(ctx.fimFechado) + '. Lance com data posterior ou peça ao administrador para reabrir o período.');
     const temEPI = (g.itens || []).some(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
     const soEPI = (g.itens || []).length && (g.itens || []).every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
-    if (soEPI && (g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.destino || '').trim()) g.destino = DESTINO_EPI;
+    if (soEPI && c !== 'S03' && (g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.destino || '').trim()) g.destino = DESTINO_EPI;
     if ((g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.pessoa || '').trim()) err('Informe para quem o material foi entregue.');
     if (g.tipo === 'Saída' && !String(g.destino || '').trim()) err('Informe o centro de custo.');
     if (String(g.destino || '').trim()) {
@@ -1167,9 +1178,9 @@ function validarGrupos_(grupos, eu, ctx) {
     if ((g.tipo === 'Devolução' || g.tipo === 'Devolução p/ descarte') && !String(g.pessoa || '').trim()) err('Informe quem devolveu o material.');
     if (g.tipo === 'Descarte' && !String(g.justificativa || '').trim()) err('Descarte exige o motivo (sucata, vencido, avariado...).');
     if (g.tipo === 'Saída' && temEPI) {
-      if (MOTIVOS_EPI.indexOf(g.motivo) < 0) err('Informe o motivo da entrega do EPI.');
+      if (c !== 'S03' && MOTIVOS_EPI.indexOf(g.motivo) < 0) err('Informe o motivo da entrega do EPI.');
       // aceite: assinatura na tela (site) ou referência à ficha física (importação de fichas)
-      if (exigeAssinaturaEPI_() && !g.assinatura && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura do funcionário.');
+      if (exigeAssinaturaEPI_() && !g.assinatura && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura ' + (c === 'S03' ? 'do convidado.' : 'do funcionário.'));
       if (g.assinatura && (String(g.assinatura).indexOf('data:image/png;base64,') !== 0 || String(g.assinatura).length > 48000)) err('Assinatura inválida. Peça para assinar de novo.');
     }
     if (g.tipo.indexOf('Ajuste') === 0 && !String(g.justificativa || '').trim()) err('Ajuste exige justificativa.');
