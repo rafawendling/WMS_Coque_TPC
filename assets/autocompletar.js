@@ -58,7 +58,8 @@
     }
     const dl = document.getElementById(el.dataset.lista);
     if (!dl) return [];
-    return Array.from(dl.options).map(o => ({ valor: o.value, texto: o.value, detalhe: (o.label && o.label !== o.value) ? o.label : (o.textContent.trim() !== o.value ? o.textContent.trim() : ''), grupo: '' }));
+    // sempre em ordem de código (o texto começa pelo código: ALI-001 — …)
+    return Array.from(dl.options).map(o => ({ valor: o.value, texto: o.value, detalhe: (o.label && o.label !== o.value) ? o.label : (o.textContent.trim() !== o.value ? o.textContent.trim() : ''), grupo: '' })).sort((x, y) => x.valor.localeCompare(y.valor, 'pt-BR', { numeric: true, sensitivity: 'base' }));
   }
 
   function filtrar(el, todos) {

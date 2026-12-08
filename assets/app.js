@@ -476,6 +476,7 @@
         sit: grav === 'Baixada' ? 'Baixada' : e ? (e.atraso > 0 ? 'Atrasada' : 'Emprestada') : grav, com: e ? e.pessoa : '', doc: e ? e.doc : '', prevista: e ? e.prevista : '' };
     }).filter(u => u.pat).sort((a, b) => a.pat.localeCompare(b.pat, 'pt-BR', { numeric: true }));
     const mapaUn = {}; unidades.forEach(u => { mapaUn[u.pat] = u; });
+    mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     C = { unidades, mapaUn, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
@@ -1233,6 +1234,7 @@
         '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '') +
       (transf ? '<label class="check" style="min-height:auto"><input type="checkbox" id="iPadrao"> Tornar o destino o local padrão</label>' : '') +
       '<button class="btn" type="button" id="iAdd">Adicionar</button>' +
+      '<button class="btn" type="button" id="iLimpa" title="Apaga o que foi digitado nesta linha (os itens já adicionados ficam)">Limpar linha</button>' +
       '</div><div class="info-saldo" id="iInfo"></div>' +
       (transf ? '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Esvaziar um local (transferir tudo o que há nele)</summary>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo"><label>Local de origem</label>' + selLocal('eOrig', '', {}) + '</div>' +
@@ -1292,6 +1294,7 @@
       $('#iQ').value = Math.max(dispLocal(m.cod, loc), 0);
     };
     $('#iAdd').onclick = adicionarItem;
+    $('#iLimpa').onclick = () => limparLinhaItem();
     if ($('#lPrev')) $('#lData').addEventListener('change', () => { $('#lPrev').min = $('#lData').value; if ($('#lPrev').value < $('#lData').value) $('#lPrev').value = $('#lData').value; });
     $('#iQ').onkeydown = e => { if (e.key === 'Enter') adicionarItem(); };
     if ($('#eAdd')) $('#eAdd').onclick = () => {
@@ -1375,10 +1378,17 @@
       if (q > disp + 1e-9) { toast('Saldo insuficiente em ' + loc + ': ' + qtd(Math.max(disp, 0)) + ' ' + m.un + ' disponível (considerando a lista).', 'erro'); return; }
     }
     L.itens.push(it);
-    $('#iMat').value = ''; $('#iQ').value = ''; $('#iInfo').textContent = '';
-    $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>';
-    if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
+    limparLinhaItem(true);
     renderItensLanc();
+  }
+  /** apaga os campos da linha de inclusão de item (material, local, quantidade, valor, lote…) */
+  function limparLinhaItem(depoisDeAdicionar) {
+    $('#iMat').value = ''; $('#iQ').value = ''; $('#iInfo').textContent = '';
+    if ($('#iLoc') && $('#iLoc').tagName === 'SELECT') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>';
+    if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
+    if ($('#iCaWrap')) { $('#iCaWrap').classList.add('oculto'); $('#iCaBox').innerHTML = ''; }
+    if (!depoisDeAdicionar && $('#iDest')) { $('#iDest').value = ''; $('#iDest').dispatchEvent(new Event('change', { bubbles: true })); }
+    if (!depoisDeAdicionar && $('#iPadrao')) $('#iPadrao').checked = false;
     $('#iMat').focus();
   }
 
@@ -1609,7 +1619,7 @@
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
         '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '')) + '</option>').join('') + '</datalist>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-001-P01)"></div>' +
-        '<button class="btn" type="button" id="nAdd">Adicionar</button></div>' +
+        '<button class="btn" type="button" id="nAdd">Adicionar</button><button class="btn" type="button" id="nLimpa" title="Apaga o que foi digitado nesta linha">Limpar linha</button></div>' +
         '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
     } else {
@@ -1683,6 +1693,7 @@
       guardaNovo(); N.itens.push(p); renderFerramentas(); $('#nUn').focus();
     };
     $('#nAdd').onclick = add; $('#nUn').onkeydown = e => { if (e.key === 'Enter') add(); };
+    $('#nLimpa').onclick = () => { $('#nUn').value = ''; $('#nUn').focus(); };
     $$('[data-nrm]').forEach(b => b.onclick = () => { guardaNovo(); N.itens.splice(+b.dataset.nrm, 1); renderFerramentas(); });
     $('#nLimpar').onclick = () => { UI.ferr.novo = { itens: [] }; renderFerramentas(); };
     $('#nGravar').onclick = async e => {
