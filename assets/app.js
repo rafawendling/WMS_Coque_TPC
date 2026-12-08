@@ -498,7 +498,7 @@
     const lim = opc.limite || 500;
     const mostra = rows.slice(0, lim);
     const th = cols.map((c, i) => '<th data-t="' + id + '" data-c="' + i + '" class="' + (c.num ? 'num ' : '') + (c.k ? '' : 'sem-ordem') + '">' + esc(c.t) +
-      (s && s.c === i ? (s.d > 0 ? ' ▲' : ' ▼') : '') + '</th>').join('');
+      (s && s.c === i ? (s.d > 0 ? '\u00a0▲' : '\u00a0▼') : '') + '</th>').join('');
     const tb = mostra.map((r, ri) => '<tr class="' + (opc.cls ? opc.cls(r) : '') + (opc.clique ? ' clicavel' : '') + '" data-i="' + ri + '">' +
       cols.map(c => '<td class="' + (c.num ? 'num ' : '') + (c.cls || '') + '">' + c.h(r) + '</td>').join('') + '</tr>').join('');
     const html = '<div class="tab-wrap"><table><thead><tr>' + th + '</tr></thead><tbody>' +

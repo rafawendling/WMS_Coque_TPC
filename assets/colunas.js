@@ -12,7 +12,10 @@
     'th:hover .col-res::after,th .col-res.ativo::after{background:#9fb3d9}' +
     '@media (pointer:coarse){th .col-res{width:16px}th .col-res::after{background:#c9d6ee}}' +
     'table.col-fixas{table-layout:fixed}' +
-    'table.col-fixas td,table.col-fixas th{overflow-wrap:anywhere}';
+    'table.col-fixas td{overflow-wrap:normal}' +
+    // cabeçalho de coluna estreitada: quebra em até duas linhas (a largura mínima garante que caiba)
+    'table.col-fixas th{white-space:normal;line-height:1.25;vertical-align:bottom}' +
+    'table.col-fixas th.th-estreita{font-size:11px}';
   document.head.appendChild(css);
 
   let prefs = null, carregando = null, salvarT = null, pendente = {};
@@ -62,9 +65,13 @@
   function aplicar(tab, chave) {
     const lw = prefs && prefs[chave];
     const ths = Array.from(tab.querySelectorAll('thead tr:first-child th'));
-    if (!lw) { tab.classList.remove('col-fixas'); tab.style.width = ''; ths.forEach(th => { th.style.width = ''; }); return; }
+    if (!lw) { tab.classList.remove('col-fixas'); tab.style.width = ''; ths.forEach(th => { th.style.width = ''; th.classList.remove('th-estreita'); }); return; }
     let total = 0;
-    ths.forEach(th => { const w = lw[titulo(th)]; if (w) { th.style.width = w + 'px'; total += w; } else { total += th.offsetWidth || 100; th.style.width = (th.offsetWidth || 100) + 'px'; } });
+    ths.forEach(th => {
+      let w = lw[titulo(th)] || th.offsetWidth || 100;
+      if (lw[titulo(th)]) { w = Math.max(w, minimoTh(th)); th.classList.toggle('th-estreita', w < minimo(th)); }
+      th.style.width = w + 'px'; total += w;
+    });
     tab.classList.add('col-fixas');
     tab.style.width = total + 'px';
     tab.style.minWidth = '';
@@ -75,6 +82,40 @@
     tab.querySelectorAll('thead tr:first-child th').forEach(th => { out[titulo(th)] = Math.round(th.getBoundingClientRect().width); });
     return out;
   }
+
+  // menor largura em que o título do cabeçalho cabe em até duas linhas (com o espaço da borda de ajuste)
+  const medidor = document.createElement('span');
+  medidor.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:normal;line-height:1.25';
+  function minimo(th, fonte) {
+    const cs = getComputedStyle(th);
+    medidor.style.font = cs.fontWeight + ' ' + (fonte || cs.fontSize) + ' ' + cs.fontFamily;
+    medidor.style.lineHeight = '1.25';
+    medidor.textContent = titulo(th);
+    if (!medidor.isConnected) document.body.appendChild(medidor);
+    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 2;
+    medidor.style.width = 'auto'; medidor.style.whiteSpace = 'nowrap';
+    const inteiro = medidor.getBoundingClientRect().width;
+    medidor.style.whiteSpace = 'normal';
+    const linha = parseFloat(fonte || cs.fontSize) * 1.25;
+    let lo = 10, hi = Math.ceil(inteiro) + 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; medidor.style.width = mid + 'px'; if (medidor.scrollWidth <= mid && medidor.getBoundingClientRect().height <= linha * 2 + 1) hi = mid; else lo = mid + 1; }
+    return Math.ceil(lo + pad);
+  }
+  // as palavras do corpo da coluna não são cortadas no meio: a coluna não fica mais estreita que a maior palavra
+  const cv = document.createElement('canvas').getContext('2d');
+  function maiorPalavra(th) {
+    const tab = th.closest('table'), idx = Array.from(th.parentNode.children).indexOf(th);
+    let max = 0;
+    Array.from(tab.tBodies[0] ? tab.tBodies[0].rows : []).slice(0, 300).forEach(tr => {
+      const td = tr.cells[idx]; if (!td || td.colSpan > 1) return;
+      const cs = getComputedStyle(td.firstElementChild || td);
+      cv.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      td.textContent.split(/\s+/).forEach(p => { if (p) max = Math.max(max, cv.measureText(p).width); });
+    });
+    const cs = getComputedStyle(th);
+    return max ? Math.ceil(max + parseFloat(cs.paddingLeft) + 12) : 0;
+  }
+  function minimoTh(th) { return Math.max(minimo(th, '11px'), maiorPalavra(th)); }
 
   let arrastou = 0;
   document.addEventListener('click', e => { if (Date.now() - arrastou < 400 && e.target.closest('th')) { e.stopPropagation(); e.preventDefault(); } }, true);
@@ -98,7 +139,9 @@
         h.classList.add('ativo');
         try { h.setPointerCapture(e.pointerId); } catch (er) { /* ignora */ }
         const mover = ev => {
-          const w = Math.max(40, Math.round(w0 + ev.clientX - x0));
+          const piso = minimoTh(th);
+          const w = Math.max(piso, Math.round(w0 + ev.clientX - x0));
+          th.classList.toggle('th-estreita', w < minimo(th) );
           lw[nome] = w; prefs[chave] = lw; aplicar(tab, chave);
         };
         const soltar = () => {
