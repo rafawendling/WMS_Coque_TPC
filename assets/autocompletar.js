@@ -133,14 +133,15 @@
     el.addEventListener('input', () => { if (!el._acInterno) abrir(el); });
     el.addEventListener('focus', () => { if (el._acSelect) sincronizar(el); abrir(el); if (el._acSelect) el.select(); });
     el.addEventListener('click', () => { if (!aberta || aberta.el !== el) abrir(el); });
+    // em captura: roda antes do Enter do app (que adiciona o item), assim o Enter na lista só escolhe a opção
     el.addEventListener('keydown', e => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!aberta || aberta.el !== el) abrir(el); marcar(e.key === 'ArrowDown' ? 1 : -1); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); if (!aberta || aberta.el !== el) abrir(el); marcar(e.key === 'ArrowDown' ? 1 : -1); }
       else if (e.key === 'Enter' && aberta && aberta.el === el) {
         const o = aberta.ativo >= 0 ? aberta.itens[aberta.ativo] : (aberta.itens.length === 1 ? aberta.itens[0] : null);
-        if (o) { e.preventDefault(); escolher(el, o); }
+        if (o) { e.preventDefault(); e.stopImmediatePropagation(); escolher(el, o); }
       } else if (e.key === 'Escape' && aberta && aberta.el === el) { e.preventDefault(); fechar(); if (el._acSelect) el.value = el._acTexto; }
       else if (e.key === 'Tab' && aberta && aberta.el === el && aberta.ativo >= 0) escolher(el, aberta.itens[aberta.ativo]);
-    });
+    }, true);
     el.addEventListener('blur', () => setTimeout(() => {
       if (document.activeElement === el) return;
       if (aberta && aberta.el === el) fechar();
