@@ -38,7 +38,12 @@
     const w = document.createElement('span'); w.className = 'cam-wrap' + (el.tagName === 'SELECT' ? ' sel' : '');
     const pai = el.parentNode;
     if (getComputedStyle(pai).display.indexOf('flex') >= 0) w.style.flex = getComputedStyle(el).flex || '1 1 auto';
+    // mover o campo para dentro do invólucro tira o foco; as buscas redesenham a tela a cada letra e põem o foco no campo novo
+    const foco = document.activeElement === el;
+    let ini = null, fim = null;
+    try { ini = el.selectionStart; fim = el.selectionEnd; } catch (e) { /* select não tem seleção */ }
     pai.insertBefore(w, el); w.appendChild(el);
+    if (foco) { el.focus({ preventScroll: true }); try { if (ini != null) el.setSelectionRange(ini, fim); } catch (e) { /* ignora */ } }
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'btn-cam'; b.title = 'Ler código de barras ou QR Code com a câmera'; b.setAttribute('aria-label', b.title);
     b.innerHTML = icone;
