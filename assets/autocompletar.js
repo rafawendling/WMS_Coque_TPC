@@ -25,6 +25,7 @@
   document.head.appendChild(css);
 
   let aberta = null; // { el, caixa, itens, ativo }
+  window.acFechar = () => fechar();
 
   function fechar() {
     if (!aberta) return;

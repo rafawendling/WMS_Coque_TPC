@@ -79,9 +79,12 @@
       const op = dl && Array.from(dl.options).find(o => o.value.split(' — ')[0].trim().toUpperCase() === V);
       el.value = op ? op.value : (el.id === 'cCA' || el.id === 'caNum' ? v.replace(/\D/g, '') : v);
     }
+    el._acInterno = true; // a leitura já escolheu: a lista de busca não precisa abrir
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+    el._acInterno = false;
     el.focus();
+    setTimeout(() => { if (window.acFechar) window.acFechar(); }, 0);
     if (navigator.vibrate) navigator.vibrate(80);
   }
   function aviso(t) {
