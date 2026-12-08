@@ -1823,14 +1823,16 @@
       linhas.map((l, i) => '<tr><td><strong>' + esc(l.cod) + '</strong> ' + esc(mat ? l.desc : tipo === 'endereco' ? l.pos : l.desc) + '</td>' +
         (mat ? '<td>' + (l.ca ? 'CA ' + esc(l.ca) : '<span class="nota">—</span>') + '</td><td>' + (l.lote || l.validade ? esc((l.lote || 's/ lote') + (l.validade ? ' · ' + fmtD(l.validade) : '')) : '<span class="nota">—</span>') + '</td>' : '') +
         '<td class="num"><input type="number" min="0" max="500" step="1" data-etqc="' + i + '" value="' + (l.copias == null ? 1 : l.copias) + '" style="width:80px"></td></tr>').join('') + '</tbody></table></div>' +
-      '<div class="rodape-form" style="flex-wrap:wrap"><button class="btn" type="button" data-etqf="a4">Impressora comum (A4, ' + T.cols + ' por linha)</button>' +
+      '<div class="rodape-form" style="flex-wrap:wrap"><button class="btn" type="button" data-etqf="folha">Folha adesiva A4 · 22 por folha (99 × 25,4 mm)</button><button class="btn" type="button" data-etqf="a4">Impressora comum (A4, ' + T.cols + ' por linha)</button>' +
       '<button class="btn" type="button" data-etqf="rolo">Rolo ' + String(T.w / 10).replace('.', ',') + ' × ' + String(T.h / 10).replace('.', ',') + ' (PDF)</button><button class="btn prim" type="button" data-etqf="zpl">Zebra (arquivo ZPL)</button></div>' +
       '<p class="nota">A4: imprima em 100% (sem ajustar à página) e recorte na linha tracejada. Rolo: escolha o papel ' + T.w + ' × ' + T.h + ' mm no driver da impressora. Zebra: o arquivo .zpl (203 dpi) é enviado direto à impressora (ex.: Zebra Setup Utilities → Enviar arquivo).</p>');
     $$('[data-etqtodas]').forEach(b => b.onclick = () => $$('[data-etqc]').forEach(x => { x.value = b.dataset.etqtodas; }));
     $$('[data-etqf]').forEach(b => b.onclick = () => {
       const lista = []; UI.etq.linhas.forEach((l, i) => { const n = Math.max(0, Math.min(500, Math.floor(num($('[data-etqc="' + i + '"]').value)))); if (n) lista.push(Object.assign({}, l, { copias: n })); });
       if (!lista.length) { toast('Todas as cópias estão em 0.', 'erro'); return; }
-      if (b.dataset.etqf === 'zpl') baixarZPL(UI.etq.tipo, lista); else imprimirEtiquetasPDF(UI.etq.tipo, lista, b.dataset.etqf);
+      if (b.dataset.etqf === 'zpl') baixarZPL(UI.etq.tipo, lista);
+      else if (b.dataset.etqf === 'folha') abrirFolhaEtiquetas(UI.etq.tipo, lista);
+      else imprimirEtiquetasPDF(UI.etq.tipo, lista, b.dataset.etqf);
     });
   }
   function rodapeEtiqueta(l) {
@@ -1889,6 +1891,123 @@
       (rolo ? todas.join('') : '<div class="gr">' + todas.join('') + '</div>') +
       '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
     w.document.close();
+  }
+  // ---- Folha adesiva A4 com 22 etiquetas de 99 × 25,4 mm (2 colunas × 11 linhas, tipo Pimaco).
+  // As posições já usadas da folha em andamento ficam guardadas no usuário: a próxima impressão começa nas livres.
+  const FOLHA = { cols: 2, rows: 11, w: 99, h: 25.4, top: 9.16, left: 5, gapX: 2.14 }; // Maxprint A4354 (medido na folha)
+  const FOLHA_N = FOLHA.cols * FOLHA.rows;
+  async function lerFolha() {
+    if (DEMO) { try { return JSON.parse(localStorage.getItem('almox_folha') || '{}'); } catch (e) { return {}; } }
+    try { const r = await chamar('lerPrefs', {}); return (r && r.ok && r.prefs && r.prefs.etiquetas) || {}; } catch (e) { return {}; }
+  }
+  async function gravarFolha(f) {
+    if (DEMO) { localStorage.setItem('almox_folha', JSON.stringify(f)); return true; }
+    try { const r = await chamar('salvarPrefs', { etiquetas: f }); return !!(r && r.ok); } catch (e) { return false; }
+  }
+  /** posições livres em ordem de leitura (linha a linha, da esquerda para a direita) */
+  const livresDe = usadas => { const u = new Set(usadas || []); const out = []; for (let i = 0; i < FOLHA_N; i++) if (!u.has(i)) out.push(i); return out; };
+  /** onde cada etiqueta vai: [{ folha, pos }]. A 1ª folha usa só as livres; as seguintes são folhas novas. */
+  function planoFolha(total, usadas) {
+    const livres = livresDe(usadas), out = [];
+    for (let k = 0; k < total; k++) {
+      if (k < livres.length) out.push({ folha: 0, pos: livres[k] });
+      else { const r = k - livres.length; out.push({ folha: 1 + Math.floor(r / FOLHA_N), pos: r % FOLHA_N }); }
+    }
+    return out;
+  }
+  async function abrirFolhaEtiquetas(tipo, lista) {
+    const total = lista.reduce((s, l) => s + l.copias, 0);
+    abrirModal('Folha adesiva A4 · 22 etiquetas', '<p class="nota">Carregando a folha em uso…</p>');
+    const F = await lerFolha();
+    const mg = (v, d) => (v == null || v === '' || isNaN(Number(v))) ? d : Number(v);
+    const st = { usadas: (F.usadas || []).filter(i => i >= 0 && i < FOLHA_N), top: mg(F.top, FOLHA.top), left: mg(F.left, FOLHA.left), gap: mg(F.gap, FOLHA.gapX) };
+    const lerMargens = () => { st.top = mg(num($('#fpTop').value), FOLHA.top); st.left = mg(num($('#fpLeft').value), FOLHA.left); st.gap = mg(num($('#fpGap').value), FOLHA.gapX); };
+    const desenhar = () => {
+      const plano = planoFolha(total, st.usadas), novas = plano.length ? Math.max(...plano.map(p => p.folha)) : 0;
+      const nestas = new Set(plano.filter(p => p.folha === 0).map(p => p.pos)), u = new Set(st.usadas);
+      let mapa = '';
+      for (let i = 0; i < FOLHA_N; i++) mapa += '<button type="button" class="fp ' + (u.has(i) ? 'usada' : nestas.has(i) ? 'vai' : '') + '" data-fp="' + i + '" title="Posição ' + (i + 1) + (u.has(i) ? ' · já usada (clique para liberar)' : ' · livre (clique para marcar como usada)') + '">' + (u.has(i) ? '' : nestas.has(i) ? (plano.findIndex(p => p.folha === 0 && p.pos === i) + 1) : '') + '</button>';
+      const html = '<p class="nota">Marque na folha as posições que <strong>já foram usadas</strong> (cinza). As ' + total + ' etiqueta(s) saem nas posições livres, na ordem dos números' +
+        (novas ? ', e o restante continua em <strong>' + novas + ' folha(s) nova(s)</strong>' : '') + '. Depois de imprimir, confirme para o sistema guardar quais posições foram usadas.</p>' +
+        '<div class="folha-wrap"><div class="folha-mapa">' + mapa + '</div><div class="folha-leg">' +
+        '<p><span class="fp usada"></span> já usada</p><p><span class="fp vai">1</span> vai imprimir aqui</p><p><span class="fp"></span> continua livre</p>' +
+        '<p class="nota" style="margin-top:10px">' + livresDe(st.usadas).length + ' livre(s) nesta folha</p>' +
+        '<div class="linha-acoes" style="margin:8px 0;justify-content:flex-start;gap:6px"><button class="btn peq" type="button" id="fpNova">Folha nova</button><button class="btn peq" type="button" id="fpTodas">Marcar todas usadas</button></div>' +
+        '<details><summary class="nota" style="cursor:pointer">Margens da folha (mm)</summary><div class="form-grade" style="margin-top:6px">' +
+        '<div class="campo"><label>Superior</label><input type="number" step="0.1" min="0" max="30" id="fpTop" value="' + st.top + '"></div>' +
+        '<div class="campo"><label>Esquerda</label><input type="number" step="0.1" min="0" max="30" id="fpLeft" value="' + st.left + '"></div>' +
+        '<div class="campo"><label>Entre colunas</label><input type="number" step="0.1" min="0" max="30" id="fpGap" value="' + st.gap + '"></div></div>' +
+        '<p class="nota">Padrão Maxprint A4354: ' + String(FOLHA.top).replace('.', ',') + ' / ' + String(FOLHA.left).replace('.', ',') + ' / ' + String(FOLHA.gapX).replace('.', ',') + ' mm. Imprima a folha de teste numa folha comum, coloque contra a luz sobre a folha de etiquetas e ajuste se precisar.</p>' +
+        '<div class="linha-acoes" style="margin:6px 0;justify-content:flex-start;gap:6px"><button class="btn peq" type="button" id="fpTeste">Imprimir folha de teste</button><button class="btn peq" type="button" id="fpPadrao">Voltar ao padrão</button></div></details></div></div>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="fpCanc">Cancelar</button><button class="btn prim" type="button" id="fpImp">Imprimir ' + total + ' etiqueta(s)</button></div>';
+      abrirModal('Folha adesiva A4 · 22 etiquetas (99 × 25,4 mm)', html);
+      $$('[data-fp]').forEach(b => b.onclick = () => { const i = +b.dataset.fp; st.usadas = u.has(i) ? st.usadas.filter(x => x !== i) : st.usadas.concat(i); desenhar(); });
+      $('#fpNova').onclick = () => { st.usadas = []; desenhar(); };
+      $('#fpTodas').onclick = () => { st.usadas = Array.from({ length: FOLHA_N }, (_, i) => i); desenhar(); };
+      ['#fpTop', '#fpLeft', '#fpGap'].forEach(id => { $(id).onchange = () => { lerMargens(); gravarFolha({ usadas: st.usadas, top: st.top, left: st.left, gap: st.gap }); }; });
+      $('#fpPadrao').onclick = () => { st.top = FOLHA.top; st.left = FOLHA.left; st.gap = FOLHA.gapX; gravarFolha({ usadas: st.usadas, top: st.top, left: st.left, gap: st.gap }); desenhar(); $('#modal details').open = true; };
+      $('#fpTeste').onclick = () => { lerMargens(); imprimirFolhaEtiquetas(tipo, [], [], st, true); };
+      $('#fpCanc').onclick = fecharModal;
+      $('#fpImp').onclick = () => {
+        lerMargens();
+        if (!imprimirFolhaEtiquetas(tipo, lista, plano, st)) return;
+        const ult = novas ? plano.filter(p => p.folha === novas).map(p => p.pos) : st.usadas.concat([...nestas]);
+        const depois = ult.length >= FOLHA_N ? [] : ult;
+        abrirModal('A impressão saiu certa?', '<p>Se as etiquetas saíram nas posições certas, confirme para o sistema guardar a folha' + (novas ? ' (a última folha impressa)' : '') + ' com <strong>' + depois.length + ' posição(ões) usada(s)</strong>' +
+          (depois.length ? '' : ' — a folha acabou, a próxima começa numa folha nova') + '.</p><p class="nota">Se precisar reimprimir, clique em "Não, voltar" e a folha continua como estava.</p>' +
+          '<div class="rodape-form"><button class="btn" type="button" id="fpNao">Não, voltar</button><button class="btn prim" type="button" id="fpSim">Sim, guardar a folha</button></div>', 'peq');
+        $('#fpNao').onclick = () => desenhar();
+        $('#fpSim').onclick = async () => {
+          const ok = await gravarFolha({ usadas: depois, top: st.top, left: st.left, gap: st.gap });
+          fecharModal(); toast(ok ? 'Folha guardada: ' + (FOLHA_N - depois.length) + ' etiqueta(s) livre(s) para a próxima impressão.' : 'Não consegui guardar a folha. Marque as posições na próxima vez.', ok ? 'ok' : 'erro');
+        };
+      };
+    };
+    desenhar();
+  }
+  function htmlEtiquetaFolha(tipo, l, logo) {
+    const rot = tipo === 'material' ? 'MATERIAL' : tipo === 'endereco' ? 'ENDEREÇO' : 'PATRIMÔNIO';
+    const fs = l.cod.length <= 10 ? 15 : l.cod.length <= 13 ? 13 : l.cod.length <= 16 ? 11 : 9.5;
+    let info = '';
+    if (tipo === 'material') {
+      const p = [];
+      if (l.ca) p.push('<span class="ca">CA ' + esc(l.ca) + '</span>');
+      if (l.un) p.push('<span>' + esc(l.un) + '</span>');
+      rodapeEtiqueta(l).forEach(x => p.push('<span>' + x + '</span>'));
+      if (!l.ca && l.fam) p.push('<span>' + esc(l.fam) + '</span>');
+      info = '<div class="d">' + esc(l.desc || '') + '</div><div class="i">' + p.join('') + '</div>';
+    } else if (tipo === 'endereco') info = '<div class="d">' + esc(l.pos || '') + '</div><div class="i"><span><b>Área</b> ' + esc(l.area || '') + '</span><span><b>Tipo</b> ' + esc(l.tipo || '') + '</span></div>';
+    else info = '<div class="d">' + esc(l.desc || '') + '</div>';
+    return '<div class="q">' + qrSVG(l.cod, '19.5mm') + '</div><div class="x"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span><span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span></div>' + info + '</div>';
+  }
+  function imprimirFolhaEtiquetas(tipo, lista, plano, st, teste) {
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return false; }
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
+    const todas = []; lista.forEach(l => { const h = htmlEtiquetaFolha(tipo, l, logo); for (let i = 0; i < l.copias; i++) todas.push(h); });
+    const folhas = [];
+    plano.forEach((p, k) => { (folhas[p.folha] = folhas[p.folha] || []).push({ pos: p.pos, h: todas[k] }); });
+    if (teste) folhas[0] = Array.from({ length: FOLHA_N }, (_, i) => ({ pos: i, h: '<div class="tst">Posição ' + (i + 1) + '<br><small>' + FOLHA.w + ' × ' + String(FOLHA.h).replace('.', ',') + ' mm</small></div>' }));
+    const pag = (itens) => '<div class="pg">' + itens.map(it => {
+      const c = it.pos % FOLHA.cols, r = Math.floor(it.pos / FOLHA.cols);
+      const x = st.left + c * (FOLHA.w + st.gap), y = st.top + r * FOLHA.h;
+      return '<div class="e' + (teste ? ' borda' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm">' + it.h + '</div>';
+    }).join('') + '</div>';
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · folha A4 22 · TPC</title><style>' +
+      '@page{size:A4;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#111}' +
+      '.pg{position:relative;width:210mm;height:297mm;overflow:hidden;break-after:page}.pg:last-child{break-after:auto}' +
+      '.e{position:absolute;width:' + FOLHA.w + 'mm;height:' + FOLHA.h + 'mm;display:flex;align-items:center;gap:2mm;padding:2.2mm 3mm 2.2mm 2.6mm;overflow:hidden}' +
+      '.q svg{display:block}.x{flex:1;min-width:0;display:flex;flex-direction:column;gap:.6mm}' +
+      '.t{display:flex;align-items:center;justify-content:space-between;gap:2mm;border-bottom:.45mm solid #0047bb;padding-bottom:.6mm}' +
+      '.c{font-weight:800;line-height:1;white-space:nowrap}.r{display:flex;flex-direction:column;align-items:flex-end;gap:.3mm}.r img{height:3mm}.r em{font-style:normal;font-size:4.8pt;font-weight:700;color:#0047bb;letter-spacing:.05em}' +
+      '.d{font-size:7.3pt;font-weight:700;line-height:1.18;max-height:5.8mm;overflow:hidden}' +
+      '.i{display:flex;flex-wrap:wrap;gap:.6mm 2.4mm;font-size:6.6pt;line-height:1.2;white-space:nowrap}.i b{font-weight:400;color:#555}.i .ca{border:.3mm solid #111;border-radius:.6mm;padding:0 .9mm;font-weight:800}' +
+      '.e.borda{outline:.2mm solid #0047bb;outline-offset:-.1mm;justify-content:center}.tst{text-align:center;font-size:10pt;font-weight:700;color:#0047bb}.tst small{font-weight:400;color:#626261}' +
+      'p.n{position:fixed;top:2mm;left:0;right:0;text-align:center;font-size:9pt;color:#626261}@media print{p.n{display:none}}' +
+      '</style></head><body><p class="n">' + (teste ? 'Folha de teste: imprima em papel comum e compare com a folha de etiquetas contra a luz' : todas.length + ' etiqueta(s) em ' + folhas.length + ' folha(s)') + ' · imprima em 100% (tamanho real), sem ajustar à página</p>' +
+      folhas.map(pag).join('') + '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
+    return true;
   }
   const LOGO_ZPL = {};
   function logoZPL(W) {

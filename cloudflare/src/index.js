@@ -144,6 +144,12 @@ export default {
           const atual = await env.DB.prepare('SELECT valor FROM Controle WHERE chave = ?').bind(chave).first();
           let prefs = {}; try { prefs = JSON.parse((atual && atual.valor) || '{}') || {}; } catch (e) { prefs = {}; }
           if (acao === 'lerPrefs') return resp({ ok: true, prefs });
+          const et = pedido.dados && pedido.dados.etiquetas;
+          if (et && typeof et === 'object') {
+            const us = Array.isArray(et.usadas) ? et.usadas.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 22) : [];
+            const mm = v => (v == null || v === '' || isNaN(Number(v))) ? null : Math.max(0, Math.min(30, Math.round(Number(v) * 100) / 100));
+            prefs.etiquetas = { usadas: Array.from(new Set(us)).sort((x, y) => x - y), top: mm(et.top), left: mm(et.left), gap: mm(et.gap) };
+          }
           const novas = (pedido.dados && pedido.dados.colunas) || {};
           prefs.colunas = prefs.colunas || {};
           Object.keys(novas).slice(0, 50).forEach(k => {

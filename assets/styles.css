@@ -345,3 +345,14 @@ html.teste .alerta-card[data-ir]:hover { box-shadow: 0 2px 8px rgba(192, 0, 0,.1
 .ca-oficial .prob.aviso { background: var(--amber-bg); color: var(--amber); }
 .ca-oficial .prob.ok { background: var(--green-bg); color: var(--green-ink); }
 .campo-ca { display: flex; gap: 6px; } .campo-ca input { flex: 1; min-width: 0; }
+
+/* Folha adesiva A4 · 22 etiquetas (mapa de posições usadas) */
+.folha-wrap { display: flex; gap: 22px; align-items: flex-start; flex-wrap: wrap; margin: 6px 0 4px; }
+.folha-mapa { display: grid; grid-template-columns: repeat(2, 132px); grid-auto-rows: 30px; gap: 3px 5px; padding: 12px 8px; background: #f4f5f7; border: 1px solid var(--gray-100); box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+.fp { border: 1px dashed #9aa3b2; background: #fff; border-radius: 4px; font: 700 12px/1 Arial, sans-serif; color: var(--blue-2728); cursor: pointer; padding: 0; }
+.fp:hover { border-style: solid; border-color: var(--blue-2728); }
+.fp.usada { background: #c9ccd3; border: 1px solid #b3b7bf; background-image: repeating-linear-gradient(45deg, transparent 0 5px, rgba(255,255,255,.55) 5px 7px); }
+.fp.vai { background: #dde8fb; border: 1px solid var(--blue-2728); }
+.folha-leg { flex: 1 1 320px; min-width: 0; }
+.folha-leg p { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.folha-leg .fp { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 18px; cursor: default; }
