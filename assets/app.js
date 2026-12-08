@@ -146,6 +146,9 @@
 
   // ------------------------------------------------------------------ comunicação
   const token = () => localStorage.getItem(CHAVE_TOKEN) || '';
+  // para os módulos à parte (largura das colunas): chamada à API com a sessão do usuário
+  window.almoxApi = (acao, dados) => chamar(acao, dados);
+  window.almoxDemo = !!DEMO;
 
   async function chamar(acao, dados) {
     try {
@@ -208,6 +211,7 @@
       if (!r.ok) { toast(r.erro || 'Não foi possível entrar.', 'erro'); return; }
       localStorage.setItem(CHAVE_TOKEN, r.token);
       UI.aba = 'painel';
+      if (window.almoxColunasRecarregar) window.almoxColunasRecarregar();
       carregar();
     };
     $('#lgOk').onclick = ok;
@@ -954,10 +958,9 @@
       { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
       { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
-      { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
+      { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join(' · ') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Saldo total', num: 1, k: r => r.saldo,
         h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
-      { t: 'Saldo por local', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join(' · ') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
       { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
@@ -976,10 +979,10 @@
     const b = norm(f.busca);
     const linhas = C.mats.filter(m =>
       (!f.fam || m.fam === f.fam) &&
-      (!f.local || (m.locs[f.local] || 0) !== 0 || m.local === f.local) &&
+      (!f.local || (m.locs[f.local] || 0) !== 0) &&
       (!f.sit || (f.sit === 'baixo' ? ['Abaixo do mínimo', 'Repor'].includes(m.sit) : f.sit === 'Parado' ? m.parado : m.sit === f.sit)) &&
       (f.sit === 'Inativo' || f.sit === '' ? true : m.ativo) &&
-      (!b || norm(m.cod + ' ' + m.desc + ' ' + m.local + ' ' + m.locsTxt).includes(b)));
+      (!b || norm(m.cod + ' ' + m.desc + ' ' + m.locsTxt).includes(b)));
     const cols = colsEstoque();
     const t = tabela('estoque', cols, linhas, { clique: abrirKardex, ordem: { c: 0, d: 1 }, cls: r => r.ativo ? '' : 'estornado' });
     const tot = linhas.reduce((s, m) => s + (f.local ? Math.max(m.locs[f.local] || 0, 0) * m.cm : m.valor), 0);
@@ -1014,12 +1017,12 @@
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
       '<div class="kpis" style="margin-top:0">' +
-      kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, it.local ? 'local padrão: ' + it.local : 'sem local padrão', it.sit === 'Zerado' ? 'alerta' : '') +
+      kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, Object.keys(it.locs).length ? Object.keys(it.locs).length + (Object.keys(it.locs).length > 1 ? ' locais' : ' local') + ' com saldo' : 'sem saldo em nenhum local', it.sit === 'Zerado' ? 'alerta' : '') +
       kpi('Último custo', brl(it.cm), (it.uc > 0 ? (fmtD(it.ucData) || '') + (it.ucOrigem ? ' · ' + it.ucOrigem : '') : it.baseCusto) + ' · valor ' + brl(it.valor) + ' · médio ' + brl(it.cmMedio), '') +
       kpi('Consumo médio', it.consDia ? qtd(Math.round(it.consDia * 100) / 100) + ' /dia' : '—', 'últimos ' + C.janela + ' dias', '') +
       kpi('Mín. · Máx. · Ponto', qtd(it.min) + ' · ' + qtd(it.max) + ' · ' + qtd(it.ponto), 'prazo de reposição ' + it.prazo + ' dias', '') +
       '</div>' +
-      '<p><strong style="color:var(--blue-2728)">Saldo por local:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
+      '<p><strong style="color:var(--blue-2728)">Locais com saldo:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
       lotes +
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
       (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
@@ -1280,7 +1283,7 @@
       const loc = semLocal ? '' : $('#iLoc').value;
       $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
-        ' · local padrão ' + (m.local || '—') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+        (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
     };
     iMat.oninput = atualizaLocal;
     if ($('#iTudo')) $('#iTudo').onclick = () => {
@@ -1309,7 +1312,7 @@
   function baixarListaMateriais() {
     csv('lista_materiais', [
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
-      { t: 'Unidade', csv: r => r.un }, { t: 'Local padrão', csv: r => r.local }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Saldo por local', csv: r => r.locsTxt }
+      { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Local padrão (entradas)', csv: r => r.local }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
   /** quais materiais cada código aceita */

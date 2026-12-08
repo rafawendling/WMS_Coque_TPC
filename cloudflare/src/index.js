@@ -136,6 +136,28 @@ export default {
           if (p.perfil !== 'Administrador') return resp({ ok: false, erro: 'Só o Administrador pode enviar a base do CAEPI.' });
           return resp(await cargaCaepi(env.DB, pedido.dados || {}, p.usuario));
         }
+        // preferências de tela do usuário (largura das colunas): valem em todos os aparelhos
+        if (acao === 'lerPrefs' || acao === 'salvarPrefs') {
+          const u = await usuarioSessao(env.DB, pedido.token);
+          if (!u) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
+          const chave = 'pref:' + String(u).toLowerCase();
+          const atual = await env.DB.prepare('SELECT valor FROM Controle WHERE chave = ?').bind(chave).first();
+          let prefs = {}; try { prefs = JSON.parse((atual && atual.valor) || '{}') || {}; } catch (e) { prefs = {}; }
+          if (acao === 'lerPrefs') return resp({ ok: true, prefs });
+          const novas = (pedido.dados && pedido.dados.colunas) || {};
+          prefs.colunas = prefs.colunas || {};
+          Object.keys(novas).slice(0, 50).forEach(k => {
+            const v = novas[k];
+            if (v && typeof v === 'object') {
+              const limpo = {}; Object.keys(v).slice(0, 60).forEach(c => { const n = Math.round(Number(v[c])); if (n >= 30 && n <= 2000) limpo[String(c).slice(0, 80)] = n; });
+              prefs.colunas[String(k).slice(0, 300)] = limpo;
+            } else delete prefs.colunas[k];
+          });
+          const txt = JSON.stringify(prefs);
+          if (txt.length > 60000) return resp({ ok: false, erro: 'Preferências grandes demais.' });
+          await env.DB.prepare('INSERT OR REPLACE INTO Controle (chave, valor, expira) VALUES (?, ?, NULL)').bind(chave, txt).run();
+          return resp({ ok: true });
+        }
         if (acao === 'salvarMaterial' && pedido.dados && pedido.dados.ca) {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
           pedido.dados.ca = soDigitos(pedido.dados.ca);

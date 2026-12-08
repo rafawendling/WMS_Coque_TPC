@@ -2551,8 +2551,8 @@ function abrirInventario_(d, eu) {
       if (bl) erro_(cod + ' em ' + loc + ' já está no inventário ' + bl + '.');
       itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(e.locais[loc] || 0), custo: custoUnit_(m, e, cas) });
     };
+    // só os locais com saldo: o local padrão serve apenas para as entradas
     Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; }).forEach(add);
-    if (sim_(m['Ativo'])) add(String(m['Local'] || '').trim().toUpperCase());
   });
   if (!itens.length) erro_('Nenhum material neste filtro (local / família).');
   const id = 'I' + String(proximoNum_(ler_(ABA.INV), 'ID')).padStart(6, '0');
