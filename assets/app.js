@@ -973,13 +973,13 @@
   function renderEstoque() {
     const el = $('#aba-estoque');
     const f = UI.est;
-    const b = f.busca.trim().toLowerCase();
+    const b = norm(f.busca);
     const linhas = C.mats.filter(m =>
       (!f.fam || m.fam === f.fam) &&
       (!f.local || (m.locs[f.local] || 0) !== 0 || m.local === f.local) &&
       (!f.sit || (f.sit === 'baixo' ? ['Abaixo do mínimo', 'Repor'].includes(m.sit) : f.sit === 'Parado' ? m.parado : m.sit === f.sit)) &&
       (f.sit === 'Inativo' || f.sit === '' ? true : m.ativo) &&
-      (!b || (m.cod + ' ' + m.desc + ' ' + m.local + ' ' + m.locsTxt).toLowerCase().includes(b)));
+      (!b || norm(m.cod + ' ' + m.desc + ' ' + m.local + ' ' + m.locsTxt).includes(b)));
     const cols = colsEstoque();
     const t = tabela('estoque', cols, linhas, { clique: abrirKardex, ordem: { c: 0, d: 1 }, cls: r => r.ativo ? '' : 'estornado' });
     const tot = linhas.reduce((s, m) => s + (f.local ? Math.max(m.locs[f.local] || 0, 0) * m.cm : m.valor), 0);
@@ -1032,12 +1032,12 @@
     const el = $('#aba-movimentacoes');
     const f = UI.mov;
     if (f.preset && f.preset !== 'pers') { const x = intervalo(f.preset); f.de = x.de; f.ate = x.ate; }
-    const b = f.busca.trim().toLowerCase();
+    const b = norm(f.busca);
     const linhas = C.movs.filter(m =>
       (f.estornados || m.ativo) && (!f.de || m.data >= f.de) && (!f.ate || m.data <= f.ate) &&
       (!f.tipo || (f.tipo.length === 1 ? m.mov.startsWith(f.tipo) : m.mov === f.tipo)) && (!f.fam || m.fam === f.fam) &&
       (!f.local || m.loc === f.local || m.locDest === f.local) &&
-      (!b || [m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov, m.pat].join(' ').toLowerCase().includes(b)));
+      (!b || norm([m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov, m.pat].join(' ')).includes(b)));
     const cols = [
       { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data), csv: r => fmtD(r.data) },
       { t: 'ID', k: r => r.id, h: r => '<span class="nota" data-dica="' + esc('Registrado em ' + fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16)) + '">' + esc(r.id) + '</span>' },
@@ -1140,7 +1140,7 @@
     return '<select id="' + id + '"><option value="">Selecione…</option>' + Object.keys(grupos).map(g => '<optgroup label="' + esc(g) + '">' + grupos[g].map(d => '<option value="' + esc(d.cod) + '"' + (sel && sel.cod === d.cod ? ' selected' : '') + '>' + esc(d.cod + ' · ' + d.nome) + '</option>').join('') + '</optgroup>').join('') + '</select>';
   }
   function dlMateriais(filtro) {
-    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un) + '</option>').join('') + '</datalist>';
+    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un + (norm(m.desc) !== m.desc.toLowerCase() ? ' · ' + norm(m.desc) : '')) + '</option>').join('') + '</datalist>';
   }
   function matDoTexto(v) { const cod = String(v || '').split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] || null; }
 
@@ -1148,8 +1148,8 @@
   function renderLancLeitura(tela, el) {
     const cods = TELAS[tela].codigos;
     UI.lancLe = UI.lancLe || {};
-    const b = String(UI.lancLe[tela] || '').trim().toLowerCase();
-    const linhas = C.movs.filter(m => cods.includes(m.mov) && (!b || [m.doc, m.cod, m.desc, m.pessoa, m.nf, m.forn, m.loc, m.dest].join(' ').toLowerCase().includes(b)));
+    const b = norm(UI.lancLe[tela]);
+    const linhas = C.movs.filter(m => cods.includes(m.mov) && (!b || norm([m.doc, m.cod, m.desc, m.pessoa, m.nf, m.forn, m.loc, m.dest].join(' ')).includes(b)));
     const t = tabela('lancLe' + tela, [
       { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data) },
       { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' },
@@ -1573,8 +1573,8 @@
     if (!vistas.some(v => v[0] === F.vista)) F.vista = 'abertos';
     let corpo = '';
     if (F.vista === 'abertos') {
-      const b = (F.busca || '').trim().toLowerCase();
-      const lista = ab.filter(e => !b || [e.doc, e.cod, e.pat, e.desc, e.pessoa].join(' ').toLowerCase().includes(b));
+      const b = norm(F.busca);
+      const lista = ab.filter(e => !b || norm([e.doc, e.cod, e.pat, e.desc, e.pessoa].join(' ')).includes(b));
       const t = tabela('empr', [
         { t: 'Patrimônio', k: r => r.pat || r.cod, h: r => '<strong>' + esc(r.pat || r.cod) + '</strong><br><span class="nota">' + esc(r.desc) + '</span>' },
         { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) },
@@ -1604,14 +1604,14 @@
         '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
-        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '')) + '</option>').join('') + '</datalist>' +
+        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '') + (norm(u.desc) !== String(u.desc || '').toLowerCase() ? ' · ' + norm(u.desc) : '')) + '</option>').join('') + '</datalist>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-001-P01)"></div>' +
         '<button class="btn" type="button" id="nAdd">Adicionar</button></div>' +
         '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
     } else {
-      const b = (F.buscaUn || '').trim().toLowerCase(), fs = F.sitUn || '';
-      const lista = C.unidades.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || [u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ').toLowerCase().includes(b)));
+      const b = norm(F.buscaUn), fs = F.sitUn || '';
+      const lista = C.unidades.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || norm([u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ')).includes(b)));
       const t = tabela('unid', [
         { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong>' },
         { t: 'Ferramenta', k: r => r.desc, h: r => esc(r.desc) + (r.modelo || r.serie ? '<br><span class="nota">' + esc([r.modelo, r.serie && 'série ' + r.serie].filter(Boolean).join(' · ')) + '</span>' : '') },
