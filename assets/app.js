@@ -1140,7 +1140,7 @@
     return '<select id="' + id + '"><option value="">Selecione…</option>' + Object.keys(grupos).map(g => '<optgroup label="' + esc(g) + '">' + grupos[g].map(d => '<option value="' + esc(d.cod) + '"' + (sel && sel.cod === d.cod ? ' selected' : '') + '>' + esc(d.cod + ' · ' + d.nome) + '</option>').join('') + '</optgroup>').join('') + '</select>';
   }
   function dlMateriais(filtro) {
-    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un + (norm(m.desc) !== m.desc.toLowerCase() ? ' · ' + norm(m.desc) : '')) + '</option>').join('') + '</datalist>';
+    return '<datalist id="dlMat">' + C.mats.filter(m => m.ativo && (!filtro || filtro(m))).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + ' · saldo ' + qtd(m.saldo) + ' ' + m.un) + '</option>').join('') + '</datalist>';
   }
   function matDoTexto(v) { const cod = String(v || '').split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] || null; }
 
@@ -1604,7 +1604,7 @@
         '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
-        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '') + (norm(u.desc) !== String(u.desc || '').toLowerCase() ? ' · ' + norm(u.desc) : '')) + '</option>').join('') + '</datalist>' +
+        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '')) + '</option>').join('') + '</datalist>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-001-P01)"></div>' +
         '<button class="btn" type="button" id="nAdd">Adicionar</button></div>' +
         '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +

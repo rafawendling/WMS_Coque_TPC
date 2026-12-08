@@ -22,6 +22,7 @@
     '.cam-wrap>input,.cam-wrap>select{width:100%;padding-right:44px}' +
     '.cam-wrap.sel{display:flex;gap:4px;align-items:stretch}.cam-wrap.sel>select{flex:1 1 auto;padding-right:8px}' +
     '.btn-cam{position:absolute;top:50%;right:4px;transform:translateY(-50%);width:36px;height:32px;border:0;border-radius:4px;background:#e7eefb;color:#0047bb;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}' +
+    '.cam-wrap.sel>input.ac-combo{padding-right:8px}' +
     '.cam-wrap.sel>.btn-cam{position:static;transform:none;height:auto;min-height:32px;flex:0 0 36px}' +
     '.btn-cam:hover{background:#d3e0f7}' +
     '.cam-fundo{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}' +
@@ -42,8 +43,12 @@
     const foco = document.activeElement === el;
     let ini = null, fim = null;
     try { ini = el.selectionStart; fim = el.selectionEnd; } catch (e) { /* select não tem seleção */ }
-    pai.insertBefore(w, el); w.appendChild(el);
+    // select com campo de busca (autocompletar.js): o campo de texto entra junto, antes do select escondido
+    const combo = el._acCombo && el._acCombo.parentNode === pai ? el._acCombo : null;
+    const focoCombo = combo && document.activeElement === combo, cIni = combo ? combo.selectionStart : 0, cFim = combo ? combo.selectionEnd : 0;
+    pai.insertBefore(w, combo || el); if (combo) w.appendChild(combo); w.appendChild(el);
     if (foco) { el.focus({ preventScroll: true }); try { if (ini != null) el.setSelectionRange(ini, fim); } catch (e) { /* ignora */ } }
+    if (focoCombo) { combo.focus({ preventScroll: true }); try { combo.setSelectionRange(cIni, cFim); } catch (e) { /* ignora */ } }
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'btn-cam'; b.title = 'Ler código de barras ou QR Code com a câmera'; b.setAttribute('aria-label', b.title);
     b.innerHTML = icone;
@@ -70,7 +75,7 @@
     } else {
       // DANFE: o código de barras traz a chave de acesso (44 dígitos); o número da NF está nas posições 26 a 34
       if (el.id === 'lNf' && /^\d{44}$/.test(v)) { el.value = String(parseInt(v.slice(25, 34), 10)); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.focus(); if (navigator.vibrate) navigator.vibrate(80); return; }
-      const dl = el.list;
+      const dl = el.list || (el.dataset.lista && document.getElementById(el.dataset.lista));
       const op = dl && Array.from(dl.options).find(o => o.value.split(' — ')[0].trim().toUpperCase() === V);
       el.value = op ? op.value : (el.id === 'cCA' || el.id === 'caNum' ? v.replace(/\D/g, '') : v);
     }
