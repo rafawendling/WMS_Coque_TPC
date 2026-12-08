@@ -6,7 +6,8 @@
 (function () {
   const css = document.createElement('style');
   css.textContent =
-    'th{position:sticky;padding-right:14px}' +
+    'th{position:sticky;padding-right:14px;z-index:4}' +
+    'th.th-fixo{box-shadow:0 2px 3px rgba(0,40,110,.12)}' +
     'th .col-res{position:absolute;top:0;right:0;width:9px;height:100%;cursor:col-resize;z-index:3;touch-action:none}' +
     'th .col-res::after{content:"";position:absolute;top:22%;bottom:22%;right:0;width:2px;border-radius:1px;background:transparent}' +
     'th:hover .col-res::after,th .col-res.ativo::after{background:#9fb3d9}' +
@@ -161,5 +162,27 @@
   function varrer(raiz) { (raiz && raiz.querySelectorAll ? raiz : document).querySelectorAll('table').forEach(preparar); if (raiz && raiz.tagName === 'TABLE') preparar(raiz); }
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) varrer(n); }))).observe(document.body, { childList: true, subtree: true });
   varrer(document);
+  // cabeçalho das tabelas sempre visível ao rolar a página (fica logo abaixo do menu, que também é fixo)
+  let agendado = false;
+  function fixarCabecalhos() {
+    agendado = false;
+    let topo = 0;
+    document.querySelectorAll('nav.abas, .aviso-teste').forEach(el => { const r = el.getBoundingClientRect(); if (r.height && getComputedStyle(el).position === 'sticky' && r.top <= 1) topo = Math.max(topo, r.bottom); });
+    document.querySelectorAll('.tab-wrap > table').forEach(tab => {
+      if (tab.closest('.modal')) return;
+      const ths = tab.querySelectorAll('thead tr:first-child th');
+      if (!ths.length) return;
+      const r = tab.getBoundingClientRect();
+      const alt = ths[0].offsetHeight || 0;
+      const desloca = Math.max(0, Math.min(topo - r.top, r.height - alt * 2));
+      const v = desloca > 0 ? 'translateY(' + Math.round(desloca) + 'px)' : '';
+      ths.forEach(th => { if (th.style.transform !== v) th.style.transform = v; th.classList.toggle('th-fixo', desloca > 0); });
+    });
+  }
+  const agendar = () => { if (!agendado) { agendado = true; requestAnimationFrame(fixarCabecalhos); } };
+  window.addEventListener('scroll', agendar, { passive: true });
+  window.addEventListener('resize', agendar);
+  new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true });
+
   window.almoxColunasRecarregar = () => { prefs = null; carregar().then(() => document.querySelectorAll('table[data-col-chave]').forEach(t => aplicar(t, t.dataset.colChave))); };
 })();

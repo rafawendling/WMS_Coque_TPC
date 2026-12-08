@@ -958,7 +958,7 @@
       { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
       { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
-      { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join(' · ') : '—') + '</span>', csv: r => r.locsTxt },
+      { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join('<br>') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Saldo total', num: 1, k: r => r.saldo,
         h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
