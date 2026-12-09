@@ -25,6 +25,10 @@
     '.cam-wrap.sel>input.ac-combo{padding-right:8px}' +
     '.cam-wrap.sel>.btn-cam{position:static;transform:none;height:auto;min-height:32px;flex:0 0 36px}' +
     '.btn-cam:hover{background:#d3e0f7}' +
+    '.cam-wrap>input.com-limpa{padding-right:78px}' +
+    '.btn-limpa{position:absolute;top:50%;right:42px;transform:translateY(-50%);width:30px;height:30px;border:0;border-radius:50%;background:transparent;color:#626261;font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.btn-limpa:hover{background:#eef1f6;color:#0047bb}' +
+    '.cam-wrap>input:placeholder-shown~.btn-limpa{display:none}' +
     '.cam-fundo{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}' +
     '.cam-fundo video{width:min(92vw,520px);max-height:62vh;background:#000;border-radius:6px;object-fit:cover}' +
     '.cam-mira{position:relative}' +
@@ -54,6 +58,22 @@
     b.innerHTML = icone;
     b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); ler(el); });
     w.appendChild(b);
+    if (el.tagName === 'INPUT') {
+      // "X" para apagar o texto: aparece só quando há algo digitado (usa :placeholder-shown)
+      if (!el.placeholder) el.placeholder = ' ';
+      el.classList.add('com-limpa');
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'btn-limpa'; x.title = 'Apagar o texto'; x.setAttribute('aria-label', x.title); x.textContent = '×';
+      x.addEventListener('mousedown', ev => ev.preventDefault());
+      x.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        el.value = '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        if (el.isConnected) el.focus({ preventScroll: true });
+      });
+      w.insertBefore(x, b);
+    }
   }
   function varrer(raiz) {
     (raiz.querySelectorAll ? raiz : document).querySelectorAll('input[type=text],input[type=search],input:not([type]),select').forEach(el => {
