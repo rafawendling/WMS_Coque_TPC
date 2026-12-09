@@ -145,10 +145,18 @@ export default {
           let prefs = {}; try { prefs = JSON.parse((atual && atual.valor) || '{}') || {}; } catch (e) { prefs = {}; }
           if (acao === 'lerPrefs') return resp({ ok: true, prefs });
           const et = pedido.dados && pedido.dados.etiquetas;
-          if (et && typeof et === 'object') {
-            const us = Array.isArray(et.usadas) ? et.usadas.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 22) : [];
-            const mm = v => (v == null || v === '' || isNaN(Number(v))) ? null : Math.max(0, Math.min(30, Math.round(Number(v) * 100) / 100));
-            prefs.etiquetas = { usadas: Array.from(new Set(us)).sort((x, y) => x - y), top: mm(et.top), left: mm(et.left), gap: mm(et.gap) };
+          if (et && typeof et === 'object' && et.modelos && typeof et.modelos === 'object') {
+            const LIM = { w: [5, 210], h: [5, 297], cols: [1, 12], rows: [1, 40], top: [0, 60], left: [0, 60], gap: [0, 60], gapY: [0, 60] };
+            const modelos = {};
+            ['a4354', 'pers'].forEach(m => {
+              const c = et.modelos[m]; if (!c || typeof c !== 'object') return;
+              const o = {};
+              Object.keys(LIM).forEach(k => { const v = c[k]; if (v != null && v !== '' && !isNaN(Number(v))) o[k] = Math.max(LIM[k][0], Math.min(LIM[k][1], Math.round(Number(v) * 100) / 100)); });
+              const us = Array.isArray(c.usadas) ? c.usadas.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 480) : [];
+              o.usadas = Array.from(new Set(us)).sort((x, y) => x - y);
+              modelos[m] = o;
+            });
+            prefs.etiquetas = { modelo: et.modelo === 'pers' ? 'pers' : 'a4354', modelos };
           }
           const novas = (pedido.dados && pedido.dados.colunas) || {};
           prefs.colunas = prefs.colunas || {};

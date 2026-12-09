@@ -356,3 +356,5 @@ html.teste .alerta-card[data-ir]:hover { box-shadow: 0 2px 8px rgba(192, 0, 0,.1
 .folha-leg { flex: 1 1 320px; min-width: 0; }
 .folha-leg p { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
 .folha-leg .fp { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 18px; cursor: default; }
+.form-grade.grade4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.form-grade.grade4 label { font-size: 12px; }
