@@ -48,6 +48,8 @@
   const pad = n => String(n).padStart(2, '0');
   const hojeStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const dataStr = v => String(v || '').slice(0, 10);
+  /** tem saldo em algum endereço (o "(sem local)" não conta) */
+  const temSaldoEnd = m => Object.keys(m.locs || {}).some(k => m.locs[k] > 1e-9 && k !== '(sem local)');
   /** quantidade com o efeito no estoque: +50 (entra), −50 (sai); transferência sem sinal */
   const qtdSinal = r => r.tipo === 'Transferência' || !r.sinal ? qtd(r.q) + ' ' + esc(r.un)
     : '<span class="' + (r.sinal > 0 ? 'q-mais' : 'q-menos') + '">' + (r.sinal > 0 ? '+' : '−') + qtd(r.q) + '</span> ' + esc(r.un);
@@ -2880,12 +2882,13 @@
           '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>';
       } else {
-        const lista = C.mats.filter(m => m.ativo && C.abc[m.cod]).map(m => Object.assign({ m }, C.abc[m.cod]))
+        const lista = C.mats.filter(m => m.ativo && C.abc[m.cod] && temSaldoEnd(m)).map(m => Object.assign({ m }, C.abc[m.cod]))
           .sort((a, b) => (b.vencido - a.vencido) || a.classe.localeCompare(b.classe) || b.valor - a.valor);
-        if (!Object.keys(I.sel).length) lista.filter(x => x.vencido && x.classe === 'A' && (x.m.saldo > 0 || x.m.local)).slice(0, 30).forEach(x => { I.sel[x.m.cod] = true; });
+        Object.keys(I.sel).forEach(k => { if (!C.mapa[k] || !temSaldoEnd(C.mapa[k])) delete I.sel[k]; });
+        if (!Object.keys(I.sel).length) lista.filter(x => x.vencido && x.classe === 'A').slice(0, 30).forEach(x => { I.sel[x.m.cod] = true; });
         const nVenc = lista.filter(x => x.vencido).length;
         abrir = '<p class="nota">Curva ABC pelo valor consumido nos últimos 12 meses (A = 80% do valor, B = próximos 15%, C = resto). Intervalo entre contagens (A/B/C): ' + esc(C.cfg['Inventário rotativo: dias entre contagens A/B/C'] || '30/90/180') + ' dias. ' +
-          nVenc + ' materiais com contagem vencida. Marque os que vai contar agora: eles ficam bloqueados em todos os endereços até a conclusão.</p>' +
+          nVenc + ' materiais com contagem vencida. Só aparecem materiais com saldo em algum endereço. Marque os que vai contar agora: eles ficam bloqueados em todos os endereços até a conclusão.</p>' +
           '<div class="form-grade"><div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>' +
           '<div class="busca-cad" style="margin-top:10px"><input type="search" id="vBusca" placeholder="Filtrar material: código, descrição, endereço… (várias palavras)" value="' + esc(I.busca || '') + '" autocomplete="off"><span class="nota" id="vBuscaN"></span></div>' +
@@ -2939,7 +2942,7 @@
         $('#vBuscaN').textContent = ps.length ? n + ' de ' + trs.length : ''; };
       $('#vBusca').oninput = fb; fb();
     }
-    if ($('#vSelVenc')) $('#vSelVenc').onclick = () => { guardaI(); I.sel = {}; Object.keys(C.abc).forEach(k => { if (C.abc[k].vencido && C.mapa[k] && C.mapa[k].ativo) I.sel[k] = true; }); renderInventario(); };
+    if ($('#vSelVenc')) $('#vSelVenc').onclick = () => { guardaI(); I.sel = {}; Object.keys(C.abc).forEach(k => { if (C.abc[k].vencido && C.mapa[k] && C.mapa[k].ativo && temSaldoEnd(C.mapa[k])) I.sel[k] = true; }); renderInventario(); };
     if ($('#vSelNada')) $('#vSelNada').onclick = () => { guardaI(); I.sel = { _: false }; renderInventario(); };
     if ($('#vAbrir')) $('#vAbrir').onclick = async e => {
       guardaI();
