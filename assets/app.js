@@ -1657,7 +1657,7 @@
           '<div class="campo largo"><label>Observação</label><input type="text" id="uObs"></div>' +
           '<label class="check"><input type="checkbox" id="uEnt"> Dar entrada no estoque (E02) destas unidades</label>' +
           '<div class="campo"><label>Valor unitário (R$) <span class="nota">(com entrada)</span></label><input type="number" id="uVu" min="0" step="0.01"></div></div>' +
-          '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O código é o do material + número: FEM-0001-01, FEM-0001-02…</p>' +
+          '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O patrimônio é o código do material + P + número: FEM-001-P01, FEM-001-P02…</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="uGerar">Gerar patrimônios</button></div></details>' : '') +
         (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ferramenta, modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
