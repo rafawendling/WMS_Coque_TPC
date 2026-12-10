@@ -2753,12 +2753,16 @@
   function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
   function barraSel(t) {
     const S = t && t.opc.sel; if (!S || !S.set.size) return '';
-    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
+    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button><button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
   }
   function ligarBarraSel(el, t) {
     const S = t && t.opc.sel; if (!S) return;
     if ($('#selLimpar', el)) $('#selLimpar', el).onclick = () => { S.set.clear(); renderCadastros(); };
     if ($('#selEditar', el)) $('#selEditar', el).onclick = () => S.id === 'cadLoc' ? editarLoteLocais(S.set) : editarLoteMateriais(S.set);
+    if ($('#selEtq', el)) $('#selEtq', el).onclick = () => {
+      if (S.id === 'cadLoc') imprimirEtiquetasEnd(C.locais.filter(l => S.set.has(l.cod)));
+      else { const ms = C.mats.filter(m => S.set.has(m.cod)).map(m => C.mapa[m.cod] || m); if (ms.length > 300) { toast('Selecione até 300 itens para gerar etiquetas.', 'erro'); return; } abrirEtiquetasMaterial([].concat.apply([], ms.map(m => linhasEtiqueta(m))), 'Etiquetas · ' + ms.length + ' material(is) selecionado(s)'); }
+    };
   }
   /** valor comum a todos (ou undefined se forem diferentes) */
   const comum = (lista, f) => { const v = lista.map(f); return v.every(x => x === v[0]) ? v[0] : undefined; };
