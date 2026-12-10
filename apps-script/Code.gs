@@ -2527,11 +2527,12 @@ function abrirInventario_(d, eu) {
   if (fmtData_(data) > fmtData_(new Date())) erro_('A data não pode ser futura.');
   const fimF = fimFechado_();
   if (fimF && fmtData_(data) <= fimF) erro_('Período fechado até ' + dataBR_(fimF) + '. Use uma data posterior.');
-  const tipo = d.tipo === 'Rotativo' ? 'Rotativo' : 'Geral';
+  const tipo = d.tipo === 'Rotativo' ? 'Rotativo' : d.tipo === 'Item' ? 'Item' : 'Geral';
   const locSel = (d.locais || []).map(function (x) { return String(x).trim().toUpperCase(); }).filter(Boolean);
-  const matSel = tipo === 'Rotativo' ? (d.materiais || []).map(String) : [];
+  const matSel = tipo !== 'Geral' ? (d.materiais || []).map(String) : [];
   if (tipo === 'Rotativo' && !matSel.length) erro_('Escolha os materiais do inventário rotativo.');
-  const familia = tipo === 'Rotativo' ? 'Todas' : (d.familia || 'Todas');
+  if (tipo === 'Item' && matSel.length !== 1) erro_('Escolha o material do inventário por item.');
+  const familia = tipo !== 'Geral' ? 'Todas' : (d.familia || 'Todas');
   const mats = ler_(ABA.MATERIAIS);
   const est = estado_(ler_(ABA.MOV));
   const cas = mapaCAs_();
@@ -2541,7 +2542,7 @@ function abrirInventario_(d, eu) {
   const itens = [], vistos = {}, semLocal = [];
   mats.forEach(function (m) {
     const cod = m['Código'];
-    if (tipo === 'Rotativo' ? matSel.indexOf(cod) < 0 : (familia !== 'Todas' && m['Família'] !== familia)) return;
+    if (tipo !== 'Geral' ? matSel.indexOf(cod) < 0 : (familia !== 'Todas' && m['Família'] !== familia)) return;
     const e = est[cod] || { locais: {}, cm: 0 };
     const add = function (loc) {
       if (!loc || vistos[cod + '|' + loc] || (locSel.length && locSel.indexOf(loc) < 0)) return;
@@ -2553,6 +2554,13 @@ function abrirInventario_(d, eu) {
     };
     // só os locais com saldo: o local padrão serve apenas para as entradas
     const comSaldo = Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; });
+    if (tipo === 'Item') {
+      // por item: os endereços escolhidos (com ou sem saldo); nenhum = contagem zerada sem endereço
+      if (locSel.length) locSel.forEach(function (l) { vistos[cod + '|' + l] = false; add(l); });
+      else { const bl = bloqueioInv_(abertos, cod, m['Família'], SEM_LOCAL, null); if (bl) erro_(cod + ' já está no inventário ' + bl + '.');
+        vistos[cod + '|' + SEM_LOCAL] = true; itens.push({ cod: cod, desc: m['Descrição'], loc: SEM_LOCAL, sis: arred_(e.locais[SEM_LOCAL] || 0), custo: custoUnit_(m, e, cas) }); }
+      return;
+    }
     comSaldo.forEach(add);
     // rotativo: material escolhido sem saldo em nenhum endereço é contado no local padrão (se achar, entra como sobra)
     if (tipo === 'Rotativo' && !comSaldo.length) {
@@ -2625,6 +2633,8 @@ function contarInventario_(d, eu) {
   (d.itens || []).forEach(function (x) { if (x.contado !== '' && x.contado != null) dig[String(x.codigo) + '|' + String(x.local).toUpperCase()] = x; });
   const neg = Object.keys(dig).filter(function (k) { return num_(dig[k].contado) < 0; });
   if (neg.length) erro_('Contagem negativa em ' + neg[0].replace('|', ' / ') + '.');
+  const semEnd = Object.keys(dig).filter(function (k) { return k.split('|')[1] === SEM_LOCAL.toUpperCase() && num_(dig[k].contado) > 0; });
+  if (semEnd.length) erro_(semEnd[0].split('|')[0] + ': material encontrado precisa de endereço. Deixe 0 na linha "(sem local)" e use "Achou um material que não está na lista?" com o endereço onde ele está.');
   if (st === 'Em contagem') {
     // itens encontrados fora da lista
     const extras = (d.extras || []).filter(function (x) { return x.contado !== '' && x.contado != null; });
@@ -2696,7 +2706,7 @@ function aplicarAjustesInv_(inv, it, eu) {
   const data = dataStr_(inv['Data']);
   ['A01', 'A02'].forEach(function (c) {
     const itens = it.linhas.filter(function (o) { const dif = num_(o['Diferença']); return c === 'A01' ? dif > 1e-9 : dif < -1e-9; })
-      .map(function (o) { return { codigo: o['Código'], quantidade: Math.abs(num_(o['Diferença'])), local: String(o['Local']).toUpperCase(), justificativa: String(o['Justificativa'] || '').trim().slice(0, 500) }; });
+      .map(function (o) { return { codigo: o['Código'], quantidade: Math.abs(num_(o['Diferença'])), local: String(o['Local']).toUpperCase() === SEM_LOCAL.toUpperCase() ? '' : String(o['Local']).toUpperCase(), justificativa: String(o['Justificativa'] || '').trim().slice(0, 500) }; });
     if (!itens.length) return;
     // cada linha leva só a justificativa digitada no inventário para aquele item (o vínculo fica na coluna Inventário)
     movimentar_({ mov: c, documento: doc, data: data, justificativa: 'Inventário ' + inv['ID'], inventario: inv['ID'], itens: itens }, eu, null, true);

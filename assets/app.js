@@ -2839,6 +2839,7 @@
   // abrir (bloqueia os locais) → 1ª contagem cega → 2ª contagem só das divergências → aprovação do administrador → ajustes A01/A02
   function rotEscopoInv(i) {
     if (i.tipo === 'Rotativo') return 'Rotativo · ' + i.materiais.length + ' materiais';
+    if (i.tipo === 'Item') return 'Por item · ' + i.materiais.join(', ') + (String(i.locais || '').trim() && i.locais !== 'Todos' ? ' · ' + i.locais : '');
     const ls = String(i.locais || '').split(',').map(x => x.trim()).filter(x => x && x !== 'Todos');
     return (ls.length ? (ls.length > 3 ? ls.slice(0, 2).join(', ') + ' … (' + ls.length + ' endereços)' : ls.join(', ')) : 'Todos os locais') + (i.fam && i.fam !== 'Todas' ? ' · ' + i.fam : '');
   }
@@ -2881,6 +2882,26 @@
           '<div class="campo"><label>Família</label><select id="vFam"><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>';
+      } else if (I.aba === 'item') {
+        const m = I.mat && C.mapa[I.mat];
+        I.locsX = I.locsX || []; I.locsOff = I.locsOff || {};
+        let tabelaLoc = '';
+        if (m) {
+          const comSaldo = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9 && k !== '(sem local)').sort();
+          const todos = comSaldo.concat(I.locsX.filter(l => !comSaldo.includes(l)));
+          const marcados = todos.filter(l => !I.locsOff[l]);
+          tabelaLoc = '<table class="comp-ed" style="margin-top:8px"><thead><tr><th style="width:34px"></th><th>Endereço</th><th class="num">Saldo no sistema</th><th></th></tr></thead><tbody>' +
+            (todos.length ? todos.map(l => '<tr><td><input type="checkbox" data-vil="' + esc(l) + '"' + (I.locsOff[l] ? '' : ' checked') + '></td><td><strong>' + esc(l) + '</strong>' + (l === m.local ? ' <span class="nota">(local padrão)</span>' : '') + '</td><td class="num">' + qtd(m.locs[l] || 0) + ' ' + esc(m.un) + '</td><td>' +
+              (comSaldo.includes(l) ? '' : '<button class="btn peq" type="button" data-vilx="' + esc(l) + '">Tirar</button>') + '</td></tr>').join('') : '<tr><td colspan="4" class="nota">Sem saldo em nenhum endereço.</td></tr>') + '</tbody></table>' +
+            '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:8px"><span style="min-width:260px">' + selLocal('vLocAdd', m.local && !todos.includes(m.local) ? m.local : '', { soAtivos: true, todos: 'Escolha o endereço…' }) + '</span><button class="btn peq" type="button" id="vLocAddB">Adicionar endereço</button></div>' +
+            '<p class="nota">' + (marcados.length ? 'Serão contados <strong>' + marcados.length + '</strong> endereço(s). O que for encontrado num endereço sem saldo entra como sobra (A01); o que não for encontrado num endereço com saldo sai como falta (A02).'
+              : '<strong>Nenhum endereço marcado:</strong> a contagem fica registrada como <strong>zero</strong>, sem endereço' + (m.saldo ? ' (o saldo sem endereço, se houver, é ajustado)' : '') + '. Se encontrar o material, adicione o endereço onde ele está.') + '</p>';
+        }
+        abrir = '<p class="nota">Conte um material em todos os endereços onde ele tem saldo e, se quiser, em outros endereços. Material sem saldo também pode ser contado aqui.</p>' +
+          '<div class="form-grade"><div class="campo largo"><label>Material <span class="obr">*</span></label><input type="text" id="vMat" list="dlMatInv" placeholder="Digite código ou descrição" value="' + esc(m ? m.cod + ' — ' + m.desc : '') + '">' +
+          '<datalist id="dlMatInv">' + C.mats.filter(x => x.ativo).map(x => '<option value="' + esc(x.cod + ' — ' + x.desc) + '">' + esc((x.caPadrao ? 'CA ' + x.caPadrao + ' · ' : '') + x.fam + ' · saldo ' + qtd(x.saldo) + ' ' + x.un) + '</option>').join('') + '</datalist></div>' +
+          '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
+          '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>' + tabelaLoc;
       } else {
         const lista = C.mats.filter(m => m.ativo && C.abc[m.cod] && temSaldoEnd(m)).map(m => Object.assign({ m }, C.abc[m.cod]))
           .sort((a, b) => (b.vencido - a.vencido) || a.classe.localeCompare(b.classe) || b.valor - a.valor);
@@ -2899,7 +2920,7 @@
           '</tbody></table></div>';
       }
       abrir = '<h2 class="secao" style="margin-top:24px">Abrir inventário</h2><div class="painel">' +
-        '<div class="tipos" style="margin-bottom:12px">' + [['geral', 'Geral (por endereço / família)'], ['rotativo', 'Rotativo (curva ABC)']].map(x => '<button type="button" data-invaba="' + x[0] + '" class="' + (I.aba === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+        '<div class="tipos" style="margin-bottom:12px">' + [['geral', 'Geral (por endereço / família)'], ['rotativo', 'Rotativo (curva ABC)'], ['item', 'Por item']].map(x => '<button type="button" data-invaba="' + x[0] + '" class="' + (I.aba === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
         abrir + '<p class="nota">Ao abrir, o sistema grava o saldo de cada material × endereço e <strong>bloqueia</strong> entradas, saídas, transferências e estornos desses itens até o inventário terminar. A contagem é cega: quem conta não vê o saldo do sistema.</p>' +
         '<div class="rodape-form"><button class="btn prim" type="button" id="vAbrir">Abrir inventário e bloquear</button></div></div>';
     }
@@ -2933,6 +2954,10 @@
     if ($('#vArea')) $('#vArea').onchange = e => { guardaI(); I.area = e.target.value; I.local = ''; renderInventario(); };
     if ($('#vLocal')) $('#vLocal').onchange = e => { I.local = e.target.value; };
     if ($('#vFam')) $('#vFam').onchange = e => { I.fam = e.target.value; };
+    if ($('#vMat')) $('#vMat').onchange = e => { const cod = String(e.target.value).split(' — ')[0].trim().toUpperCase(); if (cod === (I.mat || '')) return; guardaI(); I.mat = C.mapa[cod] ? cod : ''; I.locsX = []; I.locsOff = {}; renderInventario(); };
+    $$('[data-vil]', el).forEach(c => c.onchange = () => { if (c.checked) delete I.locsOff[c.dataset.vil]; else I.locsOff[c.dataset.vil] = true; guardaI(); renderInventario(); });
+    $$('[data-vilx]', el).forEach(b => b.onclick = () => { I.locsX = I.locsX.filter(l => l !== b.dataset.vilx); guardaI(); renderInventario(); });
+    if ($('#vLocAddB')) $('#vLocAddB').onclick = () => { const l = $('#vLocAdd').value; if (!l) { toast('Escolha o endereço.', 'erro'); return; } if (!I.locsX.includes(l)) I.locsX.push(l); delete I.locsOff[l]; guardaI(); renderInventario(); };
     const nSel = () => { if ($('#vNsel')) $('#vNsel').textContent = Object.keys(I.sel).filter(k => I.sel[k]).length + ' materiais marcados'; };
     $$('[data-abc]', el).forEach(c => c.onchange = () => { I.sel[c.dataset.abc] = c.checked; nSel(); });
     nSel();
@@ -2950,13 +2975,19 @@
       if (I.aba === 'geral') {
         const locais = I.local ? [I.local] : (I.area ? C.locais.filter(l => l.ativo && l.area === I.area).map(l => l.cod) : []);
         dados = { tipo: 'Geral', data: I.data || C.hoje, locais, familia: I.fam || 'Todas', observacao: I.obs || '' };
+      } else if (I.aba === 'item') {
+        const m = I.mat && C.mapa[I.mat];
+        if (!m) { toast('Escolha o material.', 'erro'); return; }
+        const comSaldo = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9 && k !== '(sem local)');
+        const locais = comSaldo.concat((I.locsX || []).filter(l => !comSaldo.includes(l))).filter(l => !(I.locsOff || {})[l]);
+        dados = { tipo: 'Item', data: I.data || C.hoje, materiais: [m.cod], locais, observacao: I.obs || '' };
       } else {
         const materiais = Object.keys(I.sel).filter(k => I.sel[k] && C.mapa[k]);
         if (!materiais.length) { toast('Marque pelo menos um material.', 'erro'); return; }
         dados = { tipo: 'Rotativo', data: I.data || C.hoje, materiais, observacao: I.obs || '' };
       }
       const r = await gravar('abrirInventario', dados, e.target, r => 'Inventário ' + r.id + ' aberto com ' + r.itens + ' itens. Os itens estão bloqueados até a conclusão.');
-      if (r) { I.sel = {}; renderInventario(); }
+      if (r) { I.sel = {}; I.mat = ''; I.locsX = []; I.locsOff = {}; renderInventario(); }
     };
     if ($('#tInv')) ligarTabela($('#tInv'), hist);
   }
