@@ -48,6 +48,9 @@
   const pad = n => String(n).padStart(2, '0');
   const hojeStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const dataStr = v => String(v || '').slice(0, 10);
+  /** quantidade com o efeito no estoque: +50 (entra), −50 (sai); transferência sem sinal */
+  const qtdSinal = r => r.tipo === 'Transferência' || !r.sinal ? qtd(r.q) + ' ' + esc(r.un)
+    : '<span class="' + (r.sinal > 0 ? 'q-mais' : 'q-menos') + '">' + (r.sinal > 0 ? '+' : '−') + qtd(r.q) + '</span> ' + esc(r.un);
   const fmtD = s => { s = dataStr(s); return s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : ''; };
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
   const norm = s => String(s == null ? '' : s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -1060,7 +1063,7 @@
       { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' + (r.docOrig ? '<br><span class="nota">ref. ' + esc(r.docOrig) + '</span>' : ''), csv: r => r.doc },
       { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '" data-dica="' + esc(r.movNome) + '">' + esc(r.mov || r.tipo) + '</span> <span class="nota">' + esc(r.movNome) + '</span>', csv: r => r.mov },
       { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.pat ? ' <span class="selo maximo">' + esc(r.pat) + '</span>' : ''), csv: r => r.cod + ' - ' + r.desc + (r.pat ? ' [' + r.pat + ']' : '') },
-      { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un), csv: r => r.q },
+      { t: 'Qtd.', num: 1, k: r => r.q * (r.tipo === 'Transferência' ? 1 : r.sinal || 1), h: r => qtdSinal(r), csv: r => r.tipo === 'Transferência' ? r.q : (r.sinal || 1) * r.q },
       { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc), csv: r => r.tipo === 'Transferência' ? r.loc + ' -> ' + r.locDest : r.loc },
       { t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt), csv: r => r.vt },
       { t: 'Responsável', k: r => r.resp, h: r => esc(r.resp) },
@@ -1171,7 +1174,7 @@
       { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' },
       { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '">' + esc(r.mov) + '</span> <span class="nota">' + esc(r.movNome) + '</span>' },
       { t: 'Material', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) },
-      { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un) },
+      { t: 'Qtd.', num: 1, k: r => r.q * (r.tipo === 'Transferência' ? 1 : r.sinal || 1), h: r => qtdSinal(r) },
       { t: 'Local', k: r => r.loc, h: r => esc(r.tipo === 'Transferência' ? r.loc + ' → ' + r.locDest : r.loc) },
       { t: 'Pessoa', k: r => r.pessoa, h: r => esc(r.pessoa) },
       { t: 'NF / CC', k: r => r.nf + r.dest, h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.dest].filter(Boolean).join(' · ')) },
@@ -2885,9 +2888,10 @@
           nVenc + ' materiais com contagem vencida. Marque os que vai contar agora: eles ficam bloqueados em todos os endereços até a conclusão.</p>' +
           '<div class="form-grade"><div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '" value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>' +
+          '<div class="busca-cad" style="margin-top:10px"><input type="search" id="vBusca" placeholder="Filtrar material: código, descrição, endereço… (várias palavras)" value="' + esc(I.busca || '') + '" autocomplete="off"><span class="nota" id="vBuscaN"></span></div>' +
           '<div class="linha-acoes"><span class="nota" id="vNsel"></span><span><button class="btn peq" type="button" id="vSelVenc">Marcar vencidos</button> <button class="btn peq" type="button" id="vSelNada">Desmarcar todos</button></span></div>' +
           '<div class="tab-wrap" style="max-height:380px;overflow:auto"><table><thead><tr><th class="sem-ordem"></th><th class="sem-ordem">Classe</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Consumo 12 meses</th><th class="sem-ordem">Última contagem</th><th class="sem-ordem">Próxima</th><th class="sem-ordem">Endereços</th></tr></thead><tbody>' +
-          lista.map(x => '<tr><td><input type="checkbox" data-abc="' + esc(x.m.cod) + '"' + (I.sel[x.m.cod] ? ' checked' : '') + '></td><td><strong>' + x.classe + '</strong></td><td><strong>' + esc(x.m.cod) + '</strong> ' + esc(x.m.desc) + '</td><td class="num">' + brl(x.valor) + '</td><td>' + (fmtD(x.ult) || '<span class="nota">nunca</span>') + '</td><td>' +
+          lista.map(x => '<tr data-vtx="' + esc(norm([x.m.cod, x.m.desc, x.m.fam, x.m.caPadrao || '', x.classe, Object.keys(x.m.locs).filter(k => x.m.locs[k] > 1e-9).join(' '), x.m.local].join(' '))) + '"><td><input type="checkbox" data-abc="' + esc(x.m.cod) + '"' + (I.sel[x.m.cod] ? ' checked' : '') + '></td><td><strong>' + x.classe + '</strong></td><td><strong>' + esc(x.m.cod) + '</strong> ' + esc(x.m.desc) + '</td><td class="num">' + brl(x.valor) + '</td><td>' + (fmtD(x.ult) || '<span class="nota">nunca</span>') + '</td><td>' +
             (x.vencido ? '<strong style="color:var(--red)">' + (x.prox ? fmtD(x.prox) : 'agora') + '</strong>' : fmtD(x.prox)) + '</td><td class="nota">' + esc(Object.keys(x.m.locs).filter(k => x.m.locs[k] > 1e-9).join(', ') || x.m.local || '—') + '</td></tr>').join('') +
           '</tbody></table></div>';
       }
@@ -2929,6 +2933,12 @@
     const nSel = () => { if ($('#vNsel')) $('#vNsel').textContent = Object.keys(I.sel).filter(k => I.sel[k]).length + ' materiais marcados'; };
     $$('[data-abc]', el).forEach(c => c.onchange = () => { I.sel[c.dataset.abc] = c.checked; nSel(); });
     nSel();
+    if ($('#vBusca')) {
+      const fb = () => { const ps = norm($('#vBusca').value).split(/\s+/).filter(Boolean); I.busca = $('#vBusca').value; let n = 0; const trs = $$('tr[data-vtx]');
+        trs.forEach(tr => { const ok = !ps.length || ps.every(p => tr.dataset.vtx.includes(p)); tr.style.display = ok ? '' : 'none'; if (ok) n++; });
+        $('#vBuscaN').textContent = ps.length ? n + ' de ' + trs.length : ''; };
+      $('#vBusca').oninput = fb; fb();
+    }
     if ($('#vSelVenc')) $('#vSelVenc').onclick = () => { guardaI(); I.sel = {}; Object.keys(C.abc).forEach(k => { if (C.abc[k].vencido && C.mapa[k] && C.mapa[k].ativo) I.sel[k] = true; }); renderInventario(); };
     if ($('#vSelNada')) $('#vSelNada').onclick = () => { guardaI(); I.sel = { _: false }; renderInventario(); };
     if ($('#vAbrir')) $('#vAbrir').onclick = async e => {

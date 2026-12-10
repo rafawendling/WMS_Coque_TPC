@@ -1305,7 +1305,7 @@ function gravarGrupos_(grupos, eu, ctx) {
         'Valor unitário': Math.round(vu * 100) / 100, 'Valor total': Math.round(vu * q * 100) / 100,
         'Responsável': eu.nome, 'Entregue a / Devolvido por': g.pessoa || '', 'Destino': g.destino || '',
         'NF': g.nf || '', 'Fornecedor': g.fornecedor || '', 'Requisição / Pedido': g.requisicao || '',
-        'Lote': it.lote || '', 'Validade': parseData_(it.validade) || '', 'Justificativa': g.justificativa || '',
+        'Lote': it.lote || '', 'Validade': parseData_(it.validade) || '', 'Justificativa': it.justificativa || g.justificativa || '',
         'Observação': g.observacao || '', 'Status': 'Ativo', 'Inventário': g.inventario || '',
         'Local': it.local, 'Local destino': it.localDestino || '',
         'CA': it.ca || '', 'Motivo': g.motivo || '', 'Aceite': aceite,
@@ -2689,10 +2689,10 @@ function aplicarAjustesInv_(inv, it, eu) {
   const data = dataStr_(inv['Data']);
   ['A01', 'A02'].forEach(function (c) {
     const itens = it.linhas.filter(function (o) { const dif = num_(o['Diferença']); return c === 'A01' ? dif > 1e-9 : dif < -1e-9; })
-      .map(function (o) { return { codigo: o['Código'], quantidade: Math.abs(num_(o['Diferença'])), local: String(o['Local']).toUpperCase() }; });
+      .map(function (o) { return { codigo: o['Código'], quantidade: Math.abs(num_(o['Diferença'])), local: String(o['Local']).toUpperCase(), justificativa: String(o['Justificativa'] || '').trim().slice(0, 500) }; });
     if (!itens.length) return;
-    const just = it.linhas.filter(function (o) { return num_(o['Diferença']); }).map(function (o) { return o['Código'] + ': ' + o['Justificativa']; }).join('; ');
-    movimentar_({ mov: c, documento: doc, data: data, justificativa: ('Inventário ' + inv['ID'] + ' · ' + just).slice(0, 500), inventario: inv['ID'], itens: itens }, eu, null, true);
+    // cada linha leva só a justificativa digitada no inventário para aquele item (o vínculo fica na coluna Inventário)
+    movimentar_({ mov: c, documento: doc, data: data, justificativa: 'Inventário ' + inv['ID'], inventario: inv['ID'], itens: itens }, eu, null, true);
   });
 }
 

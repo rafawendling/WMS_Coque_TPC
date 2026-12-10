@@ -389,3 +389,6 @@ table.comp-ed input[type=number] { width: 70px; }
 .foto-zoom { z-index: 400; }
 .busca-cad { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .busca-cad input { flex: 1; max-width: 560px; }
+.q-mais { color: #1a7f45; font-weight: 700; }
+.q-menos { color: #c0392b; font-weight: 700; }
+.cam-wrap > input.com-limpa::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
