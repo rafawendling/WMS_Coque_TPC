@@ -1867,10 +1867,18 @@
         '<div class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</div><div class="a"><b>Área</b> ' + esc(l.area) + '</div><div class="a"><b>Tipo</b> ' + esc(l.tipo) + '</div></div>' +
         '<div class="q">' + qrSVG(l.cod, '23mm') + '</div></div>';
     }
-    const fs = l.cod.length <= 11 ? 11 : l.cod.length <= 14 ? 9 : 7.5;
-    return '<div class="e"><div class="q">' + qrSVG(l.cod, '17mm') + '</div><div class="x"><div class="t"><img src="' + logo + '" alt="TPC"><span>PATRIMÔNIO</span></div>' +
-      '<div class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</div><div class="d">' + esc(l.desc || '') + '</div></div></div>';
+    const fs = l.cod.length <= 11 ? 10 : l.cod.length <= 14 ? 8.5 : 7;
+    const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
+    return '<div class="e pat"><div class="tj">PATRIMÔNIO</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
+      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd">PATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO</div></div></div>';
   }
+  // etiqueta de patrimônio: tarja lateral azul (PATRIMÔNIO) + faixa de rodapé com o aviso de devolução
+  const CSS_PAT = '.e.pat{padding:0;flex-direction:row;align-items:stretch;gap:0}' +
+    '.tj{background:#0047bb;color:#fff;font-weight:700;letter-spacing:.08em;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;display:flex;align-items:center;justify-content:center;flex:0 0 auto}' +
+    '.cp{flex:1;min-width:0;display:flex;flex-direction:column}.m{flex:1;min-height:0;display:flex;align-items:center}.q svg{display:block}.x{flex:1;min-width:0;display:flex;flex-direction:column;gap:.4mm}' +
+    '.t{display:flex;justify-content:space-between;align-items:center;gap:1.5mm;border-bottom:.4mm solid #0047bb;padding-bottom:.5mm}.c{font-weight:800;line-height:1;white-space:nowrap}' +
+    '.d{font-weight:700;line-height:1.18;overflow:hidden}.ms{color:#444;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.rd{background:#0047bb;color:#fff;font-weight:700;letter-spacing:.03em;text-align:center;white-space:nowrap;overflow:hidden}';
   const CSS_ETQ = {
     material: '.e{padding:2.2mm 2.8mm;flex-direction:column}' +
       '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.6mm solid #0047bb;padding-bottom:1.2mm}.t img{height:4.6mm}.t span{font-size:6.5pt;font-weight:700;letter-spacing:.04em;color:#0047bb}' +
@@ -1884,9 +1892,8 @@
       '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #0047bb;padding-bottom:.8mm}.t img{height:3.4mm}.t span{font-size:5.5pt;font-weight:700;letter-spacing:.05em;color:#0047bb}' +
       '.c{font-weight:800;margin:auto 0;white-space:nowrap;line-height:1.1}' +
       '.a b{font-weight:400;color:#666}.a{font-size:7pt;color:#111;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q svg{display:block}',
-    patrimonio: '.e{padding:1.2mm 1.6mm;gap:1.4mm;align-items:center}.q svg{display:block}.x{flex:1;min-width:0}' +
-      '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.4mm solid #0047bb;padding-bottom:.6mm}.t img{height:2.6mm}.t span{font-size:4.8pt;font-weight:700;letter-spacing:.04em;color:#0047bb}' +
-      '.c{font-weight:800;margin-top:.8mm;white-space:nowrap;line-height:1.1}.d{font-size:5.5pt;line-height:1.2;margin-top:.4mm;max-height:4.4mm;overflow:hidden}'
+    patrimonio: CSS_PAT + '.tj{width:3.4mm;font-size:4.6pt}.rd{font-size:4.6pt;padding:.5mm 1mm}.m{padding:1mm 1.4mm;gap:1.4mm}' +
+      '.t img{height:2.4mm}.d{font-size:5.5pt;max-height:4.2mm}.ms{font-size:5pt}'
   };
   function imprimirEtiquetasPDF(tipo, lista, modo) {
     const w = window.open('', '_blank');
@@ -2012,6 +2019,17 @@
       info = '<div class="d">' + esc(l.desc || '') + '</div><div class="i">' + p.join('') + '</div>';
     } else if (tipo === 'endereco') info = '<div class="d">' + esc(l.pos || '') + '</div><div class="i"><span><b>Área</b> ' + esc(l.area || '') + '</span><span><b>Tipo</b> ' + esc(l.tipo || '') + '</span></div>';
     else info = '<div class="d">' + esc(l.desc || '') + '</div>';
+    if (tipo === 'patrimonio') {
+      const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
+      const comRod = g.h >= 18 && g.w >= 55, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
+      const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * 0.3, 40)), livreP = g.w - tj - qp - 7;
+      const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
+      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt">PATRIMÔNIO</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
+        '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
+        (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(7.3pt * var(--k));max-height:calc(5.8mm * var(--k))">' + esc(l.desc || '') + '</div>') +
+        (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
+        (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'PATRIMÔNIO TPC · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : 'PATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO') + '</div>' : '') + '</div>';
+    }
     if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
     return '<div class="q">' + qrSVG(l.cod, qr.toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span>' +
       (semLogo ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>';
@@ -2027,7 +2045,7 @@
     const pag = (itens) => '<div class="pg">' + itens.map(it => {
       const c = it.pos % g.cols, r = Math.floor(it.pos / g.cols);
       const x = g.left + c * (g.w + g.gap), y = g.top + r * (g.h + g.gapY);
-      return '<div class="e' + (teste ? ' borda' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm">' + it.h + '</div>';
+      return '<div class="e' + (teste ? ' borda' : tipo === 'patrimonio' ? ' pat' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm">' + it.h + '</div>';
     }).join('') + '</div>';
     const pd = Math.min(2.2, g.h * 0.087).toFixed(2);
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · folha adesiva A4 · TPC</title><style>' +
@@ -2039,6 +2057,7 @@
       '.c{font-weight:800;line-height:1;white-space:nowrap}.r{display:flex;flex-direction:column;align-items:flex-end;gap:.3mm}.r img{height:calc(3mm * var(--k))}.r em{font-style:normal;font-size:calc(4.8pt * var(--k));font-weight:700;color:#0047bb;letter-spacing:.05em}' +
       '.d{font-size:calc(7.3pt * var(--k));font-weight:700;line-height:1.18;max-height:calc(5.8mm * var(--k));overflow:hidden}' +
       '.i{display:flex;flex-wrap:wrap;gap:.6mm 2.4mm;font-size:calc(6.6pt * var(--k));line-height:1.2;white-space:nowrap}.i b{font-weight:400;color:#555}.i .ca{border:.3mm solid #111;border-radius:.6mm;padding:0 .9mm;font-weight:800}' +
+      (tipo === 'patrimonio' ? CSS_PAT + '.m{padding:1.2mm 2mm 1.2mm 1.8mm;gap:1.8mm}' : '') +
       '.e.borda{outline:.2mm solid #0047bb;outline-offset:-.1mm;justify-content:center}.tst{text-align:center;font-size:10pt;font-weight:700;color:#0047bb}.tst small{font-weight:400;color:#626261}' +
       'p.n{position:fixed;top:2mm;left:0;right:0;text-align:center;font-size:9pt;color:#626261}@media print{p.n{display:none}}' +
       '</style></head><body><p class="n">' + (teste ? 'Folha de teste: imprima em papel comum e compare com a folha de etiquetas contra a luz' : todas.length + ' etiqueta(s) em ' + folhas.length + ' folha(s)') + ' · imprima em 100% (tamanho real), sem ajustar à página</p>' +
@@ -2083,13 +2102,15 @@
         '^FO16,180^A0N,22,20^FB304,1,0,L^FDÁrea ' + zt(l.area) + '^FS^FO16,206^A0N,22,20^FB304,1,0,L^FDTipo ' + zt(l.tipo) + '^FS' +
         '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
     }
-    return ini + '^FO4,8^BQN,2,5^FDMA,' + zt(l.cod) + '^FS' + (logo ? '^FO150,10' + logo : '^FO150,12^A0N,18,18^FDTPC^FS') +
-      '^FO300,14^A0N,15,13^FB88,1,0,R^FDPATRIMÔNIO^FS^FO150,34^GB238,2,2^FS' +
-      '^FO150,46^A0N,' + (l.cod.length <= 11 ? 36 : 28) + ',' + (l.cod.length <= 11 ? 30 : 24) + '^FB238,1,0,L^FD' + zt(l.cod) + '^FS' +
-      '^FO150,92^A0N,18,16^FB238,3,0,L^FD' + zt(l.desc || '') + '^FS' + fim;
+    const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
+    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FDPATRIMÔNIO^FS' +
+      '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDPATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO^FS' +
+      '^FO32,10^BQN,2,4^FDMA,' + zt(l.cod) + '^FS' +
+      '^FO150,14^A0N,' + (l.cod.length <= 11 ? 30 : 24) + ',' + (l.cod.length <= 11 ? 22 : 18) + '^FB244,1,0,L^FD' + zt(l.cod) + '^FS^FO150,46^GB240,2,2^FS' +
+      '^FO150,56^A0N,17,15^FB240,2,0,L^FD' + zt(l.desc || '') + '^FS' + (ms ? '^FO150,100^A0N,15,13^FB240,1,0,L^FD' + zt(ms) + '^FS' : '') + fim;
   }
   async function baixarZPL(tipo, lista) {
-    const logo = await logoZPL(tipo === 'material' ? 184 : tipo === 'endereco' ? 120 : 90);
+    const logo = await logoZPL(tipo === 'material' ? 184 : tipo === 'endereco' ? 120 : 80);
     const txt = lista.map(l => zplEtiqueta(tipo, l, logo)).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([txt], { type: 'application/octet-stream' }));
@@ -2098,7 +2119,7 @@
   }
 
   function imprimirEtiquetas(lista) {
-    abrirEtiquetas('patrimonio', lista.map(u => ({ cod: u.pat, desc: u.desc, copias: 1 })), 'Etiquetas de patrimônio');
+    abrirEtiquetas('patrimonio', lista.map(u => ({ cod: u.pat, desc: u.desc, modelo: u.modelo || '', serie: u.serie || '', copias: 1 })), 'Etiquetas de patrimônio');
   }
 
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
