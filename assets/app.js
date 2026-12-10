@@ -3058,7 +3058,7 @@
       simNaoLote('lmVal', 'Validade / lote', comum(lista, m => !!m.val), 'Controla', 'Não controla') +
       simNaoLote('lmAtivo', 'Situação', comum(lista, m => !!m.ativo), 'Ativo', 'Inativo') +
       campoLote('lmObs', 'Observação', 'text', comum(lista, m => m.obs || '')) +
-      '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
+      '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
       '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
       (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
@@ -3117,7 +3117,7 @@
         (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span></div>' +
           '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>' +
           '<div class="campo"><label>Código <span class="nota">(prévia)</span></label><input type="text" id="cPrev" readonly placeholder="Escolha a família"></div>') +
-        '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
+        '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, JG, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         (CFG.nuvem
           ? '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><div class="campo-ca"><input type="text" id="cCA" inputmode="numeric" value="' + esc(E ? E.caPadrao : '') + '" placeholder="Nº do CA"><button class="btn" type="button" id="cCAok">Consultar</button></div><span class="nota">Confere com a base oficial do CAEPI</span></div>'
