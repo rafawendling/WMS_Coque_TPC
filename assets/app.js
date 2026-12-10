@@ -1870,7 +1870,7 @@
     const fs = l.cod.length <= 11 ? 10 : l.cod.length <= 14 ? 8.5 : 7;
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
     return '<div class="e pat"><div class="tj">PATRIMÔNIO</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
-      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd">PATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO</div></div></div>';
+      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd">NÃO REMOVA · DEVOLVER AO ALMOXARIFADO</div></div></div>';
   }
   // etiqueta de patrimônio: tarja lateral azul (PATRIMÔNIO) + faixa de rodapé com o aviso de devolução
   const CSS_PAT = '.e.pat{padding:0;flex-direction:row;align-items:stretch;gap:0}' +
@@ -2028,7 +2028,7 @@
         '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
         (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(7.3pt * var(--k));max-height:calc(5.8mm * var(--k))">' + esc(l.desc || '') + '</div>') +
         (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
-        (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'PATRIMÔNIO TPC · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : 'PATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO') + '</div>' : '') + '</div>';
+        (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO') + '</div>' : '') + '</div>';
     }
     if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
     return '<div class="q">' + qrSVG(l.cod, qr.toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span>' +
@@ -2104,7 +2104,7 @@
     }
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
     return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FDPATRIMÔNIO^FS' +
-      '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDPATRIMÔNIO TPC · DEVOLVER AO ALMOXARIFADO^FS' +
+      '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDNÃO REMOVA · DEVOLVER AO ALMOXARIFADO^FS' +
       '^FO32,10^BQN,2,4^FDMA,' + zt(l.cod) + '^FS' +
       '^FO150,14^A0N,' + (l.cod.length <= 11 ? 30 : 24) + ',' + (l.cod.length <= 11 ? 22 : 18) + '^FB244,1,0,L^FD' + zt(l.cod) + '^FS^FO150,46^GB240,2,2^FS' +
       '^FO150,56^A0N,17,15^FB240,2,0,L^FD' + zt(l.desc || '') + '^FS' + (ms ? '^FO150,100^A0N,15,13^FB240,1,0,L^FD' + zt(ms) + '^FS' : '') + fim;
