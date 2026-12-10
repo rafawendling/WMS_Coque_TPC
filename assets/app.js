@@ -2849,7 +2849,8 @@
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span></div>' +
-          '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
+          '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>' +
+          '<div class="campo"><label>Código <span class="nota">(prévia)</span></label><input type="text" id="cPrev" readonly placeholder="Escolha a família"></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         (CFG.nuvem
@@ -2985,7 +2986,23 @@
         C.mats.filter(m => m.fam === fam).forEach(m => { const mod = String(m.cod).split('-').slice(0, 2).join('-'); if (!vistos[mod]) vistos[mod] = m.desc; });
         $('#cModelo').innerHTML = '<option value="">Novo modelo</option>' + Object.keys(vistos).sort().map(k => '<option value="' + esc(k) + '">' + esc(k + ' · ' + vistos[k]) + '</option>').join('');
       };
-      $('#cFam').addEventListener('change', encheModelos); encheModelos();
+      // prévia do código: TIPO (prefixo da família) - MODELO (próximo número ou o escolhido) - VARIAÇÃO
+      const prevCodigo = () => {
+        const f = C.familias.find(x => x.nome === $('#cFam').value), out = $('#cPrev'), nt = out.parentNode.querySelector('.nota-prev') || out.parentNode.appendChild(Object.assign(document.createElement('span'), { className: 'nota nota-prev' }));
+        out.classList.remove('erro'); nt.textContent = '';
+        if (!f || !f.prefixo) { out.value = ''; return; }
+        const pre = String(f.prefixo).trim().toUpperCase(), vari = $('#cVar').value.trim().toUpperCase();
+        let base = $('#cModelo').value;
+        if (!base) { let max = 0; C.mats.forEach(m => { const p = String(m.cod).split('-'); if (p[0] === pre) max = Math.max(max, parseInt(p[1], 10) || 0); }); base = pre + '-' + String(max + 1).padStart(3, '0'); }
+        const cod = base + (vari ? '-' + vari : '');
+        out.value = cod;
+        if (vari && (!/^[A-Z0-9]{1,3}$/.test(vari) || /^P\d+$/.test(vari))) { out.classList.add('erro'); nt.textContent = 'Variação inválida: até 3 letras ou números.'; }
+        else if ($('#cModelo').value && !vari) { out.classList.add('erro'); nt.textContent = 'Informe a variação para este modelo.'; }
+        else if (C.mats.some(m => m.cod === cod)) { out.classList.add('erro'); nt.textContent = 'Já existe o código ' + cod + '.'; }
+        else if (!$('#cModelo').value) nt.textContent = 'Novo modelo · o número é confirmado ao salvar.';
+      };
+      $('#cFam').addEventListener('change', () => setTimeout(prevCodigo, 0)); $('#cVar').addEventListener('input', prevCodigo); $('#cModelo').addEventListener('change', prevCodigo);
+      $('#cFam').addEventListener('change', encheModelos); encheModelos(); prevCodigo();
       $('#cModelo').onchange = () => {
         const mod = $('#cModelo').value; if (!mod) return;
         const irmao = C.mats.find(m => String(m.cod).split('-').slice(0, 2).join('-') === mod);
