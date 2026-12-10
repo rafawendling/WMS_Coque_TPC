@@ -108,6 +108,7 @@
   const podeLancar = () => Object.keys(TELAS).some(podeTela);
   const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
   const ehFerramenta = fam => /^ferrament/i.test(String(fam || '').trim());
+  const ehEmprestimo = fam => ehFerramenta(fam) && /empr[eé]stimo/i.test(String(fam || ''));
   const rotMov = c => c + ' · ' + (MOVS[c] ? MOVS[c][0] : '');
   /** código de linhas antigas (sem "Cód. mov."), deduzido pelo tipo — mesma regra do Code.gs */
   function codMovDe(m) {
@@ -172,7 +173,7 @@
     if (!token()) { mostrarLogin(); return; }
     $('#carregando').classList.remove('oculto');
     $('#carregando').textContent = 'Carregando dados do almoxarifado…';
-    const r = await enviar('dados', {});
+    const [r] = await Promise.all([enviar('dados', {}), carregarConj()]);
     if (!r.ok) { if (r.trocarSenha) $('#carregando').classList.add('oculto'); else if (!r.sessao) $('#carregando').innerHTML = 'Não foi possível carregar os dados.<br><span class="nota">' + esc(r.erro) + '</span>'; return; }
     DB = r;
     calcular();
@@ -262,7 +263,7 @@
   }
 
   async function recarregar() {
-    const r = await enviar('dados', {});
+    const [r] = await Promise.all([enviar('dados', {}), carregarConj()]);
     if (r.ok) { DB = r; calcular(); montarNav(); renderTudo(); }
   }
 
@@ -1579,6 +1580,171 @@
     });
   }
 
+  // ------------------------------------------------------------------ CONJUNTOS E FOTOS DE FERRAMENTAS
+  // fotos: 'M:<código do material>' (vale para todas as unidades) e 'U:<patrimônio>' (opcional, da unidade)
+  let CONJ = { fotos: {}, comp: [], faltas: [] };
+  async function carregarConj() { try { const r = await chamar('conjLer', {}); if (r && r.ok) CONJ = { fotos: r.fotos || {}, comp: r.comp || [], faltas: r.faltas || [] }; } catch (e) { /* segue sem */ } }
+  const compConj = cod => CONJ.comp.filter(c => c.conjunto === cod);
+  const faltasAb = pat => CONJ.faltas.filter(f => f.pat === pat && !f.reposta_em);
+  const miniDe = (cod, pat) => (pat && CONJ.fotos['U:' + pat]) || CONJ.fotos['M:' + cod] || '';
+  const faltaTxt = pat => { const m = {}; faltasAb(pat).forEach(f => { m[f.peca] = (m[f.peca] || 0) + f.qtd; }); return Object.keys(m).map(k => k + (m[k] !== 1 ? ' ×' + qtd(m[k]) : '')).join(', '); };
+  const thumb = (cod, pat, tam) => { const m = miniDe(cod, pat); tam = tam || 44;
+    return m ? '<img class="ft-mini" src="' + m + '" alt="" style="width:' + tam + 'px;height:' + tam + 'px" data-verfoto="' + esc((pat && CONJ.fotos['U:' + pat] ? 'U:' + pat : 'M:' + cod)) + '" title="Ver foto">'
+      : '<span class="ft-sem" style="width:' + tam + 'px;height:' + tam + 'px" title="Sem foto">sem<br>foto</span>'; };
+  /** reduz a imagem: foto (até 1280 px) e miniatura (200 px), em JPEG */
+  function lerImagem(arq) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(arq), img = new Image();
+      img.onload = () => {
+        const fazer = (max, q) => { const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+          cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', q); };
+        const out = { foto: fazer(1280, 0.8), mini: fazer(200, 0.7) }; URL.revokeObjectURL(url); res(out);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Não consegui abrir a imagem.')); };
+      img.src = url;
+    });
+  }
+  /** botão que abre câmera/galeria e devolve { foto, mini } */
+  function escolherFoto() {
+    return new Promise(res => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+      inp.onchange = async () => { const f = inp.files && inp.files[0]; if (!f) return res(null); try { res(await lerImagem(f)); } catch (e) { toast(e.message, 'erro'); res(null); } };
+      inp.click();
+    });
+  }
+  /** foto ampliada numa camada própria (por cima de qualquer janela aberta) */
+  async function verFoto(chave, titulo) {
+    let z = $('#fotoZoom'); if (z) z.remove();
+    z = document.createElement('div'); z.id = 'fotoZoom'; z.className = 'modal-fundo foto-zoom';
+    z.innerHTML = '<div class="modal"><header><h3>' + esc(titulo || 'Foto') + '</h3><button class="fechar" type="button" aria-label="Fechar">×</button></header><div class="corpo"><p class="nota">Carregando a foto…</p></div></div>';
+    document.body.appendChild(z);
+    const fechar = () => z.remove();
+    $('.fechar', z).onclick = fechar; z.onclick = e => { if (e.target === z) fechar(); };
+    const r = await chamar('conjFoto', { chave });
+    if (!z.isConnected) return;
+    $('.corpo', z).innerHTML = r && r.foto ? '<img src="' + r.foto + '" alt="" style="display:block;max-width:100%;max-height:75vh;margin:0 auto">' +
+      (r.atualizado ? '<p class="nota" style="text-align:center">Foto de ' + esc(r.por || '') + ' · ' + fmtD(String(r.atualizado).slice(0, 10)) + '</p>' : '') : '<p class="nota">Sem foto cadastrada.</p>';
+  }
+  function ligarFotos(raiz) { $$('[data-verfoto]', raiz || document).forEach(i => i.onclick = ev => { ev.stopPropagation(); verFoto(i.dataset.verfoto, i.dataset.verfoto.slice(2)); }); }
+  async function conjGravar(acao, dados, botao) {
+    if (botao) { botao.disabled = true; botao.dataset.t = botao.textContent; botao.textContent = 'Gravando…'; }
+    const r = await enviar(acao, dados);
+    if (botao) { botao.disabled = false; botao.textContent = botao.dataset.t; }
+    if (!r.ok) { if (!r.sessao) toast(r.erro || 'Erro ao gravar.', 'erro'); return null; }
+    return r;
+  }
+
+  /** Cadastro de material (família de ferramentas): foto obrigatória e composição do conjunto */
+  function montarFerrCad(E) {
+    const painel = $('#cSalvar') && $('#cSalvar').closest('.painel'); if (!painel) return;
+    const chave = E ? E.cod : '__novo';
+    if (!UI.cf || UI.cf.chave !== chave) UI.cf = { chave, foto: null, mini: E ? CONJ.fotos['M:' + E.cod] || '' : '', mudouFoto: false, pecas: E ? compConj(E.cod).map(c => ({ peca: c.peca, qtd: c.qtd })) : [], mudouComp: false };
+    let box = $('#cFerr', painel);
+    if (!box) { box = document.createElement('div'); box.id = 'cFerr'; box.className = 'ferr-cad'; painel.insertBefore(box, $('.rodape-form', painel)); }
+    const fam = E ? E.fam : ($('#cFam') ? $('#cFam').value : '');
+    if (!ehFerramenta(fam)) { box.innerHTML = ''; box.classList.add('oculto'); return; }
+    box.classList.remove('oculto');
+    const S = UI.cf;
+    box.innerHTML = '<div class="ferr-cols"><div><h4>Foto da ferramenta' + (ehEmprestimo(fam) ? ' <span class="obr">*</span>' : '') + '</h4>' +
+      '<div class="ft-cad">' + (S.mini ? '<img src="' + S.mini + '" alt="">' : '<span class="ft-sem" style="width:120px;height:120px">sem foto</span>') + '</div>' +
+      '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:6px"><button class="btn peq" type="button" id="cfFoto">' + (S.mini ? 'Trocar foto' : 'Tirar / escolher foto') + '</button>' +
+      (S.mini ? '<button class="btn peq" type="button" id="cfSemFoto">Remover</button>' : '') + '</div><p class="nota">Vale para todas as unidades deste material. Em conjunto, fotografe a maleta aberta e completa.</p></div>' +
+      '<div><h4>Composição <span class="nota">(só se for conjunto: jogo de chaves, soquetes…)</span></h4>' +
+      (S.pecas.length ? '<table class="comp-ed"><thead><tr><th>Peça</th><th style="width:90px">Qtd</th><th style="width:36px"></th></tr></thead><tbody>' +
+        S.pecas.map((x, i) => '<tr><td><input type="text" data-cpp="' + i + '" value="' + esc(x.peca) + '" placeholder="Ex.: Soquete 13 mm"></td><td><input type="number" min="1" step="1" data-cpq="' + i + '" value="' + x.qtd + '"></td>' +
+          '<td><button class="btn peq perigo" type="button" data-cpx="' + i + '" title="Tirar peça">×</button></td></tr>').join('') + '</tbody></table>' : '<p class="nota">Sem composição: é uma ferramenta avulsa.</p>') +
+      '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:6px"><button class="btn peq" type="button" id="cfAdd">Adicionar peça</button><button class="btn peq" type="button" id="cfLista">Colar lista</button></div>' +
+      '<p class="nota">A composição vale para todas as maletas deste material e é conferida na devolução.</p></div></div>';
+    const redesenhar = () => montarFerrCad(E);
+    $('#cfFoto', box).onclick = async () => { const f = await escolherFoto(); if (!f) return; Object.assign(S, f, { mudouFoto: true }); redesenhar(); };
+    if ($('#cfSemFoto', box)) $('#cfSemFoto', box).onclick = () => { Object.assign(S, { foto: null, mini: '', mudouFoto: true }); redesenhar(); };
+    $$('[data-cpp]', box).forEach(x => x.oninput = () => { S.pecas[+x.dataset.cpp].peca = x.value; S.mudouComp = true; });
+    $$('[data-cpq]', box).forEach(x => x.oninput = () => { S.pecas[+x.dataset.cpq].qtd = num(x.value); S.mudouComp = true; });
+    $$('[data-cpx]', box).forEach(x => x.onclick = () => { S.pecas.splice(+x.dataset.cpx, 1); S.mudouComp = true; redesenhar(); });
+    $('#cfAdd', box).onclick = () => { S.pecas.push({ peca: '', qtd: 1 }); S.mudouComp = true; redesenhar(); const ult = $$('[data-cpp]', box).pop(); if (ult) ult.focus(); };
+    $('#cfLista', box).onclick = () => {
+      if ($('#cfTxtBox', box)) return;
+      const d = document.createElement('div'); d.id = 'cfTxtBox'; d.style.marginTop = '8px';
+      d.innerHTML = '<p class="nota" style="margin:0 0 4px">Uma peça por linha. Para quantidade, termine a linha com "x" e o número (ex.: "Extensão 5 pol x2").</p><textarea id="cfTxt" rows="8" style="width:100%"></textarea>' +
+        '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:4px"><button class="btn peq" type="button" id="cfTC">Cancelar</button><button class="btn peq prim" type="button" id="cfTO">Adicionar à composição</button></div>';
+      $('#cfLista', box).closest('.linha-acoes').after(d); $('#cfTxt', box).focus();
+      $('#cfTC', box).onclick = () => d.remove();
+      $('#cfTO', box).onclick = () => {
+        $('#cfTxt', box).value.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(l => { const m = l.match(/^(.*?)[\s;,-]*[x×]\s*(\d+)$/i); S.pecas.push(m ? { peca: m[1].trim(), qtd: +m[2] } : { peca: l, qtd: 1 }); });
+        S.mudouComp = true; redesenhar();
+      };
+    };
+  }
+  async function posSalvarFerr(cod) {
+    const S = UI.cf; if (!S || !cod) return;
+    const erros = [];
+    if (S.mudouFoto) { const r = await enviar('conjSalvarFoto', { chave: 'M:' + cod, foto: S.foto, mini: S.mini }); if (!r.ok) erros.push('foto: ' + (r.erro || 'erro')); }
+    if (S.mudouComp) { const r = await enviar('conjSalvarComp', { conjunto: cod, pecas: S.pecas }); if (!r.ok) erros.push('composição: ' + (r.erro || 'erro')); }
+    UI.cf = null;
+    if (erros.length) toast('Material salvo, mas não gravei a ' + erros.join(' e a '), 'erro');
+    await carregarConj(); renderAba(UI.aba);
+  }
+
+  /** Janela das peças de um patrimônio: composição, faltas abertas, registrar falta e repor */
+  function abrirConjunto(pat) {
+    const u = C.mapaUn[pat]; if (!u) return;
+    const comp = compConj(u.cod), ab = faltasAb(pat), rep = CONJ.faltas.filter(f => f.pat === pat && f.reposta_em).slice(0, 15), ed = pode('emprestar');
+    const falt = {}; ab.forEach(f => { falt[f.peca] = (falt[f.peca] || 0) + f.qtd; });
+    const html = '<div class="conj-topo">' + thumb(u.cod, pat, 96) + '<div><p style="margin:0"><strong>' + esc(pat) + '</strong> ' + esc(u.desc) + '</p>' +
+      '<p class="nota" style="margin:2px 0">' + esc([u.modelo, u.serie && 'série ' + u.serie, u.com ? 'com ' + u.com : u.local].filter(Boolean).join(' · ')) + '</p>' +
+      (ab.length ? '<span class="selo repor">Incompleto</span>' : comp.length ? '<span class="selo ok">Completo</span>' : '') + '</div></div>' +
+      (comp.length ? '<h4>Composição</h4><table class="comp-ed"><thead><tr><th>Peça</th><th class="num">Qtd</th><th class="num">Faltando</th></tr></thead><tbody>' +
+        comp.map(c => '<tr><td>' + esc(c.peca) + '</td><td class="num">' + qtd(c.qtd) + '</td><td class="num">' + (falt[c.peca] ? '<strong style="color:var(--red)">' + qtd(falt[c.peca]) + '</strong>' : '—') + '</td></tr>').join('') + '</tbody></table>'
+        : '<p class="nota">Este material não tem composição cadastrada (Cadastros → Materiais → editar ' + esc(u.cod) + ').</p>') +
+      (ab.length ? '<h4>Peças faltando</h4><table class="comp-ed"><tbody>' + ab.map(f => '<tr><td>' + (ed ? '<input type="checkbox" data-rp="' + f.id + '"> ' : '') + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">' +
+        esc([fmtD(f.data), f.doc, f.pessoa && 'com ' + f.pessoa].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table>' : '') +
+      (ed ? '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:10px"><button class="btn" type="button" id="cjFalta">Registrar falta</button>' +
+        (ab.length ? '<button class="btn prim" type="button" id="cjRepor">Repor peças marcadas</button>' : '') + '</div>' : '') +
+      (rep.length ? '<details style="margin-top:10px"><summary class="nota" style="cursor:pointer">Reposições anteriores (' + rep.length + ')</summary><table class="comp-ed"><tbody>' +
+        rep.map(f => '<tr><td>' + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">faltou ' + esc([fmtD(f.data), f.pessoa].filter(Boolean).join(' · ')) + ' → reposta ' + esc([fmtD(f.reposta_em), f.rep_nf && 'NF ' + f.rep_nf, f.rep_fornecedor, f.rep_valor ? brl(f.rep_valor) : ''].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table></details>' : '');
+    abrirModal('Peças · ' + pat, html);
+    ligarFotos($('#modal'));
+    if ($('#cjFalta')) $('#cjFalta').onclick = () => registrarFalta(pat);
+    if ($('#cjRepor')) $('#cjRepor').onclick = () => {
+      const ids = $$('[data-rp]:checked').map(x => +x.dataset.rp);
+      if (!ids.length) { toast('Marque as peças que foram repostas.', 'erro'); return; }
+      reporPecas(pat, ids);
+    };
+  }
+  function registrarFalta(pat) {
+    const u = C.mapaUn[pat], comp = compConj(u.cod);
+    abrirModal('Registrar falta · ' + pat, '<p class="nota">Use quando notar a falta fora da devolução (ex.: na conferência do almoxarifado). A maleta continua disponível para empréstimo, marcada como incompleta.</p>' +
+      '<div class="form-grade"><div class="campo largo"><label>Peça <span class="obr">*</span></label><input type="text" id="rfPeca" list="dlRfP" placeholder="Escolha da composição ou digite"><datalist id="dlRfP">' + comp.map(c => '<option value="' + esc(c.peca) + '">').join('') + '</datalist></div>' +
+      '<div class="campo"><label>Qtd <span class="obr">*</span></label><input type="number" id="rfQtd" min="1" step="1" value="1"></div>' +
+      '<div class="campo"><label>Data</label><input type="date" id="rfData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
+      '<div class="campo largo"><label>Com quem estava <span class="nota">(se souber)</span></label>' + selPessoas('rfPes', '') + '</div></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="rfC">Voltar</button><button class="btn prim" type="button" id="rfO">Registrar falta</button></div>', 'peq');
+    $('#rfC').onclick = () => abrirConjunto(pat);
+    $('#rfO').onclick = async ev => {
+      const peca = $('#rfPeca').value.trim(), q = num($('#rfQtd').value);
+      if (!peca || !(q > 0)) { toast('Informe a peça e a quantidade.', 'erro'); return; }
+      const r = await conjGravar('conjFalta', { pat, conjunto: u.cod, itens: [{ peca, qtd: q }], data: $('#rfData').value, pessoa: $('#rfPes').value }, ev.target);
+      if (r) { toast('Falta registrada em ' + pat + '.', 'ok'); await carregarConj(); renderAba(UI.aba); abrirConjunto(pat); }
+    };
+  }
+  function reporPecas(pat, ids) {
+    const fs = CONJ.faltas.filter(f => ids.includes(f.id));
+    abrirModal('Repor peças · ' + pat, '<p><strong>' + esc(fs.map(f => f.peca + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '')).join(', ')) + '</strong></p>' +
+      '<p class="nota">Registre a peça comprada avulsa que completou o conjunto. Ela não passa pelo estoque.</p>' +
+      '<div class="form-grade"><div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="rpData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
+      '<div class="campo"><label>Nota fiscal</label><input type="text" id="rpNf"></div>' +
+      '<div class="campo largo"><label>Fornecedor</label><input type="text" id="rpForn"></div>' +
+      '<div class="campo"><label>Valor total (R$)</label><input type="number" id="rpVal" min="0" step="0.01"></div>' +
+      '<div class="campo largo"><label>Observação</label><input type="text" id="rpObs"></div></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="rpC">Voltar</button><button class="btn prim" type="button" id="rpO">Registrar reposição</button></div>', 'peq');
+    $('#rpC').onclick = () => abrirConjunto(pat);
+    $('#rpO').onclick = async ev => {
+      if (!$('#rpData').value) { toast('Informe a data.', 'erro'); return; }
+      const r = await conjGravar('conjRepor', { ids, data: $('#rpData').value, nf: $('#rpNf').value, fornecedor: $('#rpForn').value, valor: $('#rpVal').value, obs: $('#rpObs').value }, ev.target);
+      if (r) { toast(r.repostas + ' peça(s) reposta(s) em ' + pat + '.', 'ok'); await carregarConj(); renderAba(UI.aba); abrirConjunto(pat); }
+    };
+  }
+
   // ------------------------------------------------------------------ FERRAMENTAS (patrimônio por unidade + empréstimo)
   const COND_RETORNO = ['Em bom estado', 'Avariada', 'Precisa de manutenção'];
   const bloqueioAtraso = () => { const v = C.cfg['Bloquear empréstimo com atraso']; return v == null || v === '' ? true : sim(v); };
@@ -1593,21 +1759,23 @@
     const ab = C.emprestimos.filter(e => e.q > 1e-9);
     const atr = ab.filter(e => e.atraso > 0);
     const pessoasAtr = [...new Set(atr.map(e => e.pessoa))];
-    const vistas = [['abertos', 'Empréstimos em aberto (' + ab.length + ')'], ['novo', 'Novo empréstimo', 1], ['unidades', 'Unidades / patrimônio (' + U.length + ')']].filter(v => !v[2] || ed);
+    const nFaltas = new Set(CONJ.faltas.filter(f => !f.reposta_em).map(f => f.pat)).size;
+    const vistas = [['abertos', 'Empréstimos em aberto (' + ab.length + ')'], ['novo', 'Novo empréstimo', 1], ['unidades', 'Unidades / patrimônio (' + U.length + ')'], ['faltas', 'Conjuntos incompletos (' + nFaltas + ')']].filter(v => !v[2] || ed);
     if (!vistas.some(v => v[0] === F.vista)) F.vista = 'abertos';
     let corpo = '';
     if (F.vista === 'abertos') {
       const b = norm(F.busca);
       const lista = ab.filter(e => !b || norm([e.doc, e.cod, e.pat, e.desc, e.pessoa].join(' ')).includes(b));
       const t = tabela('empr', [
-        { t: 'Patrimônio', k: r => r.pat || r.cod, h: r => '<strong>' + esc(r.pat || r.cod) + '</strong><br><span class="nota">' + esc(r.desc) + '</span>' },
+        { t: 'Foto', h: r => thumb(r.cod, r.pat) },
+        { t: 'Patrimônio', k: r => r.pat || r.cod, h: r => '<strong>' + esc(r.pat || r.cod) + '</strong><br><span class="nota">' + esc(r.desc) + '</span>' + (r.pat && faltasAb(r.pat).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">falta: ' + esc(faltaTxt(r.pat)) + '</span>' : '') },
         { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) },
         { t: 'Com', k: r => r.pessoa, h: r => esc(r.pessoa) + (r.dest ? '<br><span class="nota">' + esc(r.dest) + '</span>' : '') },
         { t: 'Retirada', k: r => r.data, h: r => fmtD(r.data) },
         { t: 'Devolver até', k: r => r.prevista, h: r => fmtD(r.prevista) + (r.atraso ? ' <span class="selo zerado">' + r.atraso + ' dia(s) de atraso</span>' : '') },
         { t: 'Termo', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite) },
         { t: '', h: r => ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '' }
-      ], lista, { ordem: { c: 4, d: 1 } });
+      ], lista, { ordem: { c: 5, d: 1 } });
       F._t = t;
       corpo = (pessoasAtr.length ? '<p class="msg erro" style="box-shadow:none">Com devolução atrasada: <strong>' + esc(pessoasAtr.join(', ')) + '</strong>' +
           (bloqueioAtraso() ? ' — bloqueado(s) para novo empréstimo até devolver' + (pode('liberarAtraso') ? ' (o administrador pode liberar com justificativa).' : '.') : '.') + '</p>' : '') +
@@ -1628,23 +1796,42 @@
         '<div class="campo largo"><label>Observação</label><input type="text" id="nObs" value="' + esc(N.obs || '') + '"></div></div>' +
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
-        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '')) + '</option>').join('') + '</datalist>' +
+        '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '') + (faltasAb(u.pat).length ? ' · INCOMPLETO (falta: ' + faltaTxt(u.pat) + ')' : '')) + '</option>').join('') + '</datalist>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-001-P01)"></div>' +
         '<button class="btn" type="button" id="nAdd">Adicionar</button><button class="btn" type="button" id="nLimpa" title="Apaga o que foi digitado nesta linha">Limpar linha</button></div>' +
-        '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
+        '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td style="width:52px">' + thumb(u.cod, p) + '</td><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + (faltasAb(p).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">sai sem: ' + esc(faltaTxt(p)) + '</span>' : '') + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
+    } else if (F.vista === 'faltas') {
+      const fl = F.fltSit || 'abertas', b = norm(F.buscaFl);
+      const lista = CONJ.faltas.filter(f => (fl === 'todas' || (fl === 'abertas' ? !f.reposta_em : f.reposta_em)) && (!b || norm([f.pat, f.peca, f.pessoa, f.doc, (C.mapaUn[f.pat] || {}).desc].join(' ')).includes(b)));
+      const t = tabela('faltas', [
+        { t: 'Foto', h: r => thumb(r.conjunto || (C.mapaUn[r.pat] || {}).cod, r.pat) },
+        { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong><br><span class="nota">' + esc((C.mapaUn[r.pat] || {}).desc || '') + '</span>' },
+        { t: 'Peça', k: r => r.peca, h: r => esc(r.peca) + (r.qtd !== 1 ? ' ×' + qtd(r.qtd) : '') },
+        { t: 'Faltou em', k: r => r.data, h: r => fmtD(r.data) + (r.doc ? '<br><span class="nota">' + esc(r.doc) + '</span>' : '') },
+        { t: 'Com quem estava', k: r => r.pessoa, h: r => esc(r.pessoa || '—') },
+        { t: 'Situação', k: r => r.reposta_em || '', h: r => r.reposta_em ? '<span class="selo ok">Reposta</span><br><span class="nota">' + esc([fmtD(r.reposta_em), r.rep_nf && 'NF ' + r.rep_nf, r.rep_valor ? brl(r.rep_valor) : ''].filter(Boolean).join(' · ')) + '</span>' : '<span class="selo repor">Faltando</span>' }
+      ], lista, { ordem: { c: 3, d: -1 }, clique: r => abrirConjunto(r.pat) });
+      F._t = t;
+      corpo = '<p class="nota">Peças que faltaram nos conjuntos (na devolução ou em conferência). Clique numa linha para ver o conjunto, registrar falta ou repor.</p>' +
+        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="flBusca" placeholder="Patrimônio, peça, pessoa, documento…" value="' + esc(F.buscaFl || '') + '"></div>' +
+        '<div class="campo"><label>Mostrar</label><select id="flSit">' + [['abertas', 'Faltando'], ['repostas', 'Repostas'], ['todas', 'Todas']].map(x => '<option value="' + x[0] + '"' + (x[0] === fl ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div></div>' +
+        '<div id="tFlt">' + t.html + '</div>';
     } else {
       const b = norm(F.buscaUn), fs = F.sitUn || '';
       const lista = C.unidades.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || norm([u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ')).includes(b)));
       const t = tabela('unid', [
-        { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong>' },
+        { t: 'Foto', h: r => thumb(r.cod, r.pat) },
+        { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong>' + (compConj(r.cod).length ? '<br><span class="nota">conjunto · ' + compConj(r.cod).length + ' itens</span>' : '') },
         { t: 'Ferramenta', k: r => r.desc, h: r => esc(r.desc) + (r.modelo || r.serie ? '<br><span class="nota">' + esc([r.modelo, r.serie && 'série ' + r.serie].filter(Boolean).join(' · ')) + '</span>' : '') },
-        { t: 'Situação', k: r => r.sit, h: r => seloUn(r) + (r.sit === 'Em manutenção' || r.sit === 'Baixada' ? '<br><span class="nota">' + esc(r.motivo) + '</span>' : '') },
+        { t: 'Situação', k: r => r.sit, h: r => seloUn(r) + (r.sit === 'Em manutenção' || r.sit === 'Baixada' ? '<br><span class="nota">' + esc(r.motivo) + '</span>' : '') +
+          (faltasAb(r.pat).length ? '<br><span class="selo repor">Incompleto</span><br><span class="nota">falta: ' + esc(faltaTxt(r.pat)) + '</span>' : '') },
         { t: 'Onde está', k: r => r.com || r.local, h: r => r.com ? esc(r.com) + '<br><span class="nota">' + esc(r.doc) + ' · até ' + fmtD(r.prevista) + '</span>' : esc(r.local) },
-        { t: '', h: r => ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
+        { t: '', h: r => (ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
           (r.sit === 'Disponível' ? '<button class="btn peq" type="button" data-man="' + esc(r.pat) + '">Manutenção</button> <button class="btn peq perigo" type="button" data-bxu="' + esc(r.pat) + '">Baixar</button> ' : '') +
-          '<button class="btn peq" type="button" data-edu="' + esc(r.pat) + '">Editar</button>' : '' }
-      ], lista, { ordem: { c: 0, d: 1 } });
+          '<button class="btn peq" type="button" data-edu="' + esc(r.pat) + '">Editar</button>' : '') +
+          (compConj(r.cod).length || faltasAb(r.pat).length ? ' <button class="btn peq" type="button" data-pc="' + esc(r.pat) + '">Peças</button>' : '') }
+      ], lista, { ordem: { c: 1, d: 1 } });
       F._t = t;
       const ferMats = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
       const conf = ferMats.map(m => { const n = C.unidades.filter(u => u.cod === m.cod && u.sit !== 'Baixada').length; const emp = ab.filter(e => e.cod === m.cod).reduce((s, e) => s + e.q, 0); return { m, n, total: Math.round(m.saldo + emp) }; }).filter(x => x.n > 0 && x.n !== x.total);
@@ -1659,6 +1846,8 @@
           '<div class="campo"><label>Valor unitário (R$) <span class="nota">(com entrada)</span></label><input type="number" id="uVu" min="0" step="0.01"></div></div>' +
           '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O patrimônio é o código do material + P + número: FEM-001-P01, FEM-001-P02…</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="uGerar">Gerar patrimônios</button></div></details>' : '') +
+        (ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length ? '<p class="msg aviso" style="box-shadow:none;max-width:none">Sem foto (' + ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length + '): ' +
+          esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em Cadastros → Materiais → editar o item.</p>' : '') +
         (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ferramenta, modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
         '<div class="campo"><label>Situação</label><select id="uSit"><option value="">Ativas</option>' + ['Disponível', 'Emprestada', 'Atrasada', 'Em manutenção', 'Baixada'].map(s => '<option' + (s === fs ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
@@ -1676,8 +1865,12 @@
     $$('[data-fv]', el).forEach(b => b.onclick = () => { guardaNovo(); F.vista = b.dataset.fv; renderFerramentas(); });
     if (F._t && $('#tEmpr')) ligarTabela($('#tEmpr'), F._t);
     if (F._t && $('#tUnid')) ligarTabela($('#tUnid'), F._t);
+    if (F._t && $('#tFlt')) ligarTabela($('#tFlt'), F._t);
+    if ($('#flSit')) $('#flSit').onchange = e => { F.fltSit = e.target.value; renderFerramentas(); };
+    ligarFotos(el);
+    $$('[data-pc]', el).forEach(b => b.onclick = () => abrirConjunto(b.dataset.pc));
     const busca = (id, campo) => { const x = $('#' + id); if (!x) return; x.oninput = () => { F[campo] = x.value; const pos = x.selectionStart; renderFerramentas(); const nb = $('#' + id); nb.focus(); nb.setSelectionRange(pos, pos); }; };
-    busca('fBusca', 'busca'); busca('uBusca', 'buscaUn');
+    busca('fBusca', 'busca'); busca('uBusca', 'buscaUn'); busca('flBusca', 'buscaFl');
     if ($('#uSit')) $('#uSit').onchange = e => { F.sitUn = e.target.value; renderFerramentas(); };
     if ($('#fHist')) $('#fHist').onclick = () => { UI.mov = Object.assign(UI.mov, { tipo: 'F', busca: '', preset: 'tudo' }); irPara('movimentacoes'); };
     if ($('#uEtiq')) $('#uEtiq').onclick = () => imprimirEtiquetas(F._t.todas);
@@ -1702,6 +1895,7 @@
       if (!u) { toast('Escolha uma ferramenta da lista (patrimônio).', 'erro'); return; }
       if (u.sit !== 'Disponível') { toast(p + ' está ' + u.sit.toLowerCase() + '.', 'erro'); return; }
       guardaNovo(); N.itens.push(p); renderFerramentas(); $('#nUn').focus();
+      if (faltasAb(p).length) toast(p + ' está incompleto (falta: ' + faltaTxt(p) + '). Vai registrado assim no empréstimo.', 'aviso');
     };
     $('#nAdd').onclick = add; $('#nUn').onkeydown = e => { if (e.key === 'Enter') add(); };
     $('#nLimpa').onclick = () => { $('#nUn').value = ''; $('#nUn').focus(); };
@@ -1710,7 +1904,8 @@
     $('#nGravar').onclick = async e => {
       guardaNovo();
       if (!N.data || !N.pessoa || !N.prev || !N.itens.length) { toast('Preencha data, quem retira, devolver até e pelo menos uma ferramenta.', 'erro'); return; }
-      const dados = { mov: 'F01', tipo: 'Empréstimo', data: N.data, pessoa: N.pessoa, destino: N.dest || '', prevista: N.prev, observacao: N.obs || '',
+      const inc = N.itens.filter(p => faltasAb(p).length).map(p => p + ' sem ' + faltaTxt(p));
+      const dados = { mov: 'F01', tipo: 'Empréstimo', data: N.data, pessoa: N.pessoa, destino: N.dest || '', prevista: N.prev, observacao: [N.obs || '', inc.length ? 'Saiu incompleto: ' + inc.join('; ') : ''].filter(Boolean).join(' · '),
         itens: N.itens.map(p => ({ codigo: C.mapaUn[p].cod, patrimonio: p, quantidade: 1, local: C.mapaUn[p].local })) };
       const atr = atrasosDe(N.pessoa);
       if (atr.length && bloqueioAtraso()) {
@@ -1759,29 +1954,75 @@
     $$('[data-bxu]').forEach(b => b.onclick = () => situacao(b.dataset.bxu, 'Baixada', 'Baixar unidade', 'A unidade sai do estoque como sucata/descarte (D01) e deixa de ser emprestável. Para desfazer, estorne o documento DS.', 'Baixar'));
     $$('[data-edu]').forEach(b => b.onclick = () => {
       const u = achar(b.dataset.edu);
-      abrirModal('Editar ' + u.pat, '<div class="form-grade"><div class="campo"><label>Marca / modelo</label><input type="text" id="edMod" value="' + esc(u.modelo) + '"></div>' +
+      const FU = { mini: CONJ.fotos['U:' + u.pat] || '', foto: null, mudou: false };
+      abrirModal('Editar ' + u.pat, '<div class="ft-un" id="edFt"></div><div class="form-grade"><div class="campo"><label>Marca / modelo</label><input type="text" id="edMod" value="' + esc(u.modelo) + '"></div>' +
         '<div class="campo"><label>Nº de série</label><input type="text" id="edSer" value="' + esc(u.serie) + '"></div><div class="campo largo"><label>Observação</label><input type="text" id="edObs" value="' + esc(u.obs) + '"></div></div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="edCanc">Cancelar</button><button class="btn prim" type="button" id="edOk">Salvar</button></div>', 'peq');
+      const fotoUn = () => {
+        $('#edFt').innerHTML = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">' + (FU.mini ? '<img src="' + FU.mini + '" alt="" style="width:72px;height:72px;object-fit:cover">' : thumb(u.cod, '', 72)) +
+          '<div><p class="nota" style="margin:0 0 4px">' + (FU.mini ? 'Foto própria desta unidade.' : CONJ.fotos['M:' + u.cod] ? 'Usando a foto do material. Foto própria é opcional (ex.: estado da maleta).' : 'Sem foto: cadastre a do material em Cadastros → Materiais.') + '</p>' +
+          '<button class="btn peq" type="button" id="edFtB">' + (FU.mini ? 'Trocar foto da unidade' : 'Foto própria da unidade') + '</button>' + (FU.mini ? ' <button class="btn peq" type="button" id="edFtX">Usar a do material</button>' : '') + '</div></div>';
+        $('#edFtB').onclick = async () => { const f = await escolherFoto(); if (!f) return; Object.assign(FU, f, { mudou: true }); fotoUn(); };
+        if ($('#edFtX')) $('#edFtX').onclick = () => { Object.assign(FU, { mini: '', foto: null, mudou: true }); fotoUn(); };
+      };
+      fotoUn();
       $('#edCanc').onclick = fecharModal;
-      $('#edOk').onclick = async ev => { const r = await gravar('salvarFerramenta', { patrimonio: u.pat, modelo: $('#edMod').value.trim(), serie: $('#edSer').value.trim(), observacao: $('#edObs').value.trim() }, ev.target, u.pat + ' atualizado.'); if (r) fecharModal(); };
+      $('#edOk').onclick = async ev => {
+        if (FU.mudou) { const rf = await conjGravar('conjSalvarFoto', { chave: 'U:' + u.pat, foto: FU.foto, mini: FU.mini }, ev.target); if (!rf) return; await carregarConj(); }
+        const r = await gravar('salvarFerramenta', { patrimonio: u.pat, modelo: $('#edMod').value.trim(), serie: $('#edSer').value.trim(), observacao: $('#edObs').value.trim() }, ev.target, u.pat + ' atualizado.'); if (r) fecharModal(); };
     });
+  }
+  /** conferência das peças do conjunto na devolução: { html, faltas() → [{peca, qtd}] ou null se inválido } */
+  function checklistDev(e) {
+    const comp = e.pat ? compConj(e.cod) : [];
+    if (!comp.length) return { html: '', faltas: () => [] };
+    const ja = {}; faltasAb(e.pat).forEach(f => { ja[f.peca] = (ja[f.peca] || 0) + f.qtd; });
+    const linhas = comp.map((c, i) => ({ i, peca: c.peca, esp: Math.max(0, c.qtd - (ja[c.peca] || 0)), ja: ja[c.peca] || 0 }));
+    const html = '<div class="dev-chk"><div style="display:flex;gap:10px;align-items:center">' + thumb(e.cod, e.pat, 64) + '<div><strong>Conferência do conjunto</strong><br><span class="nota">Confira as peças com a maleta aberta. Desmarque (ou diminua a quantidade) do que não voltou: a falta fica registrada em nome de ' + esc(e.pessoa) + '.</span></div></div>' +
+      '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin:6px 0"><button class="btn peq" type="button" id="dvTudo">Voltou tudo</button></div>' +
+      '<table class="comp-ed"><thead><tr><th>Peça</th><th class="num" style="width:110px">Voltou</th></tr></thead><tbody>' +
+      linhas.map(l => '<tr><td>' + (l.esp ? '<label class="check" style="margin:0"><input type="checkbox" data-dvc="' + l.i + '" checked> ' + esc(l.peca) + '</label>' : '<span class="nota">' + esc(l.peca) + '</span>') +
+        (l.ja ? ' <span class="nota">(já faltava ' + qtd(l.ja) + ')</span>' : '') + '</td><td class="num">' + (l.esp ? (l.esp > 1 ? '<input type="number" min="0" max="' + l.esp + '" step="1" data-dvq="' + l.i + '" value="' + l.esp + '" style="width:70px"> de ' + qtd(l.esp) : '1 de 1') : '—') + '</td></tr>').join('') +
+      '</tbody></table></div>';
+    setTimeout(() => {
+      $$('[data-dvc]').forEach(c => c.onchange = () => { const q = $('[data-dvq="' + c.dataset.dvc + '"]'); if (q) q.value = c.checked ? q.max : 0; });
+      $$('[data-dvq]').forEach(q => q.oninput = () => { const c = $('[data-dvc="' + q.dataset.dvq + '"]'); if (c) c.checked = num(q.value) >= num(q.max); });
+      if ($('#dvTudo')) $('#dvTudo').onclick = () => { $$('[data-dvc]').forEach(c => { c.checked = true; c.onchange(); }); };
+    }, 0);
+    return { html, faltas: () => {
+      const out = [];
+      for (const l of linhas) {
+        if (!l.esp) continue;
+        const c = $('[data-dvc="' + l.i + '"]'), q = $('[data-dvq="' + l.i + '"]');
+        const volta = q ? num(q.value) : (c && c.checked ? 1 : 0);
+        if (volta < 0 || volta > l.esp) { toast('Quantidade inválida em ' + l.peca + '.', 'erro'); return null; }
+        if (volta < l.esp) out.push({ peca: l.peca, qtd: l.esp - volta });
+      }
+      return out;
+    } };
   }
   function ligarDevolucao(el) {
     const achar = k => C.emprestimos.find(e => e.k === k);
     $$('[data-dev]', el).forEach(bt => bt.onclick = () => {
       const e = achar(bt.dataset.dev);
+      const chk = checklistDev(e);
       abrirModal('Devolução · ' + (e.pat || e.cod), '<p><strong>' + esc((e.pat || e.cod) + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · ' + esc(e.doc) + '</p>' +
         '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="dvData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
         '<div class="campo"><label>Volta para o local</label>' + selLocal('dvLoc', e.loc, { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>Condição</label><select id="dvCond">' + COND_RETORNO.map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="dvObs"></div></div>' +
-        '<p class="nota">Avariada ou precisando de manutenção: a unidade fica <strong>Em manutenção</strong> e só volta a ser emprestada depois de liberada (aba Unidades).</p>' +
-        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução (F02)</button></div>', 'peq');
+        '<p class="nota">Avariada ou precisando de manutenção: a unidade fica <strong>Em manutenção</strong> e só volta a ser emprestada depois de liberada (aba Unidades).</p>' + chk.html +
+        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução (F02)</button></div>', chk.html ? '' : 'peq');
+      ligarFotos($('#modal'));
       $('#dvCanc').onclick = fecharModal;
       $('#dvOk').onclick = async ev => {
         if (!$('#dvLoc').value) { toast('Escolha o local.', 'erro'); return; }
-        const r = await gravar('movimentar', { mov: 'F02', data: $('#dvData').value, docOrigem: e.doc, pessoa: e.pessoa, motivo: $('#dvCond').value, observacao: $('#dvObs').value.trim(),
-          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q, local: $('#dvLoc').value }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.');
+        const falt = chk.faltas();
+        if (falt === null) return;
+        const obsF = falt.length ? 'Voltou sem: ' + falt.map(x => x.peca + (x.qtd !== 1 ? ' ×' + x.qtd : '')).join(', ') : '';
+        const r = await gravar('movimentar', { mov: 'F02', data: $('#dvData').value, docOrigem: e.doc, pessoa: e.pessoa, motivo: $('#dvCond').value, observacao: [$('#dvObs').value.trim(), obsF].filter(Boolean).join(' · '),
+          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q, local: $('#dvLoc').value }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.' + (falt.length ? ' Falta de peça registrada em nome de ' + e.pessoa + '.' : ''));
+        if (r && falt.length) { await conjGravar('conjFalta', { pat: e.pat, conjunto: e.cod, itens: falt, data: $('#dvData').value, doc: r.documento, pessoa: e.pessoa }); await carregarConj(); renderAba(UI.aba); }
         if (r) fecharModal();
       };
     });
@@ -3108,6 +3349,7 @@
         bt.disabled = false;
       };
     }
+    if (sub === 'materiais' && $('#cSalvar')) { montarFerrCad(E); if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => montarFerrCad(null)); }
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
@@ -3117,6 +3359,7 @@
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim(),
           modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
+        if (!E && ehEmprestimo(dados.familia) && !(UI.cf && UI.cf.mini)) { toast('Inclua a foto da ferramenta: é obrigatória para ferramentas.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         if (CFG.nuvem && dados.ca && ehEPI(dados.familia)) {
           dados.ca = String(dados.ca).replace(/\D/g, '');
@@ -3142,6 +3385,7 @@
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
       if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
       const r = await gravar(acao, dados, e.target, msg);
+      if (r && sub === 'materiais' && ehFerramenta(dados.familia)) await posSalvarFerr(r.codigo || dados.codigo);
       if (r) { UI.edit = null; renderCadastros(); }
     };
   }
@@ -3595,10 +3839,10 @@
     p.classList.add('em-janela');
     $('#modal [data-edjanela]').appendChild(p);
     b.textContent = 'Cancelar';
-    UI.aoFecharModal = () => { UI.edit = null; redesenhar(); };
+    UI.aoFecharModal = () => { UI.edit = null; UI.cf = null; redesenhar(); };
     b.onclick = fecharModal;
   }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal [data-travado]')) fecharModal(); });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#fotoZoom')) { $('#fotoZoom').remove(); return; } if (!$('#modal [data-travado]')) fecharModal(); });
 
   const RENDER = {
     painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,

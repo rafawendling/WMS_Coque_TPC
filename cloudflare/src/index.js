@@ -3,6 +3,7 @@ import { criarApp } from './codigo.gen.js';
 import { Planilha, esquema } from './planilha.js';
 import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
 import { consultarCA, prepararMaterial, usuarioSessao, soDigitos, baseInfo, perfilSessao, cargaCaepi } from './caepi.js';
+import { ehAcaoConjunto, acaoConjunto } from './conjuntos.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
@@ -121,6 +122,8 @@ export default {
       let acao = '', pedido; try { pedido = JSON.parse(corpo); acao = pedido.acao; } catch (e) { return resp({ ok: false, erro: 'Requisição inválida.' }); }
       const t0 = Date.now();
       try {
+        // ferramentas: fotos, composição dos conjuntos e faltas de peças (tabelas próprias)
+        if (ehAcaoConjunto(acao)) return resp(await acaoConjunto(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
         // CA: consulta na base do CAEPI (fora do Code.gs, porque a base é grande demais para a "planilha")
         if (acao === 'consultarCA') {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });

@@ -368,3 +368,22 @@ tr.selecionada td { background: #e8effc; }
 .painel.em-janela { border: 0; box-shadow: none; padding: 0; margin: 0; background: transparent; }
 .lista-erros { margin: 4px 0 10px 18px; font-size: 13px; max-height: 220px; overflow: auto; }
 input.erro { border-color: var(--red) !important; color: var(--red); }
+
+/* ferramentas: fotos, conjuntos e faltas */
+.ft-mini { display: block; object-fit: cover; border: 1px solid var(--gray-100); cursor: zoom-in; background: #fff; }
+.ft-sem { display: inline-flex; align-items: center; justify-content: center; text-align: center; font-size: 10px; line-height: 1.1; color: #8a8f99; border: 1px dashed #b7bcc6; background: #f6f7f9; }
+.ferr-cad { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--gray-100); }
+.ferr-cad h4, .modal h4 { margin: 12px 0 6px; font-size: 14px; color: var(--blue-2728); }
+.ferr-cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(280px, 2fr); gap: 22px; }
+@media (max-width: 760px) { .ferr-cols { grid-template-columns: 1fr; } }
+.ft-cad img { width: 160px; height: 160px; object-fit: cover; border: 1px solid var(--gray-100); display: block; }
+table.comp-ed { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.comp-ed th { text-align: left; font-size: 12px; color: var(--blue-2728); border-bottom: 1px solid var(--gray-100); padding: 4px 6px; }
+table.comp-ed td { border-bottom: 1px solid #eef0f4; padding: 4px 6px; vertical-align: middle; }
+table.comp-ed .num { text-align: right; }
+table.comp-ed input[type=text] { width: 100%; }
+table.comp-ed input[type=number] { width: 70px; }
+.conj-topo { display: flex; gap: 14px; align-items: center; margin-bottom: 6px; }
+.dev-chk { margin-top: 12px; padding: 10px 12px; background: #f6f8fc; border-left: 4px solid var(--blue-2728); }
+.msg.aviso { background: #fff4d6; color: #7a5300; }
+.foto-zoom { z-index: 400; }

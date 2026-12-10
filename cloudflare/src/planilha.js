@@ -9,7 +9,7 @@ let ESQUEMA = null; // { tabela: [colunas] } (cache por instância do Worker)
 
 export async function esquema(db, recarregar) {
   if (ESQUEMA && !recarregar) return ESQUEMA;
-  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT IN ('Sessoes', 'Controle')").all();
+  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT IN ('Sessoes', 'Controle')").all();
   const nomes = t.results.map(r => r.name);
   const info = nomes.length ? await db.batch(nomes.map(n => db.prepare('PRAGMA table_info(' + q(n) + ')'))) : [];
   ESQUEMA = {};
