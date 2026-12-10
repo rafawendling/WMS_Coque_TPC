@@ -4,7 +4,7 @@ name: Publicar na Cloudflare
 on:
   push:
     branches: [main]
-    paths: ['cloudflare/**', 'index.html', 'assets/**', 'apps-script/Code.gs', '.github/workflows/cloudflare.yml']
+    paths: ['cloudflare/**', 'index.html', 'manifest.webmanifest', 'assets/**', 'apps-script/Code.gs', '.github/workflows/cloudflare.yml']
   workflow_dispatch:
     inputs:
       ambiente:
@@ -34,6 +34,7 @@ jobs:
         run: |
           mkdir -p cloudflare/dist
           cp index.html cloudflare/dist/
+          cp manifest.webmanifest cloudflare/dist/
           cp -r assets cloudflare/dist/
           # leitor de código de barras para iPhone/Firefox (ZXing, Apache 2.0); se falhar, o site busca na CDN
           mkdir -p cloudflare/dist/assets/vendor
@@ -76,6 +77,7 @@ jobs:
         run: |
           mkdir -p cloudflare/dist
           cp index.html cloudflare/dist/
+          cp manifest.webmanifest cloudflare/dist/
           cp -r assets cloudflare/dist/
           # leitor de código de barras para iPhone/Firefox (ZXing, Apache 2.0); se falhar, o site busca na CDN
           mkdir -p cloudflare/dist/assets/vendor
