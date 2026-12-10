@@ -525,7 +525,7 @@
     if (S) {
       $$('td.td-sel', el).forEach(td => td.onclick = e => { if (e.target.tagName !== 'INPUT') { const c = $('input', td); c.checked = !c.checked; c.dispatchEvent(new Event('change')); } });
       $$('[data-selrow]', el).forEach(c => c.onchange = () => { const k = S.key(t.rows[+c.dataset.selrow]); if (c.checked) S.set.add(k); else S.set.delete(k); S.mudou(); });
-      $$('[data-selall]', el).forEach(c => c.onchange = () => { t.rows.forEach(r => { if (c.checked) S.set.add(S.key(r)); else S.set.delete(S.key(r)); }); S.mudou(); });
+      $$('[data-selall]', el).forEach(c => c.onchange = () => { $$('tbody tr[data-i]', el).filter(tr => tr.style.display !== 'none').forEach(tr => { const r = t.rows[+tr.dataset.i]; if (c.checked) S.set.add(S.key(r)); else S.set.delete(S.key(r)); }); S.mudou(); });
     }
   }
   function csv(nome, cols, rows) {
@@ -3055,6 +3055,23 @@
   }
 
   // ------------------------------------------------------------------ CADASTROS
+  // ---- Filtro de texto em qualquer cadastro (procura em todas as colunas, sem acento)
+  function buscaCad() {
+    UI.cadBusca = UI.cadBusca || {};
+    return '<div class="busca-cad"><input type="search" id="cadBusca" placeholder="Filtrar: digite código, descrição, CA, área, nome… (várias palavras)" value="' + esc(UI.cadBusca[UI.cad] || '') + '" autocomplete="off"><span class="nota" id="cadCont"></span></div>';
+  }
+  function ligarBuscaCad(el) {
+    const inp = $('#cadBusca', el); if (!inp) return;
+    const aplicar = () => {
+      const ps = norm(inp.value).split(/\s+/).filter(Boolean); UI.cadBusca[UI.cad] = inp.value;
+      const trs = $$('#tCad tbody tr[data-i]', el); let n = 0;
+      trs.forEach(tr => { const ok = !ps.length || ps.every(p => norm(tr.textContent).includes(p)); tr.style.display = ok ? '' : 'none'; if (ok) n++; });
+      $('#cadCont', el).textContent = ps.length ? n + ' de ' + trs.length : trs.length + ' registro(s)';
+      const all = $('[data-selall]', el); if (all) all.title = 'Selecionar os ' + n + ' da lista';
+    };
+    inp.oninput = aplicar; aplicar();
+  }
+
   // ---- Seleção de várias linhas e edição em lote (endereços e materiais)
   function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
   function barraSel(t) {
@@ -3303,8 +3320,8 @@
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
     el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
       '<div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === sub ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>' +
-      corpo + '<div style="margin-top:16px" id="tCad">' + (editavel ? barraSel(t) : '') + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar' + (t.opc.sel ? ', ou marque várias para editar de uma vez' : '') + '.</p>' : '');
-    ligarBarraSel(el, t);
+      corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + (editavel ? barraSel(t) : '') + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar' + (t.opc.sel ? ', ou marque várias para editar de uma vez' : '') + '.</p>' : '');
+    ligarBarraSel(el, t); ligarBuscaCad(el);
 
     $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); });
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
@@ -3481,11 +3498,11 @@
           '<div class="campo largo"><label>Justificativa <span class="nota">(obrigatória para renomear ou inativar)</span></label><input type="text" id="ccJust"></div>' : '') +
         '</div><p class="nota">O código (CC-001…) é gerado pelo sistema e não muda. Centro de custo não é excluído: inative quando não for mais usado. O histórico de lançamentos continua ligado ao código.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="ccSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar') + '</button></div></div>' : '') +
-      '<div style="margin-top:16px" id="tCad">' + t.html + '</div>' +
+      '<div style="margin-top:16px" id="tCad">' + buscaCad() + t.html + '</div>' +
       (hist.length ? '<h3 style="margin-top:22px">Histórico de alterações' + (E ? ' · ' + esc(E.cod) : '') + '</h3><div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Quando</th><th class="sem-ordem">Código</th><th class="sem-ordem">Alteração</th><th class="sem-ordem">De → para</th><th class="sem-ordem">Por</th><th class="sem-ordem">Justificativa</th></tr></thead><tbody>' +
         hist.map(h => '<tr><td>' + fmtD(dataStr(h['Registrado em'])) + '</td><td>' + esc(h['Código']) + '</td><td>' + esc(h['Alteração']) + '</td><td>' + esc((h['De'] !== '' ? h['De'] + ' → ' : '') + h['Para']) + '</td><td>' + esc(h['Por']) + '</td><td>' + esc(h['Justificativa']) + '</td></tr>').join('') + '</tbody></table></div>' : '');
     ligarSubAbasCad(el);
-    ligarTabela($('#tCad'), t);
+    ligarTabela($('#tCad'), t); ligarBuscaCad(el);
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
     if ($('#ccSalvar')) $('#ccSalvar').onclick = async e => {
       const dados = { codigo: E ? E.cod : '', nome: $('#ccNome').value.trim(), tipo: $('#ccTipo').value, ativo: E ? $('#ccAtivo').checked : true, justificativa: E ? $('#ccJust').value.trim() : '' };
@@ -3585,8 +3602,8 @@
     }
     el.innerHTML = subAbasCad(subs) +
       '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Áreas']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
-      corpo + '<div style="margin-top:16px" id="tCad">' + barraSel(t) + t.html + '</div>';
-    ligarBarraSel(el, t);
+      corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + barraSel(t) + t.html + '</div>';
+    ligarBarraSel(el, t); ligarBuscaCad(el);
     ligarSubAbasCad(el);
     ligarTabela($('#tCad'), t);
     $$('[data-locv]', el).forEach(b => b.onclick = () => { V.vista = b.dataset.locv; UI.edit = null; renderCadastros(); });

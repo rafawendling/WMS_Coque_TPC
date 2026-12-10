@@ -387,3 +387,5 @@ table.comp-ed input[type=number] { width: 70px; }
 .dev-chk { margin-top: 12px; padding: 10px 12px; background: #f6f8fc; border-left: 4px solid var(--blue-2728); }
 .msg.aviso { background: #fff4d6; color: #7a5300; }
 .foto-zoom { z-index: 400; }
+.busca-cad { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.busca-cad input { flex: 1; max-width: 560px; }
