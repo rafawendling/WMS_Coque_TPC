@@ -1698,18 +1698,82 @@
         : '<p class="nota">Este material não tem composição cadastrada (Cadastros → Materiais → editar ' + esc(u.cod) + ').</p>') +
       (ab.length ? '<h4>Peças faltando</h4><table class="comp-ed"><tbody>' + ab.map(f => '<tr><td>' + (ed ? '<input type="checkbox" data-rp="' + f.id + '"> ' : '') + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">' +
         esc([fmtD(f.data), f.doc, f.pessoa && 'com ' + f.pessoa].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table>' : '') +
-      (ed ? '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:10px"><button class="btn" type="button" id="cjFalta">Registrar falta</button>' +
-        (ab.length ? '<button class="btn prim" type="button" id="cjRepor">Repor peças marcadas</button>' : '') + '</div>' : '') +
+      '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:10px"><button class="btn" type="button" id="cjChk">Imprimir checklist</button>' + (ed ? '<button class="btn" type="button" id="cjFalta">Registrar falta</button>' +
+        (ab.length ? '<button class="btn prim" type="button" id="cjRepor">Repor peças marcadas</button>' : '') : '') + '</div>' +
       (rep.length ? '<details style="margin-top:10px"><summary class="nota" style="cursor:pointer">Reposições anteriores (' + rep.length + ')</summary><table class="comp-ed"><tbody>' +
         rep.map(f => '<tr><td>' + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">faltou ' + esc([fmtD(f.data), f.pessoa].filter(Boolean).join(' · ')) + ' → reposta ' + esc([fmtD(f.reposta_em), f.rep_nf && 'NF ' + f.rep_nf, f.rep_fornecedor, f.rep_valor ? brl(f.rep_valor) : ''].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table></details>' : '');
     abrirModal('Peças · ' + pat, html);
     ligarFotos($('#modal'));
+    $('#cjChk').onclick = () => imprimirChecklist(pat);
     if ($('#cjFalta')) $('#cjFalta').onclick = () => registrarFalta(pat);
     if ($('#cjRepor')) $('#cjRepor').onclick = () => {
       const ids = $$('[data-rp]:checked').map(x => +x.dataset.rp);
       if (!ids.length) { toast('Marque as peças que foram repostas.', 'erro'); return; }
       reporPecas(pat, ids);
     };
+  }
+  /** Checklist impresso de entrega e devolução: cadastro do patrimônio, empréstimo atual, peças e assinaturas */
+  function imprimirChecklist(pat) {
+    const u = C.mapaUn[pat]; if (!u) return;
+    const m = C.mapa[u.cod] || {}, comp = compConj(u.cod), ab = faltasAb(pat), mini = miniDe(u.cod, pat);
+    const e = C.emprestimos.find(x => x.pat === pat && x.q > 1e-9) || null;
+    const p = e ? C.pessoas.find(x => x.nome === e.pessoa) || {} : {};
+    const falt = {}; ab.forEach(f => { (falt[f.peca] = falt[f.peca] || { q: 0, d: f.data }).q += f.qtd; });
+    const itens = comp.length ? comp.map(c => ({ peca: c.peca, qtd: c.qtd, falta: falt[c.peca] })) : [{ peca: u.desc + ' (unidade completa)', qtd: 1, falta: null }];
+    Object.keys(falt).filter(k => !comp.some(c => c.peca === k)).forEach(k => itens.push({ peca: k, qtd: falt[k].q, falta: falt[k] }));
+    const totPecas = itens.reduce((s, i) => s + i.qtd, 0), longa = itens.length > 34;
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
+    const agora = new Date(), emitido = agora.toLocaleDateString('pt-BR') + ' ' + agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const cx = '<span class="cx"></span>';
+    const linhaItem = (it, n) => '<tr' + (it.falta ? ' class="falta"' : '') + '><td class="n">' + n + '</td><td>' + esc(it.peca) + (it.falta ? '<div class="fl">FALTANDO' + (it.falta.q !== it.qtd || it.qtd !== 1 ? ' ' + qtd(it.falta.q) : '') + ' desde ' + fmtD(it.falta.d) + '</div>' : '') + '</td><td class="q">' + qtd(it.qtd) + '</td><td class="c">' + cx + '</td><td class="c">' + cx + '</td>' + (longa ? '' : '<td class="ob"></td>') + '</tr>';
+    const cab = '<thead><tr><th class="n">#</th><th>Peça / componente</th><th class="q">Qtd</th><th class="c">Entrega</th><th class="c">Devol.</th>' + (longa ? '' : '<th class="ob">Observação</th>') + '</tr></thead>';
+    let tabela;
+    if (longa) { // lista longa: duas peças por linha, lendo da esquerda para a direita (as páginas seguem em ordem)
+      const cel = (it, n) => it ? '<td class="n">' + n + '</td><td' + (it.falta ? ' class="fz"' : '') + '>' + esc(it.peca) + (it.falta ? '<div class="fl">FALTANDO desde ' + fmtD(it.falta.d) + '</div>' : '') + '</td><td class="q">' + qtd(it.qtd) + '</td><td class="c">' + cx + '</td><td class="c sep">' + cx + '</td>' : '<td colspan="5" class="sep"></td>';
+      const h1 = '<th class="n">#</th><th>Peça / componente</th><th class="q">Qtd</th><th class="c">Entrega</th><th class="c sep">Devol.</th>';
+      let lin = ''; for (let i = 0; i < itens.length; i += 2) lin += '<tr>' + cel(itens[i], i + 1) + cel(itens[i + 1], i + 2) + '</tr>';
+      tabela = '<table class="dupla"><thead><tr>' + h1 + h1 + '</tr></thead><tbody>' + lin + '</tbody></table>';
+    } else tabela = '<table>' + cab + '<tbody>' + itens.map((it, i) => linhaItem(it, i + 1)).join('') + '</tbody></table>';
+    const campo = (r, v) => '<div class="cp"><span>' + r + '</span><b>' + (v ? esc(v) : '&nbsp;') + '</b></div>';
+    const assin = (titulo, a, b) => '<div class="as"><h4>' + titulo + '</h4><div class="as2">' + [a, b].map(x => '<div><div class="ln"></div><p><b>' + x + '</b></p><p>Nome: ____________________________</p><p>Data: ____/____/______ &nbsp; Hora: ____:____</p></div>').join('') + '</div></div>';
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Checklist ' + esc(pat) + '</title><style>' +
+      '@page{size:A4;margin:11mm 11mm 12mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Arial,Helvetica,sans-serif;color:#1d2433;font-size:9pt;margin:0}' +
+      '.topo{display:flex;align-items:center;gap:5mm;border-bottom:1mm solid #0047bb;padding-bottom:2.5mm}.topo img{height:9mm}.topo .t{flex:1}.topo h1{font-size:13pt;margin:0;color:#0047bb;letter-spacing:.02em}.topo p{margin:.5mm 0 0;color:#626261;font-size:8pt}' +
+      '.topo .qr{text-align:center;font-size:7pt;color:#626261}.topo .qr svg{display:block;margin:0 auto}' +
+      '.bloco{border:.3mm solid #b9c3d6;margin-top:3mm;break-inside:avoid}.bloco.comp{break-inside:auto}.duas table{align-self:start}.bloco h3{margin:0;background:#0047bb;color:#fff;font-size:8.5pt;padding:1.2mm 2.5mm;letter-spacing:.04em}' +
+      '.cad{display:flex;gap:3mm;padding:2.5mm}.cad .ft{width:30mm;height:30mm;flex:0 0 auto;border:.3mm solid #dfe4ee;display:flex;align-items:center;justify-content:center;color:#8a96ad;font-size:7pt;text-align:center;overflow:hidden}.cad .ft img{width:100%;height:100%;object-fit:cover}' +
+      '.gr{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:1.6mm 3mm}.gr .lg{grid-column:span 2}.gr .tt{grid-column:span 3}' +
+      '.cp span{display:block;font-size:6.8pt;color:#6b7280;text-transform:uppercase;letter-spacing:.04em}.cp b{display:block;font-size:9pt;border-bottom:.25mm solid #dfe4ee;padding-bottom:.6mm;min-height:4.6mm}' +
+      '.emp{display:grid;grid-template-columns:repeat(4,1fr);gap:1.6mm 3mm;padding:2.5mm}' +
+      'table{width:100%;border-collapse:collapse;font-size:8.4pt}th{background:#eef3fc;color:#0047bb;text-align:left;font-size:7.4pt;padding:1.2mm 1.5mm;border-bottom:.35mm solid #0047bb}' +
+      'td{padding:1.1mm 1.5mm;border-bottom:.25mm solid #dfe4ee;vertical-align:middle}tr{break-inside:avoid}.n{width:7mm;color:#6b7280;text-align:right}.q{width:9mm;text-align:center}.c{width:13mm;text-align:center}.ob{width:38mm}' +
+      '.cx{display:inline-block;width:3.6mm;height:3.6mm;border:.35mm solid #1d2433}tr.falta td{background:#fff4d6}.fl{font-size:6.8pt;font-weight:700;color:#a35a00}' +
+      'table.dupla{font-size:7.6pt}table.dupla td{padding:.8mm 1.2mm}table.dupla .c{width:11mm}table.dupla .sep{border-right:.35mm solid #b9c3d6}td.fz{background:#fff4d6}' +
+      '.res{display:flex;gap:5mm;padding:1.6mm 2.5mm;font-size:8pt;background:#f6f8fc;border-top:.25mm solid #dfe4ee}' +
+      '.obs{padding:2mm 2.5mm}.obs .l{border-bottom:.25mm solid #b9c3d6;height:6mm}' +
+      '.decl{font-size:7.8pt;color:#3b3b3b;padding:2mm 2.5mm 0;margin:0}' +
+      '.as{padding:2mm 2.5mm 2.5mm}.as h4{margin:0 0 1mm;font-size:8pt;color:#0047bb}.as2{display:grid;grid-template-columns:1fr 1fr;gap:8mm}.as .ln{border-bottom:.35mm solid #1d2433;height:11mm}.as p{margin:.8mm 0 0;font-size:7.6pt}' +
+      '.rod{margin-top:2mm;font-size:7pt;color:#8a96ad;text-align:center}' +
+      '</style></head><body>' +
+      '<div class="topo"><img src="' + logo + '" alt="TPC"><div class="t"><h1>CHECKLIST DE ENTREGA E DEVOLUÇÃO DE FERRAMENTA</h1><p>Almoxarifado · Operação de Coque REFAP · emitido em ' + emitido + '</p></div><div class="qr">' + qrSVG(pat, '17mm') + esc(pat) + '</div></div>' +
+      '<div class="bloco"><h3>CADASTRO DO ITEM / PATRIMÔNIO</h3><div class="cad"><div class="ft">' + (mini ? '<img src="' + mini + '" alt="">' : 'sem foto') + '</div><div class="gr">' +
+        campo('Patrimônio', pat) + campo('Material', u.cod) + campo('Unidade', m.un || '') +
+        '<div class="cp tt"><span>Descrição</span><b>' + esc(u.desc) + '</b></div>' +
+        campo('Marca / modelo', u.modelo) + campo('Nº de série', u.serie) + campo('Local de guarda', u.local) +
+        campo('Situação', u.sit + (ab.length ? ' · INCOMPLETO' : '')) + campo('Composição', comp.length ? comp.length + ' itens · ' + qtd(comp.reduce((s, c) => s + c.qtd, 0)) + ' peças' : 'ferramenta avulsa') + campo('Faltas registradas', ab.length ? faltaTxt(pat) : 'nenhuma') +
+      '</div></div></div>' +
+      '<div class="bloco"><h3>EMPRÉSTIMO</h3><div class="emp">' + campo('Documento', e ? e.doc : '') + campo('Data da entrega', e ? fmtD(e.data) : '') + campo('Devolver até', e ? fmtD(e.prevista) : '') + campo('Centro de custo', e ? (e.dest || '') : '') +
+        '<div class="cp" style="grid-column:span 2"><span>Retirado por</span><b>' + (e ? esc(e.pessoa) : '&nbsp;') + '</b></div>' + campo('Matrícula', p.matricula || '') + campo('Função', p.funcao || '') + '</div></div>' +
+      '<div class="bloco comp"><h3>COMPONENTES · marque ✓ na entrega e na devolução</h3>' + tabela +
+        '<div class="res"><span><b>' + itens.length + '</b> itens · <b>' + qtd(totPecas) + '</b> peças</span>' + (ab.length ? '<span>Já faltando (não conta contra o colaborador): <b>' + esc(faltaTxt(pat)) + '</b></span>' : '') + '</div></div>' +
+      '<div class="bloco"><h3>OBSERVAÇÕES (avarias, peças faltando, condição na devolução)</h3><div class="obs"><div class="l"></div><div class="l"></div><div class="l"></div></div></div>' +
+      '<div class="bloco"><h3>ASSINATURAS</h3><p class="decl">Declaro que recebi a ferramenta acima, conferida peça por peça conforme marcado, e me responsabilizo pela guarda, uso adequado e devolução completa ao almoxarifado. Peças faltantes na devolução serão registradas em meu nome.</p>' +
+        assin('ENTREGA', 'Entregue por (almoxarifado)', 'Recebido por (colaborador)') + assin('DEVOLUÇÃO', 'Devolvido por (colaborador)', 'Recebido e conferido por (almoxarifado)') + '</div>' +
+      '<div class="rod">TPC · Logística Inteligente — Pronto Express Logística S.A. · ' + esc(pat) + '</div>' +
+      '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+    w.document.close();
   }
   function registrarFalta(pat) {
     const u = C.mapaUn[pat], comp = compConj(u.cod);
@@ -1774,7 +1838,7 @@
         { t: 'Retirada', k: r => r.data, h: r => fmtD(r.data) },
         { t: 'Devolver até', k: r => r.prevista, h: r => fmtD(r.prevista) + (r.atraso ? ' <span class="selo zerado">' + r.atraso + ' dia(s) de atraso</span>' : '') },
         { t: 'Termo', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite) },
-        { t: '', h: r => ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '' }
+        { t: '', h: r => (ed ? '<button class="btn peq prim" type="button" data-dev="' + esc(r.k) + '">Devolver</button> <button class="btn peq perigo" type="button" data-bx="' + esc(r.k) + '">Baixar</button>' : '') + (r.pat ? ' <button class="btn peq" type="button" data-chk="' + esc(r.pat) + '">Checklist</button>' : '') }
       ], lista, { ordem: { c: 5, d: 1 } });
       F._t = t;
       corpo = (pessoasAtr.length ? '<p class="msg erro" style="box-shadow:none">Com devolução atrasada: <strong>' + esc(pessoasAtr.join(', ')) + '</strong>' +
@@ -1830,7 +1894,7 @@
         { t: '', h: r => (ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
           (r.sit === 'Disponível' ? '<button class="btn peq" type="button" data-man="' + esc(r.pat) + '">Manutenção</button> <button class="btn peq perigo" type="button" data-bxu="' + esc(r.pat) + '">Baixar</button> ' : '') +
           '<button class="btn peq" type="button" data-edu="' + esc(r.pat) + '">Editar</button>' : '') +
-          (compConj(r.cod).length || faltasAb(r.pat).length ? ' <button class="btn peq" type="button" data-pc="' + esc(r.pat) + '">Peças</button>' : '') }
+          ' <button class="btn peq" type="button" data-pc="' + esc(r.pat) + '">' + (compConj(r.cod).length || faltasAb(r.pat).length ? 'Peças / checklist' : 'Checklist') + '</button>' }
       ], lista, { ordem: { c: 1, d: 1 } });
       F._t = t;
       const ferMats = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
@@ -1869,6 +1933,7 @@
     if ($('#flSit')) $('#flSit').onchange = e => { F.fltSit = e.target.value; renderFerramentas(); };
     ligarFotos(el);
     $$('[data-pc]', el).forEach(b => b.onclick = () => abrirConjunto(b.dataset.pc));
+    $$('[data-chk]', el).forEach(b => b.onclick = () => imprimirChecklist(b.dataset.chk));
     const busca = (id, campo) => { const x = $('#' + id); if (!x) return; x.oninput = () => { F[campo] = x.value; const pos = x.selectionStart; renderFerramentas(); const nb = $('#' + id); nb.focus(); nb.setSelectionRange(pos, pos); }; };
     busca('fBusca', 'busca'); busca('uBusca', 'buscaUn'); busca('flBusca', 'buscaFl');
     if ($('#uSit')) $('#uSit').onchange = e => { F.sitUn = e.target.value; renderFerramentas(); };
