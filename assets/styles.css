@@ -358,3 +358,12 @@ html.teste .alerta-card[data-ir]:hover { box-shadow: 0 2px 8px rgba(192, 0, 0,.1
 .folha-leg .fp { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 18px; cursor: default; }
 .form-grade.grade4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .form-grade.grade4 label { font-size: 12px; }
+
+/* seleção de várias linhas e edição em janela */
+th.th-sel, td.td-sel { width: 34px; text-align: center; padding-left: 4px; padding-right: 4px; }
+td.td-sel { cursor: pointer; }
+th.th-sel input, td.td-sel input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--blue-2728); }
+tr.selecionada td { background: #e8effc; }
+.barra-sel { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 8px; background: #e8effc; border-left: 4px solid var(--blue-2728); }
+.painel.em-janela { border: 0; box-shadow: none; padding: 0; margin: 0; background: transparent; }
+.lista-erros { margin: 4px 0 10px 18px; font-size: 13px; max-height: 220px; overflow: auto; }

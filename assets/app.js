@@ -498,23 +498,34 @@
     }
     const lim = opc.limite || 500;
     const mostra = rows.slice(0, lim);
-    const th = cols.map((c, i) => '<th data-t="' + id + '" data-c="' + i + '" class="' + (c.num ? 'num ' : '') + (c.k ? '' : 'sem-ordem') + '">' + esc(c.t) +
+    const S = opc.sel || null;
+    const todasSel = S && mostra.length && mostra.every(r => S.set.has(S.key(r)));
+    const th = (S ? '<th data-t="' + id + '" class="th-sel sem-ordem">\u200b<input type="checkbox" data-selall="1"' + (todasSel ? ' checked' : '') + ' title="Selecionar todos os ' + mostra.length + ' da lista" aria-label="Selecionar todos"></th>' : '') +
+      cols.map((c, i) => '<th data-t="' + id + '" data-c="' + i + '" class="' + (c.num ? 'num ' : '') + (c.k ? '' : 'sem-ordem') + '">' + esc(c.t) +
       (s && s.c === i ? (s.d > 0 ? '\u00a0▲' : '\u00a0▼') : '') + '</th>').join('');
-    const tb = mostra.map((r, ri) => '<tr class="' + (opc.cls ? opc.cls(r) : '') + (opc.clique ? ' clicavel' : '') + '" data-i="' + ri + '">' +
+    const tb = mostra.map((r, ri) => '<tr class="' + (opc.cls ? opc.cls(r) : '') + (opc.clique ? ' clicavel' : '') + (S && S.set.has(S.key(r)) ? ' selecionada' : '') + '" data-i="' + ri + '">' +
+      (S ? '<td class="td-sel"><input type="checkbox" data-selrow="' + ri + '"' + (S.set.has(S.key(r)) ? ' checked' : '') + ' aria-label="Selecionar"></td>' : '') +
       cols.map(c => '<td class="' + (c.num ? 'num ' : '') + (c.cls || '') + '">' + c.h(r) + '</td>').join('') + '</tr>').join('');
     const html = '<div class="tab-wrap"><table><thead><tr>' + th + '</tr></thead><tbody>' +
-      (tb || '<tr><td colspan="' + cols.length + '" class="vazio">Nenhum registro.</td></tr>') + '</tbody></table></div>' +
+      (tb || '<tr><td colspan="' + (cols.length + (S ? 1 : 0)) + '" class="vazio">Nenhum registro.</td></tr>') + '</tbody></table></div>' +
       (rows.length > lim ? '<p class="nota">Mostrando ' + lim + ' de ' + rows.length + ' registros. Use os filtros para refinar.</p>' : '');
     return { html, rows: mostra, todas: rows, opc };
   }
   function ligarTabela(el, t) {
     $$('th[data-t]', el).forEach(th => th.onclick = () => {
+      if (th.classList.contains('th-sel')) return;
       const id = th.dataset.t, c = +th.dataset.c;
       const s = UI.sort[id];
       UI.sort[id] = s && s.c === c ? { c, d: -s.d } : { c, d: 1 };
       renderAba(UI.aba);
     });
-    if (t && t.opc.clique) $$('tbody tr[data-i]', el).forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; t.opc.clique(t.rows[+tr.dataset.i]); });
+    if (t && t.opc.clique) $$('tbody tr[data-i]', el).forEach(tr => tr.onclick = e => { if (e.target.closest('button, .td-sel, input')) return; t.opc.clique(t.rows[+tr.dataset.i]); });
+    const S = t && t.opc.sel;
+    if (S) {
+      $$('td.td-sel', el).forEach(td => td.onclick = e => { if (e.target.tagName !== 'INPUT') { const c = $('input', td); c.checked = !c.checked; c.dispatchEvent(new Event('change')); } });
+      $$('[data-selrow]', el).forEach(c => c.onchange = () => { const k = S.key(t.rows[+c.dataset.selrow]); if (c.checked) S.set.add(k); else S.set.delete(k); S.mudou(); });
+      $$('[data-selall]', el).forEach(c => c.onchange = () => { t.rows.forEach(r => { if (c.checked) S.set.add(S.key(r)); else S.set.delete(S.key(r)); }); S.mudou(); });
+    }
   }
   function csv(nome, cols, rows) {
     const linhas = [cols.map(c => c.t)].concat(rows.map(r => cols.map(c => c.csv ? c.csv(r) : c.k ? c.k(r) : '')));
@@ -2717,6 +2728,90 @@
   }
 
   // ------------------------------------------------------------------ CADASTROS
+  // ---- Seleção de várias linhas e edição em lote (endereços e materiais)
+  function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
+  function barraSel(t) {
+    const S = t && t.opc.sel; if (!S || !S.set.size) return '';
+    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
+  }
+  function ligarBarraSel(el, t) {
+    const S = t && t.opc.sel; if (!S) return;
+    if ($('#selLimpar', el)) $('#selLimpar', el).onclick = () => { S.set.clear(); renderCadastros(); };
+    if ($('#selEditar', el)) $('#selEditar', el).onclick = () => S.id === 'cadLoc' ? editarLoteLocais(S.set) : editarLoteMateriais(S.set);
+  }
+  /** valor comum a todos (ou undefined se forem diferentes) */
+  const comum = (lista, f) => { const v = lista.map(f); return v.every(x => x === v[0]) ? v[0] : undefined; };
+  const campoLote = (id, rot, tipo, v, extra) => '<div class="campo"><label>' + rot + '</label><input type="' + tipo + '" id="' + id + '"' + (extra || '') +
+    ' data-orig="' + esc(v === undefined || v === null ? '' : v) + '" value="' + esc(v === undefined || v === null ? '' : v) + '"' + (v === undefined ? ' placeholder="Vários · manter como está"' : '') + '></div>';
+  const simNaoLote = (id, rot, v, sim, nao) => '<div class="campo"><label>' + rot + '</label><select id="' + id + '" data-orig="' + (v === undefined ? '' : v ? '1' : '0') + '">' +
+    (v === undefined ? '<option value="">Vários · manter como está</option>' : '') + '<option value="1"' + (v === true ? ' selected' : '') + '>' + sim + '</option><option value="0"' + (v === false ? ' selected' : '') + '>' + nao + '</option></select></div>';
+  /** campos que mudaram: { id: valor } */
+  const mudados = ids => { const o = {}; ids.forEach(id => { const x = $('#' + id); if (x && x.value !== x.dataset.orig && !(x.value === '' && x.dataset.orig === '' )) o[id] = x.value; }); return o; };
+  async function gravarLote(titulo, lista, acao, montar, set) {
+    const erros = []; let ok = 0;
+    abrirModal(titulo, '<p id="loteProg">Gravando 0 de ' + lista.length + '…</p>', 'peq', true);
+    for (let i = 0; i < lista.length; i++) {
+      const it = lista[i], d = montar(it);
+      if (typeof d === 'string') { erros.push(it.cod + ': ' + d); continue; }
+      const r = await enviar(acao, d);
+      if (r && r.ok) { ok++; set.delete(it.cod); } else erros.push(it.cod + ': ' + ((r && r.erro) || 'erro ao gravar'));
+      if ($('#loteProg')) $('#loteProg').textContent = 'Gravando ' + (i + 1) + ' de ' + lista.length + '…';
+    }
+    await recarregar();
+    abrirModal(titulo, '<p><strong>' + ok + '</strong> de ' + lista.length + ' alterado(s).</p>' + (erros.length ? '<p class="nota">Não alterados (continuam selecionados):</p><ul class="lista-erros">' + erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+      '<div class="rodape-form"><button class="btn prim" type="button" id="loteOk">OK</button></div>', 'peq');
+    $('#loteOk').onclick = fecharModal;
+    if (ok) toast(ok + ' registro(s) alterado(s).', 'ok');
+  }
+  function editarLoteLocais(set) {
+    const lista = C.locais.filter(l => set.has(l.cod));
+    if (!lista.length) { set.clear(); renderCadastros(); return; }
+    const areas = Array.from(new Set(lista.map(l => l.area)));
+    abrirModal('Editar ' + lista.length + ' endereço(s)', '<p class="nota">' + esc(lista.slice(0, 12).map(l => l.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
+      '<div class="form-grade">' + campoLote('loDesc', 'Descrição', 'text', comum(lista, l => l.desc || '')) + simNaoLote('loAtivo', 'Situação', comum(lista, l => !!l.ativo), 'Ativo', 'Inativo') + '</div>' +
+      '<p class="nota">Só aparecem os campos que podem ser iguais para todos. ' + (areas.length > 1 ? 'Área e tipo não mudam (são ' + areas.length + ' áreas diferentes). ' : 'Área e tipo não mudam. ') + 'Campos que você não alterar ficam como estão em cada endereço.</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="loCanc">Cancelar</button><button class="btn prim" type="button" id="loOk">Salvar em ' + lista.length + ' endereço(s)</button></div>');
+    $('#loCanc').onclick = fecharModal;
+    $('#loOk').onclick = () => {
+      const m = mudados(['loDesc', 'loAtivo']);
+      if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
+      gravarLote('Editar endereços', lista, 'salvarLocal', l => ({ codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo }), set);
+    };
+  }
+  function editarLoteMateriais(set) {
+    const lista = C.mats.filter(m => set.has(m.cod));
+    if (!lista.length) { set.clear(); renderCadastros(); return; }
+    const locC = comum(lista, m => m.local || '');
+    abrirModal('Editar ' + lista.length + ' material(is)', '<p class="nota">' + esc(lista.slice(0, 12).map(m => m.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
+      '<div class="form-grade">' +
+      campoLote('lmUn', 'Unidade', 'text', comum(lista, m => m.un), ' list="dlUnL" style="text-transform:uppercase"') +
+      '<div class="campo"><label>Local padrão</label>' + selLocal('lmLocal', locC || '', { soAtivos: true, todos: locC === undefined ? 'Vários · manter como está' : '— nenhum —' }).replace('<select id="lmLocal"', '<select id="lmLocal" data-orig="' + esc(locC || '') + '"') + '</div>' +
+      campoLote('lmMin', 'Estoque mínimo', 'number', comum(lista, m => m.min), ' min="0" step="any"') +
+      campoLote('lmMax', 'Estoque máximo', 'number', comum(lista, m => m.max), ' min="0" step="any"') +
+      campoLote('lmPrazo', 'Prazo de reposição (dias)', 'number', comum(lista, m => m.prazoProprio == null ? '' : m.prazoProprio), ' min="0" step="1"') +
+      simNaoLote('lmVal', 'Validade / lote', comum(lista, m => !!m.val), 'Controla', 'Não controla') +
+      simNaoLote('lmAtivo', 'Situação', comum(lista, m => !!m.ativo), 'Ativo', 'Inativo') +
+      campoLote('lmObs', 'Observação', 'text', comum(lista, m => m.obs || '')) +
+      '</div><datalist id="dlUnL">' + ['UN', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
+      '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
+      (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
+    $('#lmCanc').onclick = fecharModal;
+    $('#lmOk').onclick = () => {
+      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs']);
+      if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
+      if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
+      gravarLote('Editar materiais', lista, 'salvarMaterial', it => {
+        const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un, local: 'lmLocal' in m ? m.lmLocal : (it.local || ''),
+          minimo: 'lmMin' in m ? num(m.lmMin) : it.min, maximo: 'lmMax' in m ? num(m.lmMax) : it.max, ca: it.caPadrao || '', prazo: 'lmPrazo' in m ? m.lmPrazo : (it.prazoProprio == null ? '' : it.prazoProprio),
+          ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
+          observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
+        if (d.maximo && d.minimo > d.maximo) return 'mínimo maior que o máximo';
+        return d;
+      }, set);
+    };
+  }
+
   function renderCadastros() {
     const el = $('#aba-cadastros');
     const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
@@ -2725,6 +2820,7 @@
     if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
     renderCadastrosCore(el, subs);
     if (!gravaMod(CAD_MOD[UI.cad])) somenteLeitura(el);
+    edicaoEmJanela(el, renderCadastros);
   }
   function renderCadastrosCore(el, subs) {
     const sub = UI.cad;
@@ -2748,7 +2844,7 @@
         { t: 'Prazo', num: 1, k: r => r.prazo, h: r => r.prazoProprio == null ? '<span class="nota">' + r.prazo + ' (padrão)</span>' : qtd(r.prazo) },
         { t: 'Validade', k: r => r.val, h: r => r.val ? 'Sim' : 'Não' },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
-      ], C.mats, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'materiais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      ], C.mats, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'materiais', reg: r }; renderCadastros(); }, sel: pode('materiais') ? selCad('cadMat') : null });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo material') + '</h3><div class="form-grade">' +
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
@@ -2783,7 +2879,7 @@
         { t: 'Preço de referência', num: 1, k: r => r.preco, h: r => brl(r.preco) },
         { t: 'Unid. entregues', num: 1, k: r => usos[r.ca] || 0, h: r => qtd(usos[r.ca] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
-      ], C.cas, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'cas', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      ], C.cas, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'cas', reg: r }; renderCadastros(); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar CA ' + esc(E.ca) : 'Novo CA') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Número do CA <span class="obr">*</span></label><input type="text" id="caNum" inputmode="numeric" value="' + esc(E ? E.ca : '') + '"' + (E ? ' readonly' : '') + '></div>' +
         '<div class="campo"><label>Tipo de EPI <span class="obr">*</span></label><select id="caTipo"><option value="">Selecione…</option>' + tipos.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></div>' +
@@ -2819,7 +2915,7 @@
         { t: 'Valor no local', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
-      ], C.locais, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      ], C.locais, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar local ' + esc(E.cod) : 'Novo local') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Código <span class="obr">*</span></label><input type="text" id="lcCod" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: A-01-1" style="text-transform:uppercase"></div>' +
         '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Rua A, estante 01, prateleira 1"></div>' +
@@ -2875,7 +2971,8 @@
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
     el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
       '<div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === sub ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>' +
-      corpo + '<div style="margin-top:16px" id="tCad">' + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar.</p>' : '');
+      corpo + '<div style="margin-top:16px" id="tCad">' + (editavel ? barraSel(t) : '') + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar' + (t.opc.sel ? ', ou marque várias para editar de uma vez' : '') + '.</p>' : '');
+    ligarBarraSel(el, t);
 
     $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); });
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
@@ -3023,7 +3120,7 @@
       { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
       { t: 'Consumo total', num: 1, k: r => uso[r.cod] || 0, h: r => brl(uso[r.cod] || 0) },
       { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
-    ], C.destinos, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'destinos', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } : null });
+    ], C.destinos, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'destinos', reg: r }; renderCadastros(); } : null });
     const hist = C.ccHist.filter(h => !E || h['Código'] === E.cod).slice().reverse().slice(0, 60);
     el.innerHTML = subAbasCad(subs) +
       (ed ? '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo centro de custo') + '</h3><div class="form-grade">' +
@@ -3102,7 +3199,7 @@
         { t: 'Valor', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
-      ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); window.scrollTo({ top: 0, behavior: 'smooth' }); } : null });
+      ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); } : null, sel: ed ? selCad('cadLoc') : null });
       const areasAt = C.areas.filter(a => a.ativo);
       const selArea = (id, v) => '<select id="' + id + '"><option value="">Selecione…</option>' + areasAt.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select>';
       const tipoDa = a => '<div class="campo"><label>Tipo <span class="nota">(vem da área)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
@@ -3137,7 +3234,8 @@
     }
     el.innerHTML = subAbasCad(subs) +
       '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Áreas']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
-      corpo + '<div style="margin-top:16px" id="tCad">' + t.html + '</div>';
+      corpo + '<div style="margin-top:16px" id="tCad">' + barraSel(t) + t.html + '</div>';
+    ligarBarraSel(el, t);
     ligarSubAbasCad(el);
     ligarTabela($('#tCad'), t);
     $$('[data-locv]', el).forEach(b => b.onclick = () => { V.vista = b.dataset.locv; UI.edit = null; renderCadastros(); });
@@ -3304,7 +3402,7 @@
         { t: 'Perfil', k: r => r.perfil, h: r => esc(r.perfil) },
         { t: 'Situação', k: r => r.ativo, h: r => r.ativo ? (r.trocarSenha ? '<span class="selo repor">Senha provisória</span>' : '<span class="selo ok">Ativo</span>') : seloSit('Inativo') },
         { t: 'Último acesso', k: r => r.ultimoAcesso, h: r => r.ultimoAcesso ? fmtD(r.ultimoAcesso) + ' ' + String(r.ultimoAcesso).slice(11, 16) : '<span class="nota">nunca</span>' }
-      ], C.usuarios, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'adm-usuarios', reg: r }; renderAdmin(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+      ], C.usuarios, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'adm-usuarios', reg: r }; renderAdmin(); } });
       const perfis = C.perfis.map(p => p.perfil);
       corpo = '<div class="painel"><h3>' + (E ? 'Editar usuário ' + esc(E.usuario) : 'Novo usuário') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Login <span class="obr">*</span></label><input type="text" id="uLogin" value="' + esc(E ? E.usuario : '') + '"' + (E ? ' readonly' : '') + ' placeholder="ex.: joao.silva" autocapitalize="none"></div>' +
@@ -3430,6 +3528,7 @@
     };
     if (UI.adm === 'perfis') ligarPerfis(el);
     else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
+    edicaoEmJanela(el, renderAdmin);
   }
   function confirmar(msg) { return window.confirm(msg); }
 
@@ -3441,7 +3540,22 @@
       $('#modal .modal-fundo').onclick = e => { if (e.target.classList.contains('modal-fundo')) fecharModal(); };
     }
   }
-  function fecharModal() { $('#modal').innerHTML = ''; }
+  function fecharModal() { const cb = UI.aoFecharModal; UI.aoFecharModal = null; $('#modal').innerHTML = ''; if (cb) cb(); }
+  /** Edição de um cadastro em janela: leva o painel de edição (o que tem "Cancelar edição") para um pop-up. */
+  function edicaoEmJanela(el, redesenhar) {
+    const aberta = $('#modal [data-edjanela]');
+    const b = UI.edit && $('#cNovo', el), p = b && b.closest('.painel');
+    if (!p) { if (aberta) { UI.aoFecharModal = null; $('#modal').innerHTML = ''; } return; }
+    const h = $('h3', p), titulo = h ? h.textContent : 'Editar';
+    UI.aoFecharModal = null;
+    abrirModal(titulo, '<div data-edjanela="1"></div>');
+    if (h) h.remove();
+    p.classList.add('em-janela');
+    $('#modal [data-edjanela]').appendChild(p);
+    b.textContent = 'Cancelar';
+    UI.aoFecharModal = () => { UI.edit = null; redesenhar(); };
+    b.onclick = fecharModal;
+  }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal [data-travado]')) fecharModal(); });
 
   const RENDER = {
