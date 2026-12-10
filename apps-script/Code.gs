@@ -2538,7 +2538,7 @@ function abrirInventario_(d, eu) {
   const locais = {}; ler_(ABA.LOCAIS).forEach(function (l) { locais[String(l['Código']).trim().toUpperCase()] = sim_(l['Ativo']); });
   locSel.forEach(function (l) { if (!(l in locais)) erro_('Local não cadastrado: ' + l); });
   const abertos = invAbertos_();
-  const itens = [], vistos = {};
+  const itens = [], vistos = {}, semLocal = [];
   mats.forEach(function (m) {
     const cod = m['Código'];
     if (tipo === 'Rotativo' ? matSel.indexOf(cod) < 0 : (familia !== 'Todas' && m['Família'] !== familia)) return;
@@ -2552,8 +2552,15 @@ function abrirInventario_(d, eu) {
       itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(e.locais[loc] || 0), custo: custoUnit_(m, e, cas) });
     };
     // só os locais com saldo: o local padrão serve apenas para as entradas
-    Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; }).forEach(add);
+    const comSaldo = Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; });
+    comSaldo.forEach(add);
+    // rotativo: material escolhido sem saldo em nenhum endereço é contado no local padrão (se achar, entra como sobra)
+    if (tipo === 'Rotativo' && !comSaldo.length) {
+      const lp = String(m['Local'] || '').trim().toUpperCase();
+      if (!lp) semLocal.push(cod); else add(lp);
+    }
   });
+  if (semLocal.length) erro_('Sem saldo e sem local padrão: ' + semLocal.join(', ') + '. Informe o local padrão no cadastro do material (é onde ele será contado) e abra de novo.');
   if (!itens.length) erro_('Nenhum material neste filtro (local / família).');
   const id = 'I' + String(proximoNum_(ler_(ABA.INV), 'ID')).padStart(6, '0');
   anexar_(ABA.INV, [{ 'ID': id, 'Data': data, 'Responsável': eu.nome, 'Família': familia, 'Itens contados': 0, 'Observação': String(d.observacao || '').trim(),
