@@ -3411,16 +3411,16 @@
       box.classList.remove('oculto'); box.innerHTML = '<div class="ca-oficial">Consultando o CA ' + esc(ca) + '…</div>';
       const r = await enviar('consultarCA', { ca, familia: fam, descricao: desc });
       if (!r.ok) { box.innerHTML = '<div class="ca-oficial"><div class="prob erro">' + esc(r.erro) + '</div></div>'; return { ok: false, erros: 1 }; }
-      const b = r.base, probs = r.problemas || [], erros = probs.filter(p => p.nivel === 'erro').length;
+      const b = r.base, probs = r.problemas || [], erros = probs.filter(p => p.nivel === 'erro').length, bloqueios = probs.filter(p => p.nivel === 'erro' && !p.confirmavel).length;
       const linha = (t, v) => v ? '<dt>' + t + '</dt><dd>' + esc(v) + '</dd>' : '';
       box.innerHTML = '<div class="ca-oficial"><strong>CA ' + esc(r.ca) + ' no CAEPI</strong>' + (r.atualizadoEm ? ' <span class="nota">(base de ' + esc(String(r.atualizadoEm).slice(0, 10).split('-').reverse().join('/')) + ')</span>' : '') +
         (b ? '<dl>' + linha('Situação', b.situacao) + linha('Validade', b.validade ? b.validade.split('-').reverse().join('/') : '') + linha('Fabricante', b.fabricante + (b.cnpj ? ' · CNPJ ' + b.cnpj : '')) +
           linha('Equipamento', b.equipamento) + linha('Descrição', String(b.descricao || '').slice(0, 400)) + linha('Referência', b.referencia) + linha('Cor', b.cor) + linha('Aprovado para', b.aprovado_para) + '</dl>' : '') +
-        probs.map(p => '<div class="prob ' + p.nivel + '">' + (p.nivel === 'erro' ? 'Corrija: ' : 'Atenção: ') + esc(p.msg) + '</div>').join('') +
+        probs.map(p => p.confirmavel ? '<div class="prob aviso">Confira: ' + esc(p.msg) + ' Se estiver certo, dá para salvar mesmo assim.</div>' : '<div class="prob ' + p.nivel + '">' + (p.nivel === 'erro' ? 'Corrija: ' : 'Atenção: ') + esc(p.msg) + '</div>').join('') +
         (b && !probs.length ? '<div class="prob ok">O CA confere com o item.</div>' : '') +
         '<p class="nota" style="margin:8px 0 0"><a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ver no site do CAEPI</a></p></div>';
-      UI.caConf = { chave: caChave(), erros };
-      return { ok: true, erros };
+      UI.caConf = { chave: caChave(), erros, bloqueios, msgs: probs.filter(p => p.nivel === 'erro').map(p => p.msg) };
+      return UI.caConf;
     };
     if ($('#cCAok')) {
       $('#cCAok').onclick = consultarCA;
@@ -3490,7 +3490,23 @@
         if (CFG.nuvem && dados.ca && ehEPI(dados.familia)) {
           dados.ca = String(dados.ca).replace(/\D/g, '');
           const conf = UI.caConf && UI.caConf.chave === caChave() ? UI.caConf : await consultarCA();
-          if (conf.erros) { toast('O CA não confere com o item. Veja o que corrigir abaixo do formulário.', 'erro'); $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+          if (conf.erros && (conf.bloqueios == null || conf.bloqueios)) { toast('O CA não pode ser usado neste item. Veja o motivo abaixo do formulário.', 'erro'); $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+          if (conf.erros) {
+            // só divergências que dá para confirmar (tipo de EPI / fabricante): avisa e deixa salvar mesmo assim
+            const ok = await new Promise(res => {
+              const caixa = document.createElement('div'); caixa.className = 'modal-fundo'; caixa.id = 'caAviso'; caixa.style.zIndex = '300';
+              caixa.innerHTML = '<div class="modal peq"><header><h3>O CA não confere com o item</h3><button class="fechar" type="button" aria-label="Fechar">×</button></header><div class="corpo">' +
+                conf.msgs.map(m => '<p class="msg aviso" style="box-shadow:none;max-width:none">' + esc(m) + '</p>').join('') +
+                '<p class="nota">Se você conferiu e o CA está certo para este item (ex.: material reaproveitado ou de vários tamanhos), pode salvar mesmo assim.</p>' +
+                '<div class="rodape-form"><button class="btn" type="button" data-r="0">Voltar e corrigir</button><button class="btn prim" type="button" data-r="1">Salvar mesmo assim</button></div></div></div>';
+              document.body.appendChild(caixa);
+              const fim = v => { caixa.remove(); res(v); };
+              caixa.querySelector('.fechar').onclick = () => fim(false);
+              caixa.querySelectorAll('[data-r]').forEach(b => b.onclick = () => fim(b.dataset.r === '1'));
+            });
+            if (!ok) { $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+            dados.confirmarCA = true;
+          }
         }
         msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';
       }

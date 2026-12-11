@@ -53,7 +53,7 @@ export function conferir(item, base) {
   const gItem = grupos((item.familia || '') + ' ' + (item.descricao || ''));
   const gCA = grupos(base.equipamento || base.descricao || '');
   if (gItem.length && gCA.length && !gItem.some(g => gCA.includes(g)))
-    prob.push({ nivel: 'erro', msg: 'O CA é de outro tipo de EPI: ' + gCA.join(', ') + ' (equipamento "' + (base.equipamento || '').trim() + '"), e o item é ' + gItem.join(', ') + '. Confira o CA ou a família.' });
+    prob.push({ nivel: 'erro', confirmavel: true, msg: 'O CA é de outro tipo de EPI: ' + gCA.join(', ') + ' (equipamento "' + (base.equipamento || '').trim() + '"), e o item é ' + gItem.join(', ') + '. Confira o CA ou a família.' });
   else if (!gItem.length || !gCA.length)
     prob.push({ nivel: 'aviso', msg: 'Não deu para conferir o tipo de EPI automaticamente. Compare o equipamento do CA com o item.' });
 
@@ -61,7 +61,7 @@ export function conferir(item, base) {
   const marcas = palavras(base.fabricante).concat(palavras(base.referencia).filter(p => p.length >= 4 || (/\d/.test(p) && /[A-Z]/.test(p))));
   const descC = compacto(item.descricao);
   if (base.fabricante && !marcas.some(p => desc.includes(' ' + p + ' ')) && !refs(base.referencia).some(r => descC.includes(r)))
-    prob.push({ nivel: 'erro', msg: 'O fabricante do CA (' + base.fabricante + ') não aparece na descrição do item. Confira se é o mesmo produto e coloque a marca na descrição.' });
+    prob.push({ nivel: 'erro', confirmavel: true, msg: 'O fabricante do CA (' + base.fabricante + ') não aparece na descrição do item. Confira se é o mesmo produto e coloque a marca na descrição.' });
   return prob;
 }
 
@@ -103,7 +103,8 @@ export async function prepararMaterial(db, d) {
   const info = await baseInfo(db);
   const base = await buscarCA(db, ca);
   if (base === undefined || !info) return null; // sem base: segue a regra antiga (CA precisa estar em Cadastros → CAs)
-  const erros = conferir(d, base).filter(p => p.nivel === 'erro');
+  // divergência de tipo/fabricante pode ser confirmada por quem cadastra ("Salvar mesmo assim"); CA inexistente, cancelado ou suspenso, não
+  const erros = conferir(d, base).filter(p => p.nivel === 'erro' && !(d.confirmarCA === true && p.confirmavel));
   if (erros.length) return { ok: false, erro: 'CA ' + ca + ': ' + erros.map(p => p.msg).join(' ') };
   const desc = [base.equipamento, base.descricao].filter(Boolean).join(' – ').slice(0, 250);
   const existe = await db.prepare('SELECT _id FROM CAs WHERE trim("CA") = ?').bind(ca).first();
