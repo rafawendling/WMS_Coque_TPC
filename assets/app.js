@@ -2275,8 +2275,12 @@
       let mapa = '';
       for (let i = 0; i < N; i++) mapa += '<button type="button" class="fp ' + (u.has(i) ? 'usada' : nestas.has(i) ? 'vai' : '') + '" data-fp="' + i + '" style="font-size:' + (cw < 40 ? 9 : 12) + 'px" title="Posição ' + (i + 1) + (u.has(i) ? ' · já usada (clique para liberar)' : ' · livre (clique para marcar como usada)') + '">' + (u.has(i) ? '' : nestas.has(i) ? (plano.findIndex(p => p.folha === 0 && p.pos === i) + 1) : '') + '</button>';
       const campo = (k, rot, step, ed) => '<div class="campo"><label>' + rot + '</label><input type="number" step="' + step + '" min="0" data-fcfg="' + k + '" value="' + g[k] + '"' + (ed ? '' : ' disabled') + '></div>';
-      const pers = mod === 'pers';
-      const html = '<p class="nota">Marque na folha as posições que <strong>já foram usadas</strong> (cinza). As ' + total + ' etiqueta(s) saem nas posições livres, na ordem dos números' +
+      const pers = mod === 'pers', comp = tipo === 'patrimonio' && g.w >= 80, compacta = comp && F.patFormato === 'compacta';
+      const fmt = comp ? '<div class="campo" style="max-width:420px;margin-bottom:8px"><label>Formato da etiqueta de patrimônio</label><select id="fpFmt">' +
+        '<option value="inteira"' + (compacta ? '' : ' selected') + '>Inteira · ' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</option>' +
+        '<option value="compacta"' + (compacta ? ' selected' : '') + '>Compacta · ' + nmm(g.w / 2) + ' × ' + nmm(g.h) + ' mm (metade da etiqueta)</option></select>' +
+        (compacta ? '<p class="nota" style="margin-top:4px">Sai na metade esquerda de cada etiqueta; a outra metade fica em branco (recorte na linha clara). A etiqueta inteira conta como usada.</p>' : '') + '</div>' : '';
+      const html = fmt + '<p class="nota">Marque na folha as posições que <strong>já foram usadas</strong> (cinza). As ' + total + ' etiqueta(s) saem nas posições livres, na ordem dos números' +
         (novas ? ', e o restante continua em <strong>' + novas + ' folha(s) nova(s)</strong>' : '') + '. Depois de imprimir, confirme para o sistema guardar quais posições foram usadas.</p>' +
         '<div class="folha-wrap"><div class="folha-mapa" style="grid-template-columns:repeat(' + g.cols + ',' + cw + 'px);grid-auto-rows:' + ch + 'px">' + mapa + '</div><div class="folha-leg">' +
         '<p><strong>' + esc(rotuloFolha(mod, g)) + '</strong></p>' +
@@ -2295,13 +2299,14 @@
       $$('[data-fp]').forEach(b => b.onclick = () => { const i = +b.dataset.fp; cfg.usadas = u.has(i) ? cfg.usadas.filter(x => x !== i) : cfg.usadas.concat(i); desenhar(); });
       $('#fpNova').onclick = () => { cfg.usadas = []; desenhar(); };
       $('#fpTodas').onclick = () => { cfg.usadas = Array.from({ length: N }, (_, i) => i); desenhar(); };
+      if ($('#fpFmt')) $('#fpFmt').onchange = () => { F.patFormato = $('#fpFmt').value; salvar(); setTimeout(desenhar, 0); };
       $('#fpMod').onchange = () => { F.modelo = $('#fpMod').value; salvar(); setTimeout(desenhar, 0); };
       $$('[data-fcfg]').forEach(x => x.onchange = () => { const v = num(x.value); if (x.value !== '' && v >= 0) { cfg[x.dataset.fcfg] = v; salvar(); } setTimeout(desenhar, 0); });
       $('#fpPadrao').onclick = () => { (pers ? CAMPOS_TAM.concat(CAMPOS_MG) : CAMPOS_MG).forEach(k => { delete cfg[k]; }); salvar(); desenhar(); };
       $('#fpTeste').onclick = () => imprimirFolhaEtiquetas(tipo, [], [], g, true);
       $('#fpCanc').onclick = fecharModal;
       $('#fpImp').onclick = () => {
-        if (!imprimirFolhaEtiquetas(tipo, lista, plano, g)) return;
+        if (!imprimirFolhaEtiquetas(tipo, lista, plano, g, false, compacta)) return;
         const ult = novas ? plano.filter(p => p.folha === novas).map(p => p.pos) : cfg.usadas.concat([...nestas]);
         const depois = ult.length >= N ? [] : ult;
         abrirModal('A impressão saiu certa?', '<p>Se as etiquetas saíram nas posições certas, confirme para o sistema guardar a folha' + (novas ? ' (a última folha impressa)' : '') + ' com <strong>' + depois.length + ' posição(ões) usada(s)</strong>' +
@@ -2335,31 +2340,32 @@
     else info = '<div class="d">' + esc(l.desc || '') + '</div>';
     if (tipo === 'patrimonio') {
       const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-      const comRod = g.h >= 18 && g.w >= 55, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
-      const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * 0.3, 40)), livreP = g.w - tj - qp - 7;
+      const comRod = g.h >= 18 && g.w >= 45, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
+      const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * (g.w < 60 ? 0.33 : 0.3), 40)), livreP = g.w - tj - qp - 7;
       const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
       return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt">PATRIMÔNIO</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
         '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
         (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(7.3pt * var(--k));max-height:calc(5.8mm * var(--k))">' + esc(l.desc || '') + '</div>') +
         (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
-        (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO') + '</div>' : '') + '</div>';
+        (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
     }
     if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
     return '<div class="q">' + qrSVG(l.cod, qr.toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span>' +
       (semLogo ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>';
   }
-  function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste) {
+  function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste, compacta) {
     const w = window.open('', '_blank');
     if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return false; }
     const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
-    const todas = []; lista.forEach(l => { const h = htmlEtiquetaFolha(tipo, l, logo, g); for (let i = 0; i < l.copias; i++) todas.push(h); });
+    const todas = []; const gE = compacta ? Object.assign({}, g, { w: g.w / 2 }) : g;
+    lista.forEach(l => { const h = htmlEtiquetaFolha(tipo, l, logo, gE); for (let i = 0; i < l.copias; i++) todas.push(h); });
     const folhas = [];
     plano.forEach((p, k) => { (folhas[p.folha] = folhas[p.folha] || []).push({ pos: p.pos, h: todas[k] }); });
     if (teste) folhas[0] = Array.from({ length: g.n }, (_, i) => ({ pos: i, h: '<div class="tst">' + (i + 1) + (g.h >= 15 ? '<br><small>' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</small>' : '') + '</div>' }));
     const pag = (itens) => '<div class="pg">' + itens.map(it => {
       const c = it.pos % g.cols, r = Math.floor(it.pos / g.cols);
       const x = g.left + c * (g.w + g.gap), y = g.top + r * (g.h + g.gapY);
-      return '<div class="e' + (teste ? ' borda' : tipo === 'patrimonio' ? ' pat' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm">' + it.h + '</div>';
+      return '<div class="e' + (teste ? ' borda' : tipo === 'patrimonio' ? ' pat' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm' + (compacta && !teste ? ';width:' + gE.w.toFixed(2) + 'mm;border-right:.15mm dashed #c8c8c8' : '') + '">' + it.h + '</div>';
     }).join('') + '</div>';
     const pd = Math.min(2.2, g.h * 0.087).toFixed(2);
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · folha adesiva A4 · TPC</title><style>' +

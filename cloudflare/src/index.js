@@ -159,7 +159,7 @@ export default {
               o.usadas = Array.from(new Set(us)).sort((x, y) => x - y);
               modelos[m] = o;
             });
-            prefs.etiquetas = { modelo: et.modelo === 'pers' ? 'pers' : 'a4354', modelos };
+            prefs.etiquetas = { modelo: et.modelo === 'pers' ? 'pers' : 'a4354', modelos, patFormato: et.patFormato === 'compacta' ? 'compacta' : 'inteira' };
           }
           const novas = (pedido.dados && pedido.dados.colunas) || {};
           prefs.colunas = prefs.colunas || {};
