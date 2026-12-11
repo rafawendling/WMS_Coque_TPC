@@ -1218,7 +1218,7 @@ function validarGrupos_(grupos, eu, ctx) {
       if (ehEPI_(mat['Família']) && ['Entrada', 'Saída', 'Entrega histórica'].indexOf(g.tipo) >= 0) {
         const caMat = String(mat['CA padrão'] || '').trim();
         it.ca = String(it.ca || caMat || '').trim();
-        if (!it.ca) err('Informe o CA de ' + nome + ' (EPI).');
+        if (!it.ca) { /* EPI sem CA padrão no cadastro (ex.: luva usada higienizada): segue sem CA */ }
         else if (caMat && it.ca !== caMat) err(nome + ' é do CA ' + caMat + ' (não ' + it.ca + '). Cada CA / fabricante é um material próprio: cadastre outro código para o CA ' + it.ca + '.');
         else if (!ctx.cas[it.ca]) err('CA ' + it.ca + ' não cadastrado (Cadastros → CAs).');
         else if (g.tipo !== 'Entrega histórica') {

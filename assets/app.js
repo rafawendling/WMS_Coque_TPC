@@ -1279,8 +1279,9 @@
       const lista = C.cas.filter(c => c.ativo && c.tipo === m.fam && !usados.has(c.ca));
       const outros = C.cas.filter(c => c.ativo && c.tipo !== m.fam && !usados.has(c.ca));
       const opt = c => '<option value="' + esc(c.ca) + '"' + (c.ca === m.caPadrao ? ' selected' : '') + '>' + esc(c.ca + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option>';
-      $('#iCaBox').innerHTML = '<select id="iCa"><option value="">Selecione o CA…</option>' + lista.map(opt).join('') +
-        (outros.length ? '<optgroup label="Outros tipos de EPI">' + outros.map(opt).join('') + '</optgroup>' : '') + '</select>';
+      $('#iCaBox').innerHTML = '<select id="iCa"><option value="">Sem CA (material sem CA no cadastro)</option>' + lista.map(opt).join('') +
+        (outros.length ? '<optgroup label="Outros tipos de EPI">' + outros.map(opt).join('') + '</optgroup>' : '') + '</select>' +
+        '<span class="nota">Este material não tem CA no cadastro: pode sair sem CA ou com o CA escolhido.</span>';
     };
     const atualizaLocal = () => {
       const m = matDoTexto(iMat.value);
@@ -1376,8 +1377,10 @@
     const it = { codigo: m.cod, quantidade: q, local: loc === '-' ? '' : loc };
     if (m.epi && (t === 'Entrada' || t === 'Saída')) {
       it.ca = $('#iCa') ? $('#iCa').value : '';
-      if (!it.ca) { toast('Escolha o CA do EPI.', 'erro'); return; }
-      const c = C.mapaCA[it.ca];
+      // EPI sem CA no cadastro (ex.: luva usada higienizada) sai sem CA; com CA no cadastro, o CA é obrigatório
+      if (!it.ca && m.caPadrao) { toast('Escolha o CA do EPI.', 'erro'); return; }
+      if (!it.ca) delete it.ca;
+      const c = it.ca && C.mapaCA[it.ca];
       if (t === 'Saída' && c && c.validade && c.validade < (L.data || C.hoje)) { toast('CA ' + it.ca + ' vencido em ' + fmtD(c.validade) + '. Não é permitido entregar EPI com CA vencido.', 'erro'); return; }
     }
     if (t === 'Entrada') {
@@ -2615,7 +2618,7 @@
       if (it.mat && it.mat.epi && (it.tipo === 'Entrada' || it.tipo === 'Saída')) {
         if (it.ca && it.mat.caPadrao && it.ca !== it.mat.caPadrao) e.push('CA ' + it.ca + ' não é o CA do material (' + it.mat.caPadrao + '): outro CA = outro código');
         it.ca = it.ca || it.mat.caPadrao;
-        if (!it.ca) e.push('EPI sem CA');
+        if (!it.ca) { /* EPI sem CA no cadastro: permitido */ }
         else if (!C.mapaCA[it.ca]) e.push('CA ' + it.ca + ' não cadastrado');
         else if (it.tipo === 'Saída' && C.mapaCA[it.ca].validade && C.mapaCA[it.ca].validade < it.data) e.push('CA ' + it.ca + ' vencido');
         if (it.tipo === 'Saída' && it.motivo && !MOTIVOS_EPI.includes(it.motivo)) e.push('motivo inválido (use: ' + MOTIVOS_EPI.join(', ') + ')');
