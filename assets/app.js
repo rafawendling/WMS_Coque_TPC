@@ -2322,6 +2322,8 @@
     desenhar();
   }
   /** Etiqueta para folha adesiva: o conteúdo se ajusta ao tamanho (g.w × g.h). */
+  // fonte da descrição do patrimônio: reduz conforme o tamanho do texto para caber em 3 linhas (mínimo 4,8 pt)
+  const fsDescPat = (desc, base, larg) => { const n = String(desc || '').length, cap = 3 * larg / (0.56 * base * 0.3528) * 0.92; return (n <= cap ? base : Math.max(4.8, base * Math.sqrt(cap / n))).toFixed(1); };
   function htmlEtiquetaFolha(tipo, l, logo, g) {
     const rot = tipo === 'material' ? 'MATERIAL' : tipo === 'endereco' ? 'ENDEREÇO' : 'PATRIMÔNIO';
     const k = Math.max(0.7, Math.min(1.6, g.h / 25.4)), pq = g.h < 20 || g.w < 55, semLogo = pq || g.w < 80;
@@ -2345,7 +2347,7 @@
       const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
       return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt">PATRIMÔNIO</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
         '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
-        (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(7.3pt * var(--k));max-height:calc(5.8mm * var(--k))">' + esc(l.desc || '') + '</div>') +
+        (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(' + fsDescPat(l.desc, g.w < 60 ? 6.2 : 6.6, livreP + 1) + 'pt * var(--k));line-height:1.15;max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden">' + esc(l.desc || '') + '</div>') +
         (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
         (comRod ? '<div class="rd" style="height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
     }
