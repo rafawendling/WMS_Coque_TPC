@@ -10,7 +10,13 @@ let ESQUEMA = null; // { tabela: [colunas] } (cache por instância do Worker)
 // tabelas criadas depois da migração inicial (criadas sozinhas na primeira leitura)
 const NOVAS_TABELAS = {
   Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
-  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por']
+  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por'],
+  // FDS dos produtos químicos (o arquivo fica em FdsPartes, fora da "planilha") e o código do link público de cada material
+  FDS: ['ID', 'Código', 'Fornecedor', 'Revisão', 'Data da revisão', 'Arquivo', 'Tipo', 'Tamanho', 'Partes', 'Ativo', 'Enviado em', 'Enviado por', 'Substituída em', 'Substituída por'],
+  FdsLinks: ['Código', 'Token'],
+  // checklist digital do empréstimo: modelos editáveis e respostas na entrega / devolução
+  ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
+  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por']
 };
 let novasOk = false;
 export async function esquema(db, recarregar) {
@@ -19,7 +25,7 @@ export async function esquema(db, recarregar) {
     await db.batch(Object.keys(NOVAS_TABELAS).map(t => db.prepare('CREATE TABLE IF NOT EXISTS ' + q(t) + ' (_id INTEGER PRIMARY KEY AUTOINCREMENT, ' + NOVAS_TABELAS[t].map(q).join(', ') + ')')));
     novasOk = true;
   }
-  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT IN ('Sessoes', 'Controle')").all();
+  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT IN ('Sessoes', 'Controle', 'FdsPartes')").all();
   const nomes = t.results.map(r => r.name);
   const info = nomes.length ? await db.batch(nomes.map(n => db.prepare('PRAGMA table_info(' + q(n) + ')'))) : [];
   ESQUEMA = {};

@@ -42,6 +42,10 @@ const ABA = {
   ASSINATURAS: 'Assinaturas',
   SOLIC: 'Solicitacoes',
   FERR: 'Ferramentas',
+  FDS: 'FDS',
+  FDS_LINKS: 'FdsLinks',
+  CHK_MOD: 'ChecklistModelos',
+  CHK_RESP: 'ChecklistRespostas',
   INSP: 'Inspecoes',
   FRENTES: 'Frentes',
   CC: 'CentrosCusto',
@@ -85,10 +89,10 @@ const LOCAL_PADRAO = 'GERAL';
 
 const CAB = {
   Config: ['Parâmetro', 'Valor', 'Descrição'],
-  Familias: ['Família', 'Prefixo', 'Ativo', 'Tipo'],
+  Familias: ['Família', 'Prefixo', 'Ativo', 'Tipo', 'Checklist padrão'],
   Materiais: ['Código', 'Descrição', 'Família', 'Unidade', 'Local', 'Estoque mínimo', 'Estoque máximo',
     'Prazo de reposição (dias)', 'Controla validade', 'Ativo', 'Observação', 'Cadastrado em', 'Cadastrado por', 'CA padrão',
-    'Último custo', 'Data do último custo', 'Origem do custo', 'Controle periódico', 'Periodicidade (dias)'],
+    'Último custo', 'Data do último custo', 'Origem do custo', 'Controle periódico', 'Periodicidade (dias)', 'Produto químico', 'FDS obrigatória', 'Checklist digital'],
   Pessoas: ['Nome', 'Matrícula', 'Função', 'Ativo'],
   // Centros de custo (antigos "destinos"): não se excluem, só se inativam; toda alteração fica em CentrosCustoHist
   CentrosCusto: ['Código', 'Centro de custo', 'Tipo', 'Ativo', 'Cadastrado em', 'Cadastrado por', 'Alterado em', 'Alterado por'],
@@ -96,7 +100,7 @@ const CAB = {
   Movimentacoes: ['ID', 'Registrado em', 'Data', 'Tipo', 'Código', 'Material', 'Família', 'Quantidade',
     'Unidade', 'Valor unitário', 'Valor total', 'Responsável', 'Entregue a / Devolvido por', 'Destino', 'NF',
     'Fornecedor', 'Requisição / Pedido', 'Lote', 'Validade', 'Justificativa', 'Observação', 'Status', 'Inventário',
-    'Local', 'Local destino', 'CA', 'Motivo', 'Aceite', 'Cód. mov.', 'Movimento', 'Documento', 'Doc. origem', 'Devolução prevista', 'Patrimônio', 'Centro de custo', 'Frente'],
+    'Local', 'Local destino', 'CA', 'Motivo', 'Aceite', 'Cód. mov.', 'Movimento', 'Documento', 'Doc. origem', 'Devolução prevista', 'Patrimônio', 'Centro de custo', 'Frente', 'FDS'],
   // Status: Em contagem → Recontagem → Aguardando aprovação → Concluído | Rejeitado | Cancelado (antigos sem status = Concluído)
   Inventarios: ['ID', 'Data', 'Responsável', 'Família', 'Itens contados', 'Itens com divergência',
     'Acuracidade (%)', 'Valor ajustado', 'Observação', 'Registrado em', 'Locais',
@@ -136,7 +140,13 @@ const CAB = {
   // calibração / inspeção / teste periódico das unidades (ferramentas e EPC)
   Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
   // equipes / frentes de trabalho que recebem EPC e ferramentas (o responsável assina)
-  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por']
+  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por'],
+  // FDS dos produtos químicos (gravadas pelo servidor, fds.js; aqui só lidas para conferir entrada e saída)
+  FDS: ['ID', 'Código', 'Fornecedor', 'Revisão', 'Data da revisão', 'Arquivo', 'Tipo', 'Tamanho', 'Partes', 'Ativo', 'Enviado em', 'Enviado por', 'Substituída em', 'Substituída por'],
+  FdsLinks: ['Código', 'Token'],
+  // checklist digital do empréstimo: modelos editáveis (perguntas em JSON) e respostas na entrega / devolução
+  ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
+  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por']
 };
 
 // ---------------------------------------------------------------------------
@@ -284,6 +294,7 @@ const MODULOS = [
   ['epi', 'Segurança', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
   ['epc', 'Segurança', 'Empréstimo de EPC', ['consultar'], ['emprestarEPC'], 'LG', 'epi'],
   ['higienizacao', 'Segurança', 'Devolução de EPI p/ higienização (E04)', ['consultar'], ['higienizar'], 'LG', 'epi'],
+  ['quimicos', 'Segurança', 'Químicos e FDS', ['consultar'], ['quimicos'], 'LG', 'epi'],
   ['cad_materiais', 'Gestão', 'Cadastro · Materiais e CAs', ['consultar'], ['materiais'], 'LG'],
   ['cad_locais', 'Gestão', 'Cadastro · Endereços e áreas', ['consultar'], ['locais'], 'LG'],
   ['cad_pessoas', 'Gestão', 'Cadastro · Pessoas', ['consultar'], ['pessoas'], 'LG'],
@@ -472,6 +483,7 @@ const CONFIG_PADRAO = [
   ['Assinatura no empréstimo de ferramentas', 'Sim', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
   ['Assinatura na entrega de EPI', 'Sim', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura (use a ficha física)'],
   ['Bloquear empréstimo com atraso', 'Sim', 'Sim = quem tem ferramenta com devolução atrasada não retira outra; o administrador pode liberar com justificativa'],
+  ['Checklist digital no empréstimo', 'Sim', 'Sim = os itens com modelo de checklist ligado são avaliados na entrega e na devolução (Cadastros → Checklists)'],
   ['Inspeção / calibração: avisar com antecedência (dias)', 30, 'Unidades (ferramentas e EPC) com inspeção ou calibração vencendo dentro deste prazo aparecem nos alertas'],
   ['Tipo de fechamento', 'Período de medição', 'Período de medição (do dia de início até a véspera dele no mês seguinte) ou Mês civil'],
   ['Dia de início do período de medição', 26, 'Ex.: 26 = de 26/11 a 25/12 (competência 12). Só vale para o tipo Período de medição'],
@@ -960,6 +972,8 @@ const ACOES = {
   salvarFerramenta: { fn: salvarFerramenta_ },
   registrarInspecao: { fn: registrarInspecao_ },
   salvarFrente: { perm: 'pessoas', fn: salvarFrente_ },
+  salvarQuimico: { perm: 'quimicos', fn: salvarQuimico_ },
+  salvarChecklistModelo: { perm: 'materiais', fn: salvarChecklistModelo_ },
   situacaoFerramenta: { fn: situacaoFerramenta_ },
   salvarMaterial: { perm: 'materiais', fn: salvarMaterial_ },
   salvarLocal: { perm: 'locais', fn: salvarLocal_ },
@@ -1065,6 +1079,10 @@ function dados_(d, eu) {
     ferramentas: ler_(ABA.FERR),
     inspecoes: ler_(ABA.INSP),
     frentes: ler_(ABA.FRENTES),
+    fds: ler_(ABA.FDS),
+    fdsLinks: ler_(ABA.FDS_LINKS),
+    checklistModelos: ler_(ABA.CHK_MOD),
+    checklistRespostas: ler_(ABA.CHK_RESP),
     movimentos: Object.keys(MOV).map(function (c) { return { codigo: c, nome: MOV[c][0], tipo: MOV[c][1], permissao: MOV[c][2], prefixo: MOV[c][3] }; })
   };
   if (!pode('verCustos')) ['materiais', 'movimentacoes', 'inventarios', 'inventarioItens', 'cas', 'fechamentos', 'saldoBase'].forEach(function (k) { tudo[k] = semCustos_(tudo[k]); });
@@ -1235,6 +1253,7 @@ function validarGrupos_(grupos, eu, ctx) {
         if (c === 'F02' && !String(it.local || '').trim()) it.local = ab.local;
       });
     }
+    if (c === 'F01' || c === 'F02') validarChecklists_(g, c, ctx, err);
     if (!dt) err('Informe a data da movimentação.'); else if (dt > fimHoje) err('A data não pode ser futura.');
     else if (ctx.fimFechado && fmtData_(dt) <= ctx.fimFechado) err('Período fechado até ' + dataBR_(ctx.fimFechado) + '. Lance com data posterior ou peça ao administrador para reabrir o período.');
     const temEPI = (g.itens || []).some(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
@@ -1283,6 +1302,17 @@ function validarGrupos_(grupos, eu, ctx) {
           if (val && dt && val < dt) err('CA ' + it.ca + ' vencido em ' + Utilities.formatDate(val, tz_(), 'dd/MM/yyyy') + '. Não é permitido entregar EPI com CA vencido.');
         }
       }
+      // produto químico: a entrada diz de qual fornecedor / fabricante é a FDS; sem FDS cadastrada não entra nem sai
+      if (sim_(mat['Produto químico'])) {
+        if (!ctx.fdsAtivas) { ctx.fdsAtivas = {}; ler_(ABA.FDS).forEach(function (f) { if (sim_(f['Ativo'])) (ctx.fdsAtivas[f['Código']] = ctx.fdsAtivas[f['Código']] || []).push(String(f['Fornecedor']).trim()); }); }
+        const fa = ctx.fdsAtivas[it.codigo] || [], obrig = sim_(mat['FDS obrigatória']);
+        if (c === 'E01' || c === 'E02') {
+          const f = String(it.fds || '').trim();
+          if (f) { const ok = fa.filter(function (x) { return x.toLowerCase() === f.toLowerCase(); })[0]; if (!ok) err(nome + ': não há FDS ativa de ' + f + ' (Segurança → Químicos e FDS).'); else it.fds = ok; }
+          else if (obrig) err(nome + ' é produto químico com FDS obrigatória: informe de qual fornecedor / fabricante é a FDS' + (fa.length ? ' (' + fa.join(', ') + ').' : '. Nenhuma FDS cadastrada: cadastre em Segurança → Químicos e FDS.'));
+        }
+        if (c === 'S01' && obrig && !fa.length) err(nome + ' é produto químico sem FDS cadastrada: cadastre a FDS (Segurança → Químicos e FDS) antes da saída.');
+      }
       if (['Entrega histórica', 'Devolução p/ descarte', 'Baixa de empréstimo'].indexOf(g.tipo) >= 0) { it.local = String(it.local || '').trim().toUpperCase(); return; }
       const sl = ctx.saldo[it.codigo] = ctx.saldo[it.codigo] || {};
       const padrao = String(mat['Local'] || '').trim().toUpperCase();
@@ -1323,6 +1353,7 @@ function validarGrupos_(grupos, eu, ctx) {
 }
 
 function gravarGrupos_(grupos, eu, ctx) {
+  garantirColunas_(ABA.MOV);
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.MOV);
   const agora = new Date();
   let n = Math.max(proximoNum_(ctx.movs, 'ID'), ultimoArquivo_().id + 1);
@@ -1366,7 +1397,7 @@ function gravarGrupos_(grupos, eu, ctx) {
         'CA': it.ca || '', 'Motivo': g.motivo || '', 'Aceite': aceite,
         'Cód. mov.': c, 'Movimento': MOV[c][0], 'Documento': documento, 'Doc. origem': g.docOrigem || '',
         'Devolução prevista': c === 'F01' ? parseData_(g.prevista) : '', 'Patrimônio': it.patrimonio || '',
-        'Centro de custo': g.cc || '', 'Frente': c === 'F01' ? (g.frente || '') : ''
+        'Centro de custo': g.cc || '', 'Frente': c === 'F01' ? (g.frente || '') : '', 'FDS': g.tipo === 'Entrada' ? (it.fds || '') : ''
       };
       if (it.patrimonio) {
         if (c === 'F02') unidAtual.push([it.patrimonio, { 'Local': it.local, 'Situação': /avariad|manuten/i.test(g.motivo || '') ? 'Em manutenção' : null, 'Motivo da situação': /avariad|manuten/i.test(g.motivo || '') ? 'Devolvida ' + String(g.motivo).toLowerCase() + ' (' + documento + ')' + (g.observacao ? ': ' + g.observacao : '') : null }]);
@@ -1411,7 +1442,68 @@ function gravarGrupos_(grupos, eu, ctx) {
   atualizarUltimoCusto_(Object.keys(comCusto), false);
   const ids = linhas.map(function (l) { return l[0]; });
   ids.documentos = docs;
+  // checklist digital do empréstimo: uma linha por patrimônio avaliado, ligada ao documento
+  const chk = [];
+  grupos.forEach(function (g, gi) {
+    (g._chk || []).forEach(function (x) { chk.push([x, docs[gi], g.mov === 'F02' ? 'Devolução' : 'Entrega']); });
+  });
+  if (chk.length) {
+    garantirColunas_(ABA.CHK_RESP);
+    const shK = SpreadsheetApp.getActive().getSheetByName(ABA.CHK_RESP);
+    let nk = proximoNum_(ler_(ABA.CHK_RESP), 'ID');
+    ids.checklists = [];
+    chk.forEach(function (k) {
+      const id = 'CK-' + String(nk++).padStart(6, '0');
+      shK.appendRow([id, agora, k[1], k[0].pat, k[0].codigo, k[2], k[0].modelo, JSON.stringify(k[0].respostas), k[0].resultado, eu.nome]);
+      ids.checklists.push({ patrimonio: k[0].pat, id: id });
+    });
+  }
   return ids;
+}
+
+/** Modelo de checklist que vale para o material: o do material, senão o padrão da família ("Não usa" desliga). */
+function modeloChecklist_(mat, ctx) {
+  if (!mat || !sim_(config_()['Checklist digital no empréstimo'] === undefined || config_()['Checklist digital no empréstimo'] === '' ? 'Sim' : config_()['Checklist digital no empréstimo'])) return null;
+  let nome = String(mat['Checklist digital'] || '').trim();
+  if (nome === 'Não usa') return null;
+  if (!nome) {
+    const f = ler_(ABA.FAMILIAS).filter(function (x) { return String(x['Família']).trim() === String(mat['Família']).trim(); })[0];
+    nome = f ? String(f['Checklist padrão'] || '').trim() : '';
+  }
+  if (!nome) return null;
+  if (!ctx.chkModelos) { ctx.chkModelos = {}; ler_(ABA.CHK_MOD).forEach(function (m) { ctx.chkModelos[String(m['Modelo']).trim()] = m; }); }
+  const m = ctx.chkModelos[nome];
+  if (!m || !sim_(m['Ativo'])) return null;
+  let pergs = []; try { pergs = JSON.parse(m['Perguntas'] || '[]'); } catch (e) { pergs = []; }
+  return { nome: nome, usarEm: m['Usar em'] || 'Entrega e devolução', obrigatorio: sim_(m['Obrigatório']), perguntas: pergs };
+}
+/** confere as respostas (g.checklists = { patrimônio: { respostas: [{ r, obs }] } }) e prepara g._chk para gravar */
+function validarChecklists_(g, c, ctx, err) {
+  const resp = g.checklists || {};
+  g._chk = [];
+  (g.itens || []).forEach(function (it) {
+    const pat = String(it.patrimonio || '').trim().toUpperCase();
+    const u = ctx.unid && ctx.unid[pat]; if (!u) return;
+    const mod = modeloChecklist_(ctx.mats[u.codigo], ctx);
+    if (!mod || !mod.perguntas.length) return;
+    if (c === 'F01' && mod.usarEm === 'Só devolução') return;
+    const r = resp[pat];
+    if (!r || !Array.isArray(r.respostas)) { if (mod.obrigatorio) err(pat + ': responda o checklist de ' + (c === 'F01' ? 'entrega' : 'devolução') + ' (' + mod.nome + ').'); return; }
+    let nok = false;
+    const linhas = mod.perguntas.map(function (q, i) {
+      const a = r.respostas[i] || {}, v = String(a.r || '').trim(), obs = String(a.obs || '').trim().slice(0, 300);
+      if (q.tipo === 'foto') return { p: q.t, tipo: 'foto', r: v === 'Foto' ? 'Foto' : '' };
+      const ok = q.tipo === 'okna' ? ['OK', 'Não OK', 'N.A.'] : ['OK', 'Não OK'];
+      if (ok.indexOf(v) < 0) { err(pat + ': responda "' + q.t + '".'); return { p: q.t, r: '' }; }
+      if (v === 'Não OK') {
+        nok = true;
+        if (c === 'F01' && q.se === 'bloqueia') err(pat + ': "' + q.t + '" está Não OK — não pode ser entregue.');
+        if (q.se === 'obs' && !obs) err(pat + ': explique o Não OK em "' + q.t + '".');
+      }
+      return { p: q.t, tipo: q.tipo, r: v, obs: obs };
+    });
+    g._chk.push({ pat: pat, codigo: u.codigo, modelo: mod.nome, respostas: linhas, resultado: nok ? 'Com Não OK' : 'OK' });
+  });
 }
 
 /**
@@ -1426,7 +1518,7 @@ function movimentar_(d, eu, token, interno) {
   const erros = validarGrupos_([d], eu, ctx);
   if (erros.length) erro_(erros[0]);
   const ids = gravarGrupos_([d], eu, ctx);
-  return { ok: true, ids: ids, documento: ids.documentos[0] };
+  return { ok: true, ids: ids, documento: ids.documentos[0], checklists: ids.checklists || [] };
 }
 
 /**
@@ -1718,6 +1810,52 @@ function registrarInspecao_(d, eu) {
   return { ok: true, id: id, proxima: prox ? Utilities.formatDate(prox, tz_(), 'yyyy-MM-dd') : '', aviso: aviso };
 }
 
+/** Produto químico: { codigo, quimico, obrigatoria } — marca o material (a FDS em si é enviada por fds.js) */
+function salvarQuimico_(d, eu) {
+  const cod = String(d.codigo || '').trim().toUpperCase();
+  if (!cod) erro_('Escolha o material.');
+  garantirColunas_(ABA.MATERIAIS);
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.MATERIAIS);
+  const v = sh.getDataRange().getValues(), cab = v[0];
+  const i = v.findIndex(function (l, k) { return k > 0 && String(l[0]).trim().toUpperCase() === cod; });
+  if (i < 1) erro_('Material não encontrado: ' + cod + '.');
+  const iq = cab.indexOf('Produto químico'), io = cab.indexOf('FDS obrigatória');
+  sh.getRange(i + 1, iq + 1).setValue(d.quimico ? 'Sim' : 'Não');
+  sh.getRange(i + 1, io + 1).setValue(d.quimico && d.obrigatoria ? 'Sim' : 'Não');
+  return { ok: true };
+}
+
+/** Modelo de checklist do empréstimo: { modelo, original, usarEm, obrigatorio, ativo, perguntas: [{ t, tipo: ok|okna|foto, se: bloqueia|obs|registra }] } */
+function salvarChecklistModelo_(d, eu) {
+  const nome = String(d.modelo || '').trim().slice(0, 80);
+  if (!nome) erro_('Informe o nome do modelo.');
+  if (nome === 'Não usa') erro_('Nome reservado.');
+  const pergs = (Array.isArray(d.perguntas) ? d.perguntas : []).map(function (q) {
+    return { t: String(q.t || '').trim().slice(0, 160), tipo: ['ok', 'okna', 'foto'].indexOf(q.tipo) >= 0 ? q.tipo : 'ok', se: ['bloqueia', 'obs', 'registra'].indexOf(q.se) >= 0 ? q.se : 'registra' };
+  }).filter(function (q) { return q.t; }).slice(0, 60);
+  if (!pergs.length) erro_('Inclua pelo menos uma pergunta.');
+  garantirColunas_(ABA.CHK_MOD);
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.CHK_MOD);
+  const v = sh.getDataRange().getValues();
+  const orig = String(d.original || '').trim();
+  const achar = function (n) { return v.findIndex(function (l, k) { return k > 0 && String(l[0]).trim().toLowerCase() === n.toLowerCase(); }); };
+  if ((!orig || orig.toLowerCase() !== nome.toLowerCase()) && achar(nome) > 0) erro_('Já existe um modelo chamado ' + nome + '.');
+  const linha = [nome, d.usarEm === 'Só devolução' ? 'Só devolução' : 'Entrega e devolução', d.obrigatorio === false ? 'Não' : 'Sim', JSON.stringify(pergs), d.ativo === false ? 'Não' : 'Sim', new Date(), eu.nome];
+  const i = orig ? achar(orig) : -1;
+  if (i > 0) {
+    sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]);
+    if (orig !== nome) {
+      // renomeado: materiais e famílias que usavam o nome antigo passam ao novo
+      [[ABA.MATERIAIS, 'Checklist digital'], [ABA.FAMILIAS, 'Checklist padrão']].forEach(function (x) {
+        garantirColunas_(x[0]);
+        const s2 = SpreadsheetApp.getActive().getSheetByName(x[0]), v2 = s2.getDataRange().getValues(), k = v2[0].indexOf(x[1]);
+        if (k >= 0) v2.forEach(function (l, r) { if (r > 0 && String(l[k]).trim() === orig) s2.getRange(r + 1, k + 1).setValue(nome); });
+      });
+    }
+  } else sh.appendRow(linha);
+  return { ok: true };
+}
+
 /** Equipe / frente de trabalho: { frente, descricao, ativo, novo } */
 function salvarFrente_(d, eu) {
   const nome = String(d.frente || '').trim();
@@ -1775,6 +1913,12 @@ function salvarMaterial_(d, eu) {
     'Controla validade': sim_(d.validade) ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim',
     'Observação': d.observacao || '', 'CA padrão': String(d.ca || '').trim()
   };
+  if (d.checklist !== undefined) {
+    const nm = String(d.checklist || '').trim();
+    if (nm && nm !== 'Não usa' && !ler_(ABA.CHK_MOD).some(function (m) { return String(m['Modelo']).trim() === nm; })) erro_('Modelo de checklist não encontrado: ' + nm + '.');
+    valores['Checklist digital'] = nm;
+    garantirColunas_(ABA.MATERIAIS);
+  }
   if (d.controle !== undefined) {
     const ctl = ['Calibração', 'Inspeção', 'Teste'].indexOf(d.controle) >= 0 ? d.controle : '';
     const per = Math.round(num_(d.periodicidade));
@@ -1875,7 +2019,9 @@ function salvarFamilia_(d) {
   if (ler_(ABA.FAMILIAS).some(function (f) { return f['Prefixo'] === pre && f['Família'] !== nome; })) erro_('Prefixo já usado por outra família.');
   const tipo = TIPOS_FAMILIA.indexOf(d.tipo) >= 0 ? d.tipo : tipoPeloNome_(nome);
   garantirColunas_(ABA.FAMILIAS);
-  return upsert_(ABA.FAMILIAS, 'Família', nome, [nome, pre, d.ativo === false ? 'Não' : 'Sim', tipo]);
+  const chk = String(d.checklistPadrao || '').trim();
+  if (chk && !ler_(ABA.CHK_MOD).some(function (m) { return String(m['Modelo']).trim() === chk; })) erro_('Modelo de checklist não encontrado: ' + chk + '.');
+  return upsert_(ABA.FAMILIAS, 'Família', nome, [nome, pre, d.ativo === false ? 'Não' : 'Sim', tipo, chk]);
 }
 
 function upsert_(aba, chave, valor, linha) {

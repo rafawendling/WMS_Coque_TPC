@@ -57,7 +57,7 @@ export async function acaoConjunto(db, acao, d) {
 
   if (acao === 'conjSalvarFoto') {
     const chave = txt(d.chave, 80);
-    if (!/^(M|U|I):[A-Z0-9-]+$/i.test(chave)) return { ok: false, erro: 'Foto sem item.' };
+    if (!/^(M|U|I|C):[A-Z0-9-]+$/i.test(chave)) return { ok: false, erro: 'Foto sem item.' };
     if (!d.foto) { await db.prepare('DELETE FROM ConjFotos WHERE chave = ?').bind(chave).run(); return { ok: true }; }
     const foto = String(d.foto), mini = String(d.mini || '');
     if (!/^data:image\/(jpeg|png|webp);base64,/.test(foto) || !/^data:image\//.test(mini)) return { ok: false, erro: 'Imagem inválida.' };

@@ -131,6 +131,10 @@
     epc: { tipo: 'EPC', titulo: 'EPC · empréstimo de equipamentos de proteção coletiva', item: 'EPC', itens: 'EPCs', perm: 'emprestarEPC', ex: 'EPC-001-P01' }
   };
   const abaEmp = () => ABA_EMP[UI.aba] ? UI.aba : 'ferramentas';
+  // FDS: ativas de um material, endereço público (QR da etiqueta) e materiais químicos sem FDS
+  const fdsDe = cod => C.fds.filter(f => f.cod === cod && f.ativo);
+  const urlFds = cod => C.fdsLink[cod] ? location.origin + '/fds/' + C.fdsLink[cod] : '';
+  const quimicosSemFds = () => C.mats.filter(m => m.ativo && m.fdsObrig && !fdsDe(m.cod).length);
   const abaDoTipo = t => Object.keys(ABA_EMP).find(a => ABA_EMP[a].tipo === t) || 'ferramentas';
   const tipoCod = cod => tipoFam((C.mapa[cod] || {}).fam);
   const abaDoCod = cod => abaDoTipo(tipoCod(cod));
@@ -310,7 +314,7 @@
     // listas sempre em ordem alfabética (o que é cadastrado depois entra no lugar certo)
     const ordTxt = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true, sensitivity: 'base' });
     MAPA_FAM = {}; (DB.familias || []).forEach(f => { MAPA_FAM[String(f['Família'] || '').trim().toLowerCase()] = String(f['Tipo'] || '').trim(); });
-    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']), tipo: tipoFam(f['Família']) })).sort((a, b) => ordTxt(a.nome, b.nome));
+    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']), tipo: tipoFam(f['Família']), chkPadrao: String(f['Checklist padrão'] || '').trim() })).sort((a, b) => ordTxt(a.nome, b.nome));
     const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) })).sort((a, b) => ordTxt(a.nome, b.nome));
     // centros de custo (antigos destinos): código fixo, nome atual
     const destinos = (DB.destinos || []).map(d => ({ cod: String(d['Código'] || d['Destino']), nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }))
@@ -325,6 +329,7 @@
       caPadrao: String(m['CA padrão'] || '').trim(), epi: ehEPI(m['Família']),
       uc: num(m['Último custo']), ucData: dataStr(m['Data do último custo']), ucOrigem: m['Origem do custo'] || '',
       ctl: ['Calibração', 'Inspeção', 'Teste'].includes(m['Controle periódico']) ? m['Controle periódico'] : '', per: num(m['Periodicidade (dias)']),
+      quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
@@ -340,7 +345,7 @@
       tipo: m['Tipo'], cod: String(m['Código']), desc: m['Material'], fam: m['Família'], q: num(m['Quantidade']), un: m['Unidade'],
       vu: num(m['Valor unitário']), vt: num(m['Valor total']), resp: m['Responsável'], pessoa: m['Entregue a / Devolvido por'],
       cc: String(m['Centro de custo'] || '').trim() || ((ccDe(m['Destino']) || {}).cod || ''),
-      dest: (mapaCC[String(m['Centro de custo'] || '').trim()] || {}).nome || m['Destino'] || '', nf: m['NF'], forn: m['Fornecedor'], req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
+      dest: (mapaCC[String(m['Centro de custo'] || '').trim()] || {}).nome || m['Destino'] || '', nf: m['NF'], forn: m['Fornecedor'], fds: String(m['FDS'] || '').trim(), req: m['Requisição / Pedido'], lote: m['Lote'], validade: dataStr(m['Validade']),
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
@@ -515,11 +520,21 @@
       u.diasInsp = u.proxInsp ? dias(hoje, u.proxInsp) : null;
       u.insp = !u.proxInsp ? 'sem' : u.proxInsp < hoje ? 'vencida' : u.diasInsp <= alertaInsp ? 'vence' : 'ok';
     });
+    // produtos químicos: FDS ativas e histórico, link público por material
+    const fds = (DB.fds || []).map(f => ({ id: f['ID'], cod: f['Código'], forn: String(f['Fornecedor'] || '').trim(), rev: f['Revisão'] || '', dataRev: dataStr(f['Data da revisão']), nome: f['Arquivo'] || '',
+      tipo: f['Tipo'] || '', tam: num(f['Tamanho']), ativo: sim(f['Ativo']), em: f['Enviado em'] || '', por: f['Enviado por'] || '', subEm: f['Substituída em'] || '', subPor: f['Substituída por'] || '' }));
+    const fdsLink = {}; (DB.fdsLinks || []).forEach(x => { if (x['Código'] && x['Token']) fdsLink[x['Código']] = x['Token']; });
+    // checklist digital do empréstimo
+    const chkModelos = (DB.checklistModelos || []).map(x => { let pg = []; try { pg = JSON.parse(x['Perguntas'] || '[]'); } catch (e) { pg = []; }
+      return { nome: String(x['Modelo'] || '').trim(), usarEm: x['Usar em'] || 'Entrega e devolução', obrig: sim(x['Obrigatório']), perguntas: pg, ativo: sim(x['Ativo']), em: x['Alterado em'] || '', por: x['Alterado por'] || '' }; })
+      .filter(x => x.nome).sort((a, b) => ordTxt(a.nome, b.nome));
+    const chkResp = (DB.checklistRespostas || []).map(x => { let r = []; try { r = JSON.parse(x['Respostas'] || '[]'); } catch (e) { r = []; }
+      return { id: x['ID'], em: x['Registrado em'], doc: x['Documento'], pat: String(x['Patrimônio'] || '').toUpperCase(), cod: x['Código'], momento: x['Momento'], modelo: x['Modelo'], resp: r, res: x['Resultado'], por: x['Registrado por'] }; });
     const frentes = (DB.frentes || []).map(f => ({ nome: String(f['Frente'] || '').trim(), desc: f['Descrição'] || '', ativo: sim(f['Ativo']) })).filter(f => f.nome).sort((a, b) => ordTxt(a.nome, b.nome));
     const inspecoes = (DB.inspecoes || []).map(i => ({ id: i['ID'], reg: i['Registrado em'], pat: String(i['Patrimônio'] || '').toUpperCase(), cod: i['Código'], tipo: i['Tipo'], data: dataStr(i['Data']), res: i['Resultado'],
       cert: i['Certificado'] || '', exec: i['Executante'] || '', prox: dataStr(i['Próxima']), obs: i['Observação'] || '', por: i['Registrado por'] || '' })).sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.id).localeCompare(String(a.id)));
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
-    C = { unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -945,6 +960,7 @@
       card(cas.length, casVenc ? 'vermelho' : 'amarelo', casVenc ? 'CA de EPI vencido' : 'CA de EPI vencendo', cas.slice(0, 2).map(c => 'CA ' + c.ca + ' · ' + fmtD(c.validade)).join(' · ') + (cas.length > 2 ? '…' : ''), verMod('cad_materiais') ? 'cadastros:cas' : '', 'Ver CAs') +
       card(trocas.length, 'azul', 'Troca de EPI prevista', 'próximos ' + C.alertaTroca + ' dias, pela durabilidade', 'painel:epi', 'Ver pessoas') +
       card(x.parados.length, 'azul', 'Itens parados', 'sem saída há ' + C.diasParado + '+ dias', 'estoque:Parado', 'Ver itens') +
+      (verMod('quimicos') || verMod('cad_materiais') ? card(quimicosSemFds().length, 'vermelho', 'Químicos sem FDS', 'FDS obrigatória e nenhuma cadastrada: ' + quimicosSemFds().slice(0, 3).map(m => m.cod).join(', ') + (quimicosSemFds().length > 3 ? '…' : ''), verMod('quimicos') ? 'quimicos' : '', 'Ver') : '') +
       (fam ? '' : (() => {
         // só os tipos de empréstimo que o perfil acessa (ferramentas, equipamentos de apoio, EPC)
         const dvi = devolverInsp().filter(e => verMod(abaDoCod(e.cod)));
@@ -1294,6 +1310,7 @@
       (semLocal ? '<input type="hidden" id="iLoc" value="-"><span id="iLocBox"></span>' :
       '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>') +
       (t === 'Entrada' || t === 'Saída' ? '<div class="campo oculto" id="iCaWrap"><label>CA (EPI)</label><span id="iCaBox"></span></div>' : '') +
+      (c === 'E01' || c === 'E02' ? '<div class="campo oculto" id="iFdsWrap"><label>FDS · fornecedor / fabricante</label><span id="iFdsBox"></span></div>' : '') +
       (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
       '<div class="campo"><label>Quantidade</label><div style="display:flex;gap:6px"><input type="number" id="iQ" min="0" step="any" style="flex:1;min-width:80px">' +
       (SIN_T[t] < 0 || transf ? '<button class="btn peq" type="button" id="iTudo" title="Usar todo o saldo do item neste local">Tudo</button>' : '') + '</div></div>' +
@@ -1334,9 +1351,18 @@
         (outros.length ? '<optgroup label="Outros tipos de EPI">' + outros.map(opt).join('') + '</optgroup>' : '') + '</select>' +
         '<span class="nota">Este material não tem CA no cadastro: pode sair sem CA ou com o CA escolhido.</span>';
     };
+    const atualizaFds = m => {
+      if (!$('#iFdsWrap')) return;
+      $('#iFdsWrap').classList.toggle('oculto', !(m && m.quimico));
+      if (!m || !m.quimico) { $('#iFdsBox').innerHTML = ''; return; }
+      const fs = fdsDe(m.cod);
+      $('#iFdsBox').innerHTML = fs.length ? '<select id="iFds"><option value="">' + (m.fdsObrig ? 'Escolha…' : 'Não informar') + '</option>' + fs.map(f => '<option>' + esc(f.forn) + '</option>').join('') + '</select>' +
+        '<span class="nota">De qual fornecedor / fabricante é o produto recebido</span>' :
+        '<span class="msg ' + (m.fdsObrig ? 'erro' : 'aviso') + '" style="box-shadow:none;display:block;margin:0">Sem FDS cadastrada' + (m.fdsObrig ? ': a entrada fica bloqueada. Cadastre em Segurança → Químicos e FDS.' : '.') + '</span>';
+    };
     const atualizaLocal = () => {
       const m = matDoTexto(iMat.value);
-      atualizaCA(m);
+      atualizaCA(m); atualizaFds(m);
       if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
       if (c === 'E04') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="HIGIENIZACAO">HIGIENIZACAO</option></select>';
@@ -1434,6 +1460,12 @@
       const c = it.ca && C.mapaCA[it.ca];
       if (t === 'Saída' && c && c.validade && c.validade < (L.data || C.hoje)) { toast('CA ' + it.ca + ' vencido em ' + fmtD(c.validade) + '. Não é permitido entregar EPI com CA vencido.', 'erro'); return; }
     }
+    if (m.quimico && (L.mov === 'E01' || L.mov === 'E02')) {
+      it.fds = $('#iFds') ? $('#iFds').value : '';
+      if (m.fdsObrig && !it.fds) { toast(fdsDe(m.cod).length ? 'Escolha de qual fornecedor / fabricante é a FDS do produto.' : m.cod + ' não tem FDS cadastrada (Segurança → Químicos e FDS).', 'erro'); return; }
+      if (!it.fds) delete it.fds;
+    }
+    if (m.quimico && L.mov === 'S01' && m.fdsObrig && !fdsDe(m.cod).length) { toast(m.cod + ' é produto químico sem FDS cadastrada: cadastre a FDS antes da saída (Segurança → Químicos e FDS).', 'erro'); return; }
     if (t === 'Entrada') {
       it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
@@ -1458,6 +1490,7 @@
     if ($('#iLoc') && $('#iLoc').tagName === 'SELECT') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>';
     if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
     if ($('#iCaWrap')) { $('#iCaWrap').classList.add('oculto'); $('#iCaBox').innerHTML = ''; }
+    if ($('#iFdsWrap')) { $('#iFdsWrap').classList.add('oculto'); $('#iFdsBox').innerHTML = ''; }
     if (!depoisDeAdicionar && $('#iDest')) { $('#iDest').value = ''; $('#iDest').dispatchEvent(new Event('change', { bubbles: true })); }
     if (!depoisDeAdicionar && $('#iPadrao')) $('#iPadrao').checked = false;
     $('#iMat').focus();
@@ -1827,6 +1860,16 @@
         '<div class="cp" style="grid-column:span 2"><span>Retirado por</span><b>' + (e ? esc(e.pessoa) : '&nbsp;') + '</b></div>' + campo('Matrícula', p.matricula || '') + campo('Função', p.funcao || '') + '</div></div>' +
       '<div class="bloco comp"><h3>COMPONENTES · marque ✓ na entrega e na devolução</h3>' + tabela +
         '<div class="res"><span><b>' + itens.length + '</b> itens · <b>' + qtd(totPecas) + '</b> peças</span>' + (ab.length ? '<span>Já faltando (não conta contra o colaborador): <b>' + esc(faltaTxt(pat)) + '</b></span>' : '') + '</div></div>' +
+      (() => {
+        // checklist digital: respostas da entrega deste empréstimo (e da devolução, se houver); sem resposta, caixas para marcar à mão
+        const mod = modeloChk(u.cod); if (!mod) return '';
+        const ent = e ? C.chkResp.find(x => x.pat === pat && x.doc === e.doc && x.momento === 'Entrega') : null;
+        const cel = a => a && a.r ? '<b>' + esc(a.r) + '</b>' + (a.obs ? ' <span style="color:#626261">' + esc(a.obs) + '</span>' : '') : '<span style="color:#8a96ad">☐ OK &nbsp; ☐ Não OK</span>';
+        return '<div class="bloco"><h3>CHECKLIST · ' + esc(mod.nome.toUpperCase()) + '</h3><table style="width:100%;border-collapse:collapse;font-size:8pt"><thead><tr style="background:#eef2fa;color:#0047bb">' +
+          '<th style="text-align:left;padding:1.2mm 2.5mm">Pergunta</th><th style="text-align:left;padding:1.2mm 2mm;width:32%">Entrega</th><th style="text-align:left;padding:1.2mm 2mm;width:32%">Devolução</th></tr></thead><tbody>' +
+          mod.perguntas.map((q, i) => '<tr style="border-top:.2mm solid #dfe4ee"><td style="padding:1.2mm 2.5mm">' + esc(q.t) + '</td><td style="padding:1.2mm 2mm">' + (q.tipo === 'foto' ? (ent ? '📷 no sistema' : '') : cel(ent && ent.resp[i])) +
+            '</td><td style="padding:1.2mm 2mm">' + (q.tipo === 'foto' ? '' : cel(null)) + '</td></tr>').join('') + '</tbody></table></div>';
+      })() +
       '<div class="bloco"><h3>OBSERVAÇÕES (avarias, peças faltando, condição na devolução)</h3><div class="obs"><div class="l"></div><div class="l"></div><div class="l"></div></div></div>' +
       '<div class="bloco"><h3>ASSINATURAS</h3><p class="decl">Declaro que recebi a ferramenta acima, conferida peça por peça conforme marcado, e me responsabilizo pela guarda, uso adequado e devolução completa ao almoxarifado. Peças faltantes na devolução serão registradas em meu nome.</p>' +
         assin('ENTREGA', 'Entregue por (almoxarifado)', 'Recebido por (colaborador)') + assin('DEVOLUÇÃO', 'Devolvido por (colaborador)', 'Recebido e conferido por (almoxarifado)') + '</div>' +
@@ -1944,7 +1987,7 @@
         '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '') + (faltasAb(u.pat).length ? ' · INCOMPLETO (falta: ' + faltaTxt(u.pat) + ')' : '') + (inspBloq(u) ? ' · BLOQUEADA: ' + u.ctl.toUpperCase() + (u.insp === 'sem' ? ' NÃO REGISTRADA' : ' VENCIDA') : '')) + '</option>').join('') + '</datalist>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>' + esc(A.item.charAt(0).toUpperCase() + A.item.slice(1)) + ' (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: ' + A.ex + ')"></div>' +
         '<button class="btn" type="button" id="nAdd">Adicionar</button><button class="btn" type="button" id="nLimpa" title="Apaga o que foi digitado nesta linha">Limpar linha</button></div>' +
-        '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td style="width:52px">' + thumb(u.cod, p) + '</td><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + (faltasAb(p).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">sai sem: ' + esc(faltaTxt(p)) + '</span>' : '') + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
+        '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td style="width:52px">' + thumb(u.cod, p) + '</td><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + (faltasAb(p).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">sai sem: ' + esc(faltaTxt(p)) + '</span>' : '') + (N.chk && N.chk[p] ? '<br><span class="selo ' + (N.chk[p].nok ? 'repor' : 'ok') + '">Checklist ' + (N.chk[p].nok ? 'com Não OK' : 'OK') + '</span>' : '') + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum item adicionado.</div>') + '</div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
     } else if (F.vista === 'inspecoes') {
       const fi = F.fltInsp || 'pend', b = norm(F.buscaIn);
@@ -1992,7 +2035,7 @@
           (faltasAb(r.pat).length ? '<br><span class="selo repor">Incompleto</span><br><span class="nota">falta: ' + esc(faltaTxt(r.pat)) + '</span>' : '') },
         { t: 'Calibração / inspeção', k: r => r.insp ? ({ sem: 0, vencida: 1, vence: 2, ok: 3 }[r.insp] + (r.proxInsp || '')) : '9', h: r => seloInsp(r) + (r.insp && r.insp !== 'sem' ? '<br><span class="nota">' + esc(r.ctl + (r.cert ? ' · cert. ' + r.cert : '')) + '</span>' : '') },
         { t: 'Onde está', k: r => r.com || r.local, h: r => r.com ? esc(r.com) + '<br><span class="nota">' + esc(r.doc) + ' · até ' + fmtD(r.prevista) + '</span>' : esc(r.local) },
-        { t: '', h: r => (ed && r.ctl && r.sit !== 'Baixada' ? '<button class="btn peq" type="button" data-insp="' + esc(r.pat) + '">Registrar ' + esc(r.ctl.toLowerCase()) + '</button> ' : '') + (r.ctl && C.inspecoes.some(i => i.pat === r.pat) ? '<button class="btn peq" type="button" data-hinsp="' + esc(r.pat) + '">Histórico</button> ' : '') + (ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
+        { t: '', h: r => (ed && r.ctl && r.sit !== 'Baixada' ? '<button class="btn peq" type="button" data-insp="' + esc(r.pat) + '">Registrar ' + esc(r.ctl.toLowerCase()) + '</button> ' : '') + (r.ctl && C.inspecoes.some(i => i.pat === r.pat) ? '<button class="btn peq" type="button" data-hinsp="' + esc(r.pat) + '">Histórico</button> ' : '') + (C.chkResp.some(x => x.pat === r.pat) ? '<button class="btn peq" type="button" data-hchk="' + esc(r.pat) + '">Checklists</button> ' : '') + (ed && r.sit !== 'Baixada' ? (r.sit === 'Em manutenção' ? '<button class="btn peq prim" type="button" data-lib="' + esc(r.pat) + '">Liberar</button> ' : '') +
           (r.sit === 'Disponível' ? '<button class="btn peq" type="button" data-man="' + esc(r.pat) + '">Manutenção</button> <button class="btn peq perigo" type="button" data-bxu="' + esc(r.pat) + '">Baixar</button> ' : '') +
           '<button class="btn peq" type="button" data-edu="' + esc(r.pat) + '">Editar</button>' : '') +
           ' <button class="btn peq" type="button" data-pc="' + esc(r.pat) + '">' + (compConj(r.cod).length || faltasAb(r.pat).length ? 'Peças / checklist' : 'Checklist') + '</button>' }
@@ -2055,7 +2098,8 @@
   }
   function ligarNovoEmprestimo() {
     if (!$('#nGravar')) return;
-    const N = UI.ferr.novo;
+    const N = UI.ferr.novo, A = ABA_EMP[abaEmp()], doTipo = cod => tipoCod(cod) === A.tipo;
+    N.chk = N.chk || {};
     $('#nPessoa').onchange = () => { guardaNovo(); renderFerramentas(); };
     $$('[data-para]').forEach(b => b.onclick = () => { guardaNovo(); N.para = b.dataset.para; renderFerramentas(); });
     $('#nData').onchange = () => { $('#nPrev').min = $('#nData').value; if ($('#nPrev').value < $('#nData').value) $('#nPrev').value = $('#nData').value; };
@@ -2065,12 +2109,17 @@
       if (!u || !doTipo(u.cod)) { toast('Escolha ' + (A.tipo === 'EPC' ? 'um EPC' : A.tipo === 'Ferramenta' ? 'uma ferramenta' : 'um equipamento') + ' da lista (patrimônio).', 'erro'); return; }
       if (u.sit !== 'Disponível') { toast(p + ' está ' + u.sit.toLowerCase() + '.', 'erro'); return; }
       if (inspBloq(u)) { toast(p + ' bloqueada: ' + u.ctl.toLowerCase() + (u.insp === 'sem' ? ' não registrada' : ' vencida desde ' + fmtD(u.proxInsp)) + '. Registre a ' + u.ctl.toLowerCase() + ' antes de emprestar.', 'erro'); return; }
-      guardaNovo(); N.itens.push(p); renderFerramentas(); $('#nUn').focus();
-      if (faltasAb(p).length) toast(p + ' está incompleto (falta: ' + faltaTxt(p) + '). Vai registrado assim no empréstimo.', 'aviso');
+      guardaNovo();
+      const incluir = () => { N.itens.push(p); renderFerramentas(); $('#nUn').focus();
+        if (faltasAb(p).length) toast(p + ' está incompleto (falta: ' + faltaTxt(p) + '). Vai registrado assim no empréstimo.', 'aviso'); };
+      // checklist digital de entrega: responde antes de entrar na lista
+      const mod = modeloChk(u.cod);
+      if (mod && mod.usarEm !== 'Só devolução') formChecklist(u, mod, 'Entrega', null, r => { if (r) N.chk[p] = r; else delete N.chk[p]; incluir(); });
+      else incluir();
     };
     $('#nAdd').onclick = add; $('#nUn').onkeydown = e => { if (e.key === 'Enter') add(); };
     $('#nLimpa').onclick = () => { $('#nUn').value = ''; $('#nUn').focus(); };
-    $$('[data-nrm]').forEach(b => b.onclick = () => { guardaNovo(); N.itens.splice(+b.dataset.nrm, 1); renderFerramentas(); });
+    $$('[data-nrm]').forEach(b => b.onclick = () => { guardaNovo(); delete N.chk[N.itens[+b.dataset.nrm]]; N.itens.splice(+b.dataset.nrm, 1); renderFerramentas(); });
     $('#nLimpar').onclick = () => { UI.ferr.novo = { itens: [] }; renderFerramentas(); };
     $('#nGravar').onclick = async e => {
       guardaNovo();
@@ -2080,6 +2129,10 @@
       const inc = N.itens.filter(p => faltasAb(p).length).map(p => p + ' sem ' + faltaTxt(p));
       const dados = { mov: 'F01', tipo: 'Empréstimo', data: N.data, pessoa: N.pessoa, frente: paraEq ? N.frente : '', destino: N.dest || '', prevista: N.prev, observacao: [N.obs || '', inc.length ? 'Saiu incompleto: ' + inc.join('; ') : ''].filter(Boolean).join(' · '),
         itens: N.itens.map(p => ({ codigo: C.mapaUn[p].cod, patrimonio: p, quantidade: 1, local: C.mapaUn[p].local })) };
+      const semChk = N.itens.filter(p => { const m = modeloChk(C.mapaUn[p].cod); return m && m.obrig && m.usarEm !== 'Só devolução' && !N.chk[p]; });
+      if (semChk.length) { toast('Responda o checklist de entrega de ' + semChk.join(', ') + ' (remova e adicione de novo).', 'erro'); return; }
+      const chkEnv = {}; N.itens.forEach(p => { if (N.chk[p]) chkEnv[p] = { respostas: N.chk[p].respostas }; });
+      if (Object.keys(chkEnv).length) dados.checklists = chkEnv;
       const atr = atrasosDe(N.pessoa);
       if (atr.length && bloqueioAtraso()) {
         if (!pode('liberarAtraso')) { toast(N.pessoa + ' está com devolução atrasada. Novo empréstimo bloqueado até devolver (ou liberação do administrador).', 'erro'); return; }
@@ -2099,9 +2152,181 @@
         dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
       }
       const r = await gravar('movimentar', dados, e.target, r => 'Empréstimo ' + r.documento + ' registrado: ' + dados.itens.map(i => i.patrimonio).join(', ') + '.');
+      if (r) await enviarFotosChk(r, N.chk);
       if (r) { UI.ferr.novo = { itens: [], data: N.data, para: N.para }; UI.ferr.vista = 'abertos'; if (ABA_EMP[UI.aba]) renderFerramentas(); }
     };
   }
+  // ------------------------------------------------------------------ CHECKLIST DIGITAL DO EMPRÉSTIMO
+  const CHK_TIPOS = { ok: 'OK / Não OK', okna: 'OK / Não OK / N.A.', foto: 'Foto' };
+  const CHK_SE = { bloqueia: 'Bloqueia a entrega', obs: 'Exige observação', registra: 'Só registra' };
+  const chkLigado = () => sim(C.cfg['Checklist digital no empréstimo'] == null || C.cfg['Checklist digital no empréstimo'] === '' ? 'Sim' : C.cfg['Checklist digital no empréstimo']);
+  /** modelo que vale para o material: o do material, senão o padrão da família ("Não usa" desliga) */
+  function modeloChk(cod) {
+    if (!chkLigado()) return null;
+    const m = C.mapa[cod]; if (!m) return null;
+    let nome = m.chk;
+    if (nome === 'Não usa') return null;
+    if (!nome) nome = (C.familias.find(f => f.nome === m.fam) || {}).chkPadrao || '';
+    const mod = nome && C.chkModelos.find(x => x.nome === nome && x.ativo);
+    return mod && mod.perguntas.length ? mod : null;
+  }
+  /** formulário do checklist (entrega ou devolução); ent = respostas da entrega, para comparar na devolução */
+  function htmlChecklist(mod, momento, ent, st) {
+    return '<div class="chk-dig"><h4>Checklist de ' + momento.toLowerCase() + ' · ' + esc(mod.nome) + (mod.obrig ? '' : ' <span class="nota">(opcional)</span>') + '</h4><table><thead><tr><th>Pergunta</th>' +
+      (ent ? '<th>Entrega</th>' : '') + '<th>' + momento + '</th></tr></thead><tbody>' +
+      mod.perguntas.map((q, i) => {
+        const a = st.r[i] || {}, e = ent && ent.resp[i];
+        const ops = q.tipo === 'okna' ? ['OK', 'Não OK', 'N.A.'] : ['OK', 'Não OK'];
+        const resp = q.tipo === 'foto' ? '<button class="btn peq" type="button" data-ckfoto="' + i + '">' + (st.fotos[i] ? '📷 Trocar foto' : '📷 Tirar foto') + '</button>' + (st.fotos[i] ? ' <img src="' + st.fotos[i].mini + '" alt="" style="height:34px;vertical-align:middle">' : '') :
+          '<div class="seg-op ck">' + ops.map(o => '<button type="button" data-ck="' + i + '" data-v="' + o + '" class="' + (a.r === o ? 'on ' + (o === 'OK' ? 'v-ok' : o === 'Não OK' ? 'v-nok' : 'v-na') : '') + '">' + o + '</button>').join('') + '</div>' +
+          (a.r === 'Não OK' && q.se !== 'bloqueia' || (a.r === 'Não OK' && momento === 'Devolução') ? '<input type="text" data-ckobs="' + i + '" value="' + esc(a.obs || '') + '" placeholder="Observação' + (q.se === 'obs' ? ' (obrigatória)' : '') + '" style="margin-top:4px;width:100%">' : '') +
+          (a.r === 'Não OK' && q.se === 'bloqueia' && momento === 'Entrega' ? '<span class="nota" style="color:var(--red)">Bloqueia a entrega</span>' : '');
+        const piorou = ent && e && e.r === 'OK' && a.r === 'Não OK';
+        return '<tr' + (piorou ? ' class="ck-piorou"' : '') + '><td>' + esc(q.t) + (piorou ? '<br><span class="selo zerado">Piorou desde a entrega</span>' : '') + '</td>' +
+          (ent ? '<td>' + (e ? (e.r === 'Foto' ? '📷' : '<span class="ck-v ' + (e.r === 'OK' ? 'v-ok' : e.r === 'Não OK' ? 'v-nok' : 'v-na') + '">' + esc(e.r || '—') + '</span>') + (e.obs ? '<br><span class="nota">' + esc(e.obs) + '</span>' : '') : '—') + '</td>' : '') +
+          '<td>' + resp + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function ligarChecklist(box, mod, momento, ent, st, aoMudar) {
+    const redes = () => { box.innerHTML = htmlChecklist(mod, momento, ent, st); ligarChecklist(box, mod, momento, ent, st, aoMudar); if (aoMudar) aoMudar(); };
+    $$('[data-ck]', box).forEach(b => b.onclick = () => { const i = +b.dataset.ck; st.r[i] = Object.assign({}, st.r[i], { r: b.dataset.v }); redes(); });
+    $$('[data-ckobs]', box).forEach(x => x.oninput = () => { const i = +x.dataset.ckobs; st.r[i] = Object.assign({}, st.r[i], { obs: x.value }); });
+    $$('[data-ckfoto]', box).forEach(b => b.onclick = async () => { const f = await escolherFoto(); if (!f) return; const i = +b.dataset.ckfoto; st.fotos[i] = f; st.r[i] = { r: 'Foto' }; redes(); });
+  }
+  /** confere e monta as respostas; null = falta algo (já avisou) */
+  function coletarChecklist(mod, momento, st, pat) {
+    const out = []; let nok = false;
+    for (let i = 0; i < mod.perguntas.length; i++) {
+      const q = mod.perguntas[i], a = st.r[i] || {};
+      if (q.tipo === 'foto') { out.push({ r: st.fotos[i] ? 'Foto' : '' }); continue; }
+      if (!a.r) { toast(pat + ': responda "' + q.t + '".', 'erro'); return null; }
+      if (a.r === 'Não OK') {
+        nok = true;
+        if (momento === 'Entrega' && q.se === 'bloqueia') { toast(pat + ': "' + q.t + '" está Não OK — o item não pode ser entregue.', 'erro'); return null; }
+        if (q.se === 'obs' && !String(a.obs || '').trim()) { toast(pat + ': explique o Não OK em "' + q.t + '".', 'erro'); return null; }
+      }
+      out.push({ r: a.r, obs: String(a.obs || '').trim() });
+    }
+    return { respostas: out, fotos: st.fotos, nok };
+  }
+  /** checklist de entrega em janela: devolve as respostas (ou null se pulou um opcional) */
+  function formChecklist(u, mod, momento, ent, pronto) {
+    const st = { r: [], fotos: {} };
+    abrirModal('Checklist de ' + momento.toLowerCase() + ' · ' + u.pat, '<p><strong>' + esc(u.pat) + '</strong> ' + esc(u.desc) + '</p><div id="ckBox"></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="ckCanc">Cancelar</button>' + (mod.obrig ? '' : '<button class="btn" type="button" id="ckPular">Pular (opcional)</button>') +
+      '<button class="btn prim" type="button" id="ckOk">Confirmar e incluir</button></div>');
+    const box = $('#ckBox'); box.innerHTML = htmlChecklist(mod, momento, ent, st); ligarChecklist(box, mod, momento, ent, st);
+    $('#ckCanc').onclick = fecharModal;
+    if ($('#ckPular')) $('#ckPular').onclick = () => { fecharModal(); pronto(null); };
+    $('#ckOk').onclick = () => { const r = coletarChecklist(mod, momento, st, u.pat); if (!r) return; fecharModal(); pronto(r); };
+  }
+  /** fotos das respostas: depois de gravar, cada uma com a chave C:<id do checklist>-<pergunta> */
+  async function enviarFotosChk(r, porPat) {
+    const lista = (r && r.checklists) || [];
+    let falhou = 0;
+    for (const x of lista) {
+      const st = porPat[x.patrimonio]; if (!st || !st.fotos) continue;
+      for (const i of Object.keys(st.fotos)) {
+        const f = st.fotos[i]; const rf = await enviar('conjSalvarFoto', { chave: 'C:' + x.id + '-' + i, foto: f.foto, mini: f.mini });
+        if (!rf.ok) falhou++;
+      }
+    }
+    if (falhou) toast(falhou + ' foto(s) do checklist não foram salvas.', 'erro'); else if (lista.length) await carregarConj();
+  }
+  const chkUltima = (pat, momento) => C.chkResp.filter(x => x.pat === pat && (!momento || x.momento === momento)).sort((a, b) => String(b.id).localeCompare(String(a.id)))[0] || null;
+  function historicoChecklist(pat) {
+    const u = C.mapaUn[pat], L = C.chkResp.filter(x => x.pat === pat).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    abrirModal('Checklists · ' + pat, '<p><strong>' + esc(pat) + '</strong> ' + esc(u ? u.desc : '') + '</p>' + (L.length ? L.map(x =>
+      '<div class="painel" style="padding:10px 12px;margin-bottom:8px"><strong>' + esc(x.momento) + '</strong> · ' + esc(x.doc) + ' · ' + esc(String(x.em).slice(0, 16).replace('T', ' ').split(' ')[0].split('-').reverse().join('/')) + ' · ' + esc(x.por) +
+      ' · <span class="selo ' + (x.res === 'OK' ? 'ok' : 'repor') + '">' + esc(x.res) + '</span> <span class="nota">' + esc(x.modelo) + '</span><ul style="margin:6px 0 0;padding-left:18px">' +
+      x.resp.map((a, i) => '<li>' + esc(a.p) + ': <strong>' + esc(a.r || '—') + '</strong>' + (a.obs ? ' <span class="nota">' + esc(a.obs) + '</span>' : '') +
+        (CONJ.fotos['C:' + x.id + '-' + i] ? ' <button class="btn peq" type="button" data-ckvf="' + esc('C:' + x.id + '-' + i) + '">Ver foto</button>' : '') + '</li>').join('') + '</ul></div>').join('') : '<div class="vazio">Nenhum checklist respondido.</div>'));
+    $$('[data-ckvf]').forEach(b => b.onclick = () => verFoto(b.dataset.ckvf, 'Checklist · ' + pat));
+  }
+
+  // ------------------------------------------------------------------ QUÍMICOS E FDS (Segurança)
+  function renderQuimicos() {
+    const el = $('#aba-quimicos'), Q = UI.quim = UI.quim || { busca: '', sit: '' }, ed = pode('quimicos');
+    // fornecedores conhecidos (entradas e FDS): sugestão ao cadastrar, para o nome bater com o da entrada
+    const forns = [...new Set(C.movs.map(m => String(m.forn || '').trim()).concat(C.fds.map(f => f.forn)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const qs = C.mats.filter(m => m.quimico);
+    const situ = m => { const n = fdsDe(m.cod).length; return !n ? (m.fdsObrig ? 'falta' : 'sem') : 'ok'; };
+    const b = norm(Q.busca);
+    const lista = qs.filter(m => (!Q.sit || situ(m) === Q.sit) && (!b || norm([m.cod, m.desc, m.fam].concat(fdsDe(m.cod).map(f => f.forn)).join(' ')).includes(b)));
+    const recebidos = cod => [...new Set(C.movs.filter(x => x.cod === cod && x.tipo === 'Entrada' && x.fds).map(x => x.fds))];
+    el.innerHTML = '<h2 class="secao">Químicos e FDS</h2>' +
+      '<div class="kpis">' + kpi('Produtos químicos', String(qs.length), 'materiais marcados') + kpi('Com FDS', String(qs.filter(m => situ(m) === 'ok').length), 'pelo menos uma ativa') +
+      kpi('Sem FDS (obrigatória)', String(qs.filter(m => situ(m) === 'falta').length), 'entrada e saída bloqueadas', qs.some(m => situ(m) === 'falta') ? 'alerta' : '') + '</div>' +
+      '<p class="nota">Cada fornecedor / fabricante tem a sua FDS (PDF ou foto, até 10 MB). A etiqueta do material traz um 2º QR que abre a lista das FDS no celular, sem login. ' +
+      'Com FDS obrigatória, a entrada (E01/E02) exige escolher de qual fornecedor é a FDS e a saída (S01) fica bloqueada enquanto não houver nenhuma.</p>' +
+      (ed ? '<div class="painel"><div class="itens-add2"><div class="campo mat"><label>Marcar material como produto químico</label><input type="text" id="qMat" list="dlQMat" placeholder="Digite código ou descrição">' +
+        '<datalist id="dlQMat">' + C.mats.filter(m => m.ativo && !m.quimico).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '"></option>').join('') + '</datalist></div>' +
+        '<label class="check" style="min-height:auto"><input type="checkbox" id="qObr" checked> FDS obrigatória</label><button class="btn prim" type="button" id="qAdd">Marcar</button></div></div>' : '') +
+      '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="qBusca" value="' + esc(Q.busca) + '" placeholder="Código, produto, fornecedor…"></div>' +
+      '<div class="campo"><label>Situação</label><select id="qSit">' + [['', 'Todos'], ['falta', 'Sem FDS (obrigatória)'], ['sem', 'Sem FDS (não obrigatória)'], ['ok', 'Com FDS']].map(x => '<option value="' + x[0] + '"' + (x[0] === Q.sit ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div></div>' +
+      (lista.length ? lista.map(m => {
+        const fs = fdsDe(m.cod), hist = C.fds.filter(f => f.cod === m.cod && !f.ativo), rec = recebidos(m.cod);
+        const semFdsRec = rec.filter(r => !fs.some(f => f.forn.toLowerCase() === r.toLowerCase()));
+        return '<div class="painel quim"><div class="linha-acoes" style="margin:0"><div><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + ' <span class="nota">· ' + esc(m.fam) + '</span><br>' +
+          (situ(m) === 'falta' ? '<span class="selo zerado">Sem FDS · obrigatória</span>' : situ(m) === 'sem' ? '<span class="selo repor">Sem FDS</span>' : '<span class="selo ok">' + fs.length + ' FDS ativa(s)</span>') +
+          (m.fdsObrig ? ' <span class="nota">FDS obrigatória</span>' : ' <span class="nota">FDS não obrigatória</span>') +
+          (semFdsRec.length ? ' <span class="selo repor">Recebido de ' + esc(semFdsRec.join(', ')) + ' sem FDS ativa</span>' : '') + '</div>' +
+          '<div>' + (urlFds(m.cod) ? '<a class="btn peq" href="' + esc(urlFds(m.cod)) + '" target="_blank" rel="noopener">Página do QR</a> ' : '') +
+          '<button class="btn peq" type="button" data-qetq="' + esc(m.cod) + '">Etiqueta</button> ' +
+          (ed ? '<button class="btn peq" type="button" data-qobr="' + esc(m.cod) + '">' + (m.fdsObrig ? 'Tornar não obrigatória' : 'Tornar obrigatória') + '</button> <button class="btn peq perigo" type="button" data-qdes="' + esc(m.cod) + '">Desmarcar químico</button>' : '') + '</div></div>' +
+          '<div class="tab-wrap" style="margin-top:8px"><table><thead><tr><th>Fornecedor / fabricante</th><th>Revisão</th><th>Arquivo</th><th>Enviada</th><th></th></tr></thead><tbody>' +
+          (fs.length ? fs.map(f => '<tr><td><strong>' + esc(f.forn) + '</strong></td><td>' + esc([f.rev, f.dataRev && fmtD(f.dataRev)].filter(Boolean).join(' · ') || '—') + '</td><td>' + esc(f.nome) + ' <span class="nota">(' + (f.tam > 1048576 ? (f.tam / 1048576).toFixed(1) + ' MB' : Math.ceil(f.tam / 1024) + ' KB') + ')</span></td>' +
+            '<td>' + esc(String(f.em).slice(0, 10).split('-').reverse().join('/')) + ' <span class="nota">' + esc(f.por) + '</span></td><td>' +
+            (urlFds(m.cod) ? '<a class="btn peq" href="' + esc(urlFds(m.cod) + '/' + f.id) + '" target="_blank" rel="noopener">Ver</a> ' : '') +
+            (ed ? '<button class="btn peq" type="button" data-qnova="' + esc(m.cod) + '" data-qforn="' + esc(f.forn) + '">Substituir</button> <button class="btn peq perigo" type="button" data-qret="' + esc(f.id) + '">Retirar</button>' : '') + '</td></tr>').join('') :
+            '<tr><td colspan="5" class="nota">Nenhuma FDS ativa.</td></tr>') + '</tbody></table></div>' +
+          (ed ? '<button class="btn peq prim" type="button" data-qnova="' + esc(m.cod) + '" style="margin-top:8px">+ FDS de ' + (fs.length ? 'outro ' : '') + 'fornecedor</button>' : '') +
+          (hist.length ? '<details style="margin-top:8px"><summary class="nota" style="cursor:pointer">Histórico (' + hist.length + ' FDS substituída(s) ou retirada(s))</summary><ul class="nota">' +
+            hist.map(f => '<li>' + esc(f.forn + ' · ' + (f.rev || 's/ rev.') + ' · ' + f.nome + ' · ' + String(f.subEm).slice(0, 10).split('-').reverse().join('/') + ' (' + (/^FDS-/.test(f.subPor) ? 'substituída por ' : '') + f.subPor + ')') +
+              (urlFds(m.cod) ? ' <a href="' + esc(urlFds(m.cod) + '/' + f.id) + '" target="_blank" rel="noopener">ver</a>' : '') + '</li>').join('') + '</ul></details>' : '') + '</div>';
+      }).join('') : '<div class="vazio">' + (qs.length ? 'Nenhum produto químico neste filtro.' : 'Nenhum material marcado como produto químico.') + '</div>') +
+      '<datalist id="dlForn">' + forns.map(f => '<option value="' + esc(f) + '"></option>').join('') + '</datalist>';
+    if (!ed) somenteLeitura(el, 'Químicos e FDS');
+    const bq = $('#qBusca'); bq.oninput = () => { Q.busca = bq.value; const pos = bq.selectionStart; renderQuimicos(); const nb = $('#qBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
+    $('#qSit').onchange = e => { Q.sit = e.target.value; renderQuimicos(); };
+    const marcar = async (cod, quimico, obrig, bt) => { const r = await gravar('salvarQuimico', { codigo: cod, quimico, obrigatoria: obrig }, bt, cod + (quimico ? ' marcado como produto químico.' : ' deixou de ser produto químico.')); if (r && UI.aba === 'quimicos') renderQuimicos(); };
+    if ($('#qAdd')) $('#qAdd').onclick = ev => { const m = matDoTexto($('#qMat').value); if (!m) { toast('Escolha um material da lista.', 'erro'); return; } marcar(m.cod, true, $('#qObr').checked, ev.target); };
+    $$('[data-qobr]').forEach(bt => bt.onclick = ev => { const m = C.mapa[bt.dataset.qobr]; marcar(m.cod, true, !m.fdsObrig, ev.target); });
+    $$('[data-qdes]').forEach(bt => bt.onclick = ev => { if (confirmar('Desmarcar ' + bt.dataset.qdes + ' como produto químico? As FDS cadastradas continuam guardadas.')) marcar(bt.dataset.qdes, false, false, ev.target); });
+    $$('[data-qetq]').forEach(bt => bt.onclick = () => { const m = C.mapa[bt.dataset.qetq]; abrirEtiquetasMaterial(linhasEtiqueta(m), 'Etiqueta · ' + m.cod); });
+    $$('[data-qret]').forEach(bt => bt.onclick = async ev => {
+      if (!confirmar('Retirar a FDS ' + bt.dataset.qret + '? Ela sai da página do QR e fica no histórico.')) return;
+      const r = await enviar('fdsInativar', { id: bt.dataset.qret }); if (!r.ok) { toast(r.erro || 'Não foi possível retirar.', 'erro'); return; }
+      toast('FDS retirada.'); await recarregar();
+    });
+    $$('[data-qnova]').forEach(bt => bt.onclick = () => novaFds(bt.dataset.qnova, bt.dataset.qforn || ''));
+  }
+  function novaFds(cod, forn) {
+    const m = C.mapa[cod];
+    abrirModal((forn ? 'Substituir FDS · ' : 'Nova FDS · ') + cod, '<p><strong>' + esc(cod) + '</strong> ' + esc(m.desc) + '</p>' +
+      '<div class="form-grade"><div class="campo largo"><label>Fornecedor / fabricante <span class="obr">*</span></label><input type="text" id="fdForn" list="dlForn" value="' + esc(forn) + '"' + (forn ? ' readonly' : '') + ' placeholder="Como aparece na FDS (fabricante)"></div>' +
+      '<div class="campo"><label>Revisão</label><input type="text" id="fdRev" placeholder="Ex.: 04"></div>' +
+      '<div class="campo"><label>Data da revisão</label><input type="date" id="fdData" max="' + C.hoje + '"></div>' +
+      '<div class="campo largo"><label>Arquivo (PDF ou foto) <span class="obr">*</span></label><input type="file" id="fdArq" accept="application/pdf,image/jpeg,image/png,image/webp"></div></div>' +
+      (forn ? '<p class="nota">A FDS atual de ' + esc(forn) + ' vai para o histórico.</p>' : '<p class="nota">Já existe FDS deste fornecedor? Ela é substituída e vai para o histórico.</p>') +
+      '<div class="rodape-form"><button class="btn" type="button" id="fdCanc">Cancelar</button><button class="btn prim" type="button" id="fdOk">Enviar FDS</button></div>');
+    $('#fdCanc').onclick = fecharModal;
+    $('#fdOk').onclick = async ev => {
+      const f = $('#fdArq').files[0], fo = $('#fdForn').value.trim();
+      if (!fo) { toast('Informe o fornecedor / fabricante.', 'erro'); return; }
+      if (!f) { toast('Escolha o arquivo da FDS.', 'erro'); return; }
+      if (f.size > 10 * 1024 * 1024) { toast('Arquivo grande demais (máximo 10 MB).', 'erro'); return; }
+      if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(f.type)) { toast('A FDS deve ser PDF ou foto (JPG, PNG).', 'erro'); return; }
+      const bt = ev.target; bt.disabled = true; const txt0 = bt.textContent; bt.textContent = 'Enviando…';
+      try {
+        const dados = await new Promise((ok, erro) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = erro; rd.readAsDataURL(f); });
+        const r = await enviar('fdsEnviar', { codigo: cod, fornecedor: fo, revisao: $('#fdRev').value.trim(), data: $('#fdData').value, nome: f.name, tipo: f.type, dados });
+        if (!r.ok) { toast(r.erro || 'Não foi possível enviar.', 'erro'); return; }
+        toast('FDS de ' + fo + ' cadastrada (' + r.id + ').'); fecharModal(); await recarregar();
+      } finally { bt.disabled = false; bt.textContent = txt0; }
+    };
+  }
+
   // ---- calibração / inspeção / teste periódico de uma unidade
   function registrarInspecao(pat) {
     const u = C.mapaUn[pat], m = C.mapa[u.cod] || {}; if (!u || !u.ctl) return;
@@ -2147,6 +2372,7 @@
     const achar = p => C.mapaUn[p];
     $$('[data-insp]').forEach(b => b.onclick = () => registrarInspecao(b.dataset.insp));
     $$('[data-hinsp]').forEach(b => b.onclick = () => historicoInspecao(b.dataset.hinsp));
+    $$('[data-hchk]').forEach(b => b.onclick = () => historicoChecklist(b.dataset.hchk));
     if ($('#uGerar')) $('#uGerar').onclick = async e => {
       const d = { codigo: $('#uMat').value, quantidade: num($('#uQ').value), local: $('#uLoc').value, modelo: $('#uMod').value.trim(), serie: $('#uSer').value.trim(),
         observacao: $('#uObs').value.trim(), darEntrada: $('#uEnt').checked, valorUnitario: num($('#uVu').value) };
@@ -2222,22 +2448,37 @@
     $$('[data-dev]', el).forEach(bt => bt.onclick = () => {
       const e = achar(bt.dataset.dev);
       const chk = checklistDev(e);
+      const modD = e.pat ? modeloChk(e.cod) : null, stD = { r: [], fotos: {} };
+      const entD = modD ? C.chkResp.filter(x => x.pat === e.pat && x.doc === e.doc && x.momento === 'Entrega')[0] || null : null;
       abrirModal('Devolução · ' + (e.pat || e.cod), '<p><strong>' + esc((e.pat || e.cod) + ' ' + e.desc) + '</strong> com ' + esc(e.pessoa) + ' · ' + esc(e.doc) + '</p>' +
         '<div class="form-grade"><div class="campo"><label>Data</label><input type="date" id="dvData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
         '<div class="campo"><label>Volta para o local</label>' + selLocal('dvLoc', e.loc, { soAtivos: true }) + '</div>' +
         '<div class="campo"><label>Condição</label><select id="dvCond">' + COND_RETORNO.map(x => '<option>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="dvObs"></div></div>' +
-        '<p class="nota">Avariada ou precisando de manutenção: a unidade fica <strong>Em manutenção</strong> e só volta a ser emprestada depois de liberada (aba Unidades).</p>' + chk.html +
-        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução (F02)</button></div>', chk.html ? '' : 'peq');
+        '<p class="nota">Avariada ou precisando de manutenção: a unidade fica <strong>Em manutenção</strong> e só volta a ser emprestada depois de liberada (aba Unidades).</p>' + (modD ? '<div id="dvChk"></div><p class="nota" id="dvSug"></p>' : '') + chk.html +
+        '<div class="rodape-form"><button class="btn" type="button" id="dvCanc">Cancelar</button><button class="btn prim" type="button" id="dvOk">Registrar devolução (F02)</button></div>', chk.html || modD ? '' : 'peq');
       ligarFotos($('#modal'));
+      if (modD) {
+        // devolução com checklist: "Não OK" sugere manutenção (quem recebe confirma a condição)
+        const sug = () => { const nok = Object.values(stD.r).some(a => a && a.r === 'Não OK');
+          if (nok && $('#dvCond').value === 'Em bom estado') { $('#dvCond').value = 'Precisa de manutenção'; $('#dvSug').textContent = 'Há item Não OK: a condição foi sugerida como "Precisa de manutenção". Confira antes de registrar.'; }
+          if (!nok) $('#dvSug').textContent = ''; };
+        ligarChecklist(Object.assign($('#dvChk'), { innerHTML: htmlChecklist(modD, 'Devolução', entD, stD) }), modD, 'Devolução', entD, stD, sug);
+      }
       $('#dvCanc').onclick = fecharModal;
       $('#dvOk').onclick = async ev => {
         if (!$('#dvLoc').value) { toast('Escolha o local.', 'erro'); return; }
         const falt = chk.faltas();
         if (falt === null) return;
+        let chkD = null;
+        if (modD) {
+          const vazio = !Object.keys(stD.r).length && !Object.keys(stD.fotos).length;
+          if (!(vazio && !modD.obrig)) { chkD = coletarChecklist(modD, 'Devolução', stD, e.pat); if (!chkD) return; }
+        }
         const obsF = falt.length ? 'Voltou sem: ' + falt.map(x => x.peca + (x.qtd !== 1 ? ' ×' + x.qtd : '')).join(', ') : '';
         const r = await gravar('movimentar', { mov: 'F02', data: $('#dvData').value, docOrigem: e.doc, pessoa: e.pessoa, motivo: $('#dvCond').value, observacao: [$('#dvObs').value.trim(), obsF].filter(Boolean).join(' · '),
-          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q, local: $('#dvLoc').value }] }, ev.target, r => 'Devolução ' + r.documento + ' registrada.' + (falt.length ? ' Falta de peça registrada em nome de ' + e.pessoa + '.' : ''));
+          itens: [{ codigo: e.cod, patrimonio: e.pat, quantidade: e.q, local: $('#dvLoc').value }], checklists: chkD ? { [e.pat]: { respostas: chkD.respostas } } : undefined }, ev.target, r => 'Devolução ' + r.documento + ' registrada.' + (falt.length ? ' Falta de peça registrada em nome de ' + e.pessoa + '.' : ''));
+        if (r && chkD) await enviarFotosChk(r, { [e.pat]: chkD });
         if (r && falt.length) { await conjGravar('conjFalta', { pat: e.pat, conjunto: e.cod, itens: falt, data: $('#dvData').value, doc: r.documento, pessoa: e.pessoa }); await carregarConj(); renderAba(UI.aba); }
         if (r) fecharModal();
       };
@@ -2264,7 +2505,7 @@
   const soNumCA = ca => String(ca || '').replace(/\D/g, '');
   /** Linhas de etiqueta de um material: uma por lote (se controla validade e tem lotes) ou uma só. extra: { lote, validade, entrada, ca, copias } */
   function linhasEtiqueta(it, extra) {
-    const base = { cod: it.cod, desc: it.desc, fam: it.fam, un: it.un, ca: soNumCA(it.caPadrao), local: it.local, val: it.val, lote: '', validade: '', entrada: '', copias: 1 };
+    const base = { cod: it.cod, desc: it.desc, fam: it.fam, un: it.un, ca: soNumCA(it.caPadrao), local: it.local, val: it.val, lote: '', validade: '', entrada: '', copias: 1, fds: it.quimico ? urlFds(it.cod) : '' };
     if (extra) return [Object.assign(base, extra, { ca: soNumCA(extra.ca || it.caPadrao) })];
     if (it.val && it.lotes.length) {
       const m = {}; it.lotes.forEach(l => { const k = (l.lote || '') + '|' + l.validade; if (!m[k]) m[k] = Object.assign({}, base, { lote: l.lote || '', validade: l.validade }); });
@@ -2315,8 +2556,9 @@
     if (tipo === 'material') return '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m"><div class="x">' +
       '<div class="c">' + esc(l.cod) + '</div><div class="d">' + esc(l.desc) + '</div>' +
       '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
-      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '</div>' +
-      '<div class="q">' + qrSVG(l.cod, '27mm') + '<div>' + esc(l.cod) + '</div></div></div>' +
+      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + (l.fds ? '<div style="color:#b3261e;font-weight:800;font-size:7pt;margin-top:1mm">⚠ PRODUTO QUÍMICO · LEIA A FDS</div>' : '') + '</div>' +
+      '<div class="q">' + qrSVG(l.cod, l.fds ? '19mm' : '27mm') + '<div>' + esc(l.cod) + '</div></div>' +
+      (l.fds ? '<div class="q" style="border-left:.3mm dashed #999;padding-left:1.5mm">' + qrSVG(l.fds, '19mm') + '<div style="background:#e8590c;color:#fff;font-weight:800">FDS</div></div>' : '') + '</div>' +
       (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
     if (tipo === 'endereco') {
       const fs = l.cod.length <= 10 ? 15 : l.cod.length <= 13 ? 12.5 : l.cod.length <= 15 ? 11 : 9.5;
@@ -2500,8 +2742,13 @@
         (comRod ? '<div class="rd" style="' + (tarja(l).cor ? tarja(l).cor + ';' : '') + 'height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
     }
     if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
-    return '<div class="q">' + qrSVG(l.cod, qr.toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span>' +
-      (semLogo ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>';
+    // produto químico: 2º QR à direita, que abre a FDS (aviso no lugar do logo)
+    const qf = tipo === 'material' && l.fds && g.w >= 45 ? Math.max(8, Math.min(qr * 0.82, g.h - 5)) : 0;
+    if (qf) info += '<div style="color:#b3261e;font-weight:800;font-size:calc(5.8pt * var(--k))">⚠ PRODUTO QUÍMICO · LEIA A FDS</div>';
+    return '<div class="q">' + qrSVG(l.cod, (qf ? qr * 0.82 : qr).toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + (qf ? Math.min(fs, 11 * k).toFixed(1) : fs) + 'pt">' + esc(l.cod) + '</span>' +
+      (semLogo || qf ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>' +
+      (qf ? '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-left:.3mm dashed #999;padding-left:1.2mm;margin-left:1mm;flex:0 0 auto">' + qrSVG(l.fds, qf.toFixed(1) + 'mm') +
+        '<b style="background:#e8590c;color:#fff;font-size:6pt;padding:0 1.2mm;margin-top:.4mm">FDS</b></div>' : '');
   }
   function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste, compacta) {
     const w = window.open('', '_blank');
@@ -2559,10 +2806,12 @@
       const rod = []; if (l.lote) rod.push('Lote ' + l.lote); if (l.validade) rod.push('Validade ' + fmtD(l.validade)); if (l.entrada) rod.push('Entrada ' + fmtD(l.entrada));
       return ini + (logo ? '^FO24,16' + logo : '^FO24,22^A0N,32,32^FDTPC^FS') +
         '^FO300,24^A0N,22,20^FB316,1,0,R^FDIDENTIFICAÇÃO DE MATERIAL^FS^FO24,60^GB592,4,4^FS' +
-        '^FO24,76^A0N,52,44^FD' + zt(l.cod) + '^FS^FO24,134^A0N,26,23^FB410,2,2,L^FD' + zt(l.desc) + '^FS' +
-        '^FO24,196^A0N,22,21^FB410,1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO24,222^A0N,22,21^FDUnidade: ' + zt(l.un) + '^FS' +
+        '^FO24,76^A0N,52,44^FD' + zt(l.cod) + '^FS^FO24,134^A0N,26,23^FB' + (l.fds ? 290 : 410) + ',2,2,L^FD' + zt(l.desc) + '^FS' +
+        '^FO24,196^A0N,22,21^FB' + (l.fds ? 290 : 410) + ',1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO24,222^A0N,22,21^FDUnidade: ' + zt(l.un) + '^FS' +
         (l.ca ? '^FO24,254^GB' + (40 + 17 * (3 + String(l.ca).length)) + ',40,3^FS^FO34,262^A0N,28,26^FDCA ' + zt(l.ca) + '^FS' : '') +
-        '^FO452,66^BQN,2,7^FDMA,' + zt(l.cod) + '^FS^FO440,252^A0N,22,22^FB176,1,0,C^FD' + zt(l.cod) + '^FS' +
+        (l.fds ? '^FO24,290^A0N,22,20^FDPRODUTO QUIMICO - LEIA A FDS^FS^FO330,70^BQN,2,5^FDMA,' + zt(l.cod) + '^FS^FO318,240^A0N,20,20^FB150,1,0,C^FD' + zt(l.cod) + '^FS' +
+          '^FO478,70^BQN,2,4^FDMA,' + zt(l.fds) + '^FS^FO470,240^GB146,30,30^FS^FO470,245^A0N,22,22^FB146,1,0,C^FR^FDFDS^FS' :
+        '^FO452,66^BQN,2,7^FDMA,' + zt(l.cod) + '^FS^FO440,252^A0N,22,22^FB176,1,0,C^FD' + zt(l.cod) + '^FS') +
         (rod.length ? '^FO24,322^GB592,2,2^FS^FO24,336^A0N,24,22^FB592,1,0,L^FD' + zt(rod.join('   ')) + '^FS' : '') + fim;
     }
     if (tipo === 'endereco') {
@@ -3365,7 +3614,7 @@
 
   function renderCadastros() {
     const el = $('#aba-cadastros');
-    const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', frentes: 'Equipes / frentes', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
+    const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
     Object.keys(todas).forEach(k => { if (verMod(CAD_MOD[k])) subs[k] = todas[k]; });
     if (!Object.keys(subs).length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
@@ -3413,6 +3662,8 @@
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Controle periódico <span class="nota">(itens de empréstimo)</span></label><select id="cCtl">' + ['Não tem', 'Calibração', 'Inspeção', 'Teste'].map(x => '<option' + ((E && E.ctl ? E.ctl : 'Não tem') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Periodicidade (dias)</label><input type="number" id="cPer" min="1" max="3650" step="1" value="' + (E && E.ctl ? E.per : '') + '" placeholder="Ex.: 180"></div>' +
+        '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Checklist digital</label><select id="cChk"><option value="">' + esc('Padrão da família' + (E && (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao ? ' (' + (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao + ')' : '')) + '</option><option' + (E && E.chk === 'Não usa' ? ' selected' : '') + '>Não usa</option>' +
+          C.chkModelos.filter(x => x.ativo || (E && E.chk === x.nome)).map(x => '<option' + (E && E.chk === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
         '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
@@ -3493,6 +3744,27 @@
         '<label class="check"><input type="checkbox" id="pAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativo</label>' +
         '</div><p class="nota">Pessoas que recebem ou devolvem material. Quem faz o lançamento é o usuário conectado (cadastrado em Administração → Usuários). Este cadastro também será usado no empréstimo de ferramentas.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
+    if (sub === 'checklists') {
+      const usoM = n => C.mats.filter(m => m.ativo && (m.chk === n || (!m.chk && (C.familias.find(f => f.nome === m.fam) || {}).chkPadrao === n))).length;
+      t = tabela('cadChk', [
+        { t: 'Modelo', k: r => r.nome, h: r => '<strong>' + esc(r.nome) + '</strong>' },
+        { t: 'Usar em', k: r => r.usarEm, h: r => esc(r.usarEm) },
+        { t: 'Obrigatório', k: r => r.obrig, h: r => r.obrig ? 'Sim' : 'Opcional' },
+        { t: 'Perguntas', num: 1, k: r => r.perguntas.length, h: r => qtd(r.perguntas.length) },
+        { t: 'Materiais', num: 1, k: r => usoM(r.nome), h: r => qtd(usoM(r.nome)) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.chkModelos, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'checklists', reg: r }; UI.chkEd = null; renderCadastros(); } });
+      UI.chkEd = UI.chkEd || { perguntas: E ? E.perguntas.map(q => Object.assign({}, q)) : [{ t: '', tipo: 'ok', se: 'registra' }] };
+      corpo = '<div class="painel"><h3>' + (E ? 'Editar checklist' : 'Novo modelo de checklist') + '</h3><div class="form-grade">' +
+        '<div class="campo largo"><label>Nome do modelo <span class="obr">*</span></label><input type="text" id="ckNome" value="' + esc(E ? E.nome : '') + '" placeholder="Ex.: Escada extensível"></div>' +
+        '<div class="campo"><label>Usar em</label><select id="ckUso">' + ['Entrega e devolução', 'Só devolução'].map(x => '<option' + ((E ? E.usarEm : '') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        '<label class="check"><input type="checkbox" id="ckObr"' + (!E || E.obrig ? ' checked' : '') + '> Obrigatório</label>' +
+        (E ? '<label class="check"><input type="checkbox" id="ckAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
+        '<div id="ckPerg"></div>' +
+        '<p class="nota">Ligue o modelo a cada material (Cadastros → Materiais → Checklist digital) ou como padrão da família (Cadastros → Famílias). Alterar o modelo não muda checklists já respondidos. ' +
+        (chkLigado() ? '' : '<strong>O checklist digital está desligado em Admin. → Configurações.</strong>') + '</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
+    }
     if (sub === 'frentes') {
       const usoF = {}; C.emprestimos.forEach(e => { if (e.frente && e.q > 1e-9) usoF[e.frente] = (usoF[e.frente] || 0) + 1; });
       t = tabela('cadFrente', [
@@ -3533,12 +3805,13 @@
         '<div class="campo"><label>Família <span class="obr">*</span></label><input type="text" id="fNome" value="' + esc(E ? E.nome : '') + '"' + (E ? ' readonly' : '') + '></div>' +
         '<div class="campo"><label>Prefixo (2 a 4 letras) <span class="obr">*</span></label><input type="text" id="fPre" maxlength="4" style="text-transform:uppercase" value="' + esc(E ? E.prefixo : '') + '"' + (E && cont[E.nome] ? ' readonly' : '') + '></div>' +
         '<div class="campo"><label>Tipo <span class="obr">*</span></label><select id="fTipo">' + TIPOS_FAM.map(x => '<option' + ((E ? E.tipo : 'Consumo') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Checklist padrão <span class="nota">(itens de empréstimo)</span></label><select id="fChk"><option value="">Nenhum</option>' + C.chkModelos.filter(x => x.ativo || (E && E.chkPadrao === x.nome)).map(x => '<option' + (E && E.chkPadrao === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
         '<label class="check"><input type="checkbox" id="fAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativa</label>' +
         '</div><p class="nota">O tipo decide onde o material aparece: <strong>EPI</strong> (Entrega de EPI, com CA e ficha), <strong>EPC</strong> (Segurança → Empréstimo EPC), <strong>Ferramenta</strong> (Lançar → Ferramentas), <strong>Equipamento de apoio</strong> (Lançar → Equip. de apoio) ou <strong>Consumo</strong> (requisição comum). EPC, ferramenta e equipamento de apoio têm patrimônio e empréstimo.' +
         (E && cont[E.nome] ? ' Esta família já tem ' + cont[E.nome] + ' material(is): mudar o tipo muda a tela e as regras deles.' : '') + '</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
 
-    const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', frentes: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
+    const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', frentes: 'pessoas', checklists: 'materiais', destinos: 'destinos', familias: 'familias' }[sub];
     const editavel = pode(permSub);
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
     el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
@@ -3659,6 +3932,7 @@
       const ctlVis = () => $$('[data-ctl]').forEach(x => x.classList.toggle('oculto', !ehFerramenta(E ? E.fam : $('#cFam').value)));
       if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); });
     }
+    if (sub === 'checklists') desenharPerguntasChk();
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
     $('#cSalvar').onclick = async e => {
       let acao, dados, msg;
@@ -3668,7 +3942,7 @@
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim(),
           modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (ehFerramenta(dados.familia)) {
-          dados.controle = $('#cCtl').value === 'Não tem' ? '' : $('#cCtl').value; dados.periodicidade = num($('#cPer').value);
+          dados.controle = $('#cCtl').value === 'Não tem' ? '' : $('#cCtl').value; dados.periodicidade = num($('#cPer').value); dados.checklist = $('#cChk').value;
           if (dados.controle && !(dados.periodicidade >= 1)) { toast('Informe a periodicidade da ' + dados.controle.toLowerCase() + ' em dias.', 'erro'); return; }
         }
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
@@ -3711,13 +3985,41 @@
         msg = r => (E ? 'Local ' : 'Local cadastrado: ') + r.codigo + (E ? ' atualizado.' : '.');
       }
       if (sub === 'pessoas') { acao = 'salvarPessoa'; dados = { nome: $('#pNome').value.trim().toUpperCase(), matricula: $('#pMat').value.trim(), funcao: $('#pFunc').value.trim().toUpperCase(), ativo: $('#pAtivo').checked }; if (!dados.nome) { toast('Informe o nome.', 'erro'); return; } msg = 'Pessoa salva.'; }
+      if (sub === 'checklists') {
+        acao = 'salvarChecklistModelo';
+        const pg = (UI.chkEd ? UI.chkEd.perguntas : []).map(q => ({ t: String(q.t || '').trim(), tipo: q.tipo, se: q.se })).filter(q => q.t);
+        dados = { modelo: $('#ckNome').value.trim(), original: E ? E.nome : '', usarEm: $('#ckUso').value, obrigatorio: $('#ckObr').checked, ativo: E ? $('#ckAtivo').checked : true, perguntas: pg };
+        if (!dados.modelo) { toast('Informe o nome do modelo.', 'erro'); return; }
+        if (!pg.length) { toast('Inclua pelo menos uma pergunta.', 'erro'); return; }
+        msg = 'Checklist ' + dados.modelo + ' salvo.';
+      }
       if (sub === 'frentes') { acao = 'salvarFrente'; dados = { frente: $('#frNome').value.trim(), descricao: $('#frDesc').value.trim(), ativo: E ? $('#frAtivo').checked : true, novo: !E }; if (!dados.frente) { toast('Informe o nome da equipe / frente.', 'erro'); return; } msg = 'Equipe / frente salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
-      if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked, tipo: $('#fTipo').value }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
+      if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked, tipo: $('#fTipo').value, checklistPadrao: $('#fChk').value }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
       const r = await gravar(acao, dados, e.target, msg);
       if (r && sub === 'materiais' && ehFerramenta(dados.familia)) await posSalvarFerr(r.codigo || dados.codigo);
-      if (r) { UI.edit = null; renderCadastros(); }
+      if (r) { UI.edit = null; UI.chkEd = null; renderCadastros(); }
     };
+  }
+  /** editor das perguntas do modelo de checklist (Cadastros → Checklists) */
+  function desenharPerguntasChk() {
+    const box = $('#ckPerg'), K = UI.chkEd; if (!box || !K) return;
+    box.innerHTML = '<div class="tab-wrap" style="margin-top:8px"><table><thead><tr><th>#</th><th>Pergunta</th><th>Resposta</th><th>Se "Não OK"</th><th></th></tr></thead><tbody>' +
+      K.perguntas.map((q, i) => '<tr><td>' + (i + 1) + '</td><td><input type="text" data-pq="' + i + '" value="' + esc(q.t) + '" style="width:100%;min-width:220px" placeholder="Ex.: Degraus sem trinca ou empeno"></td>' +
+        '<td><select data-pt="' + i + '">' + Object.keys(CHK_TIPOS).map(k => '<option value="' + k + '"' + (q.tipo === k ? ' selected' : '') + '>' + CHK_TIPOS[k] + '</option>').join('') + '</select></td>' +
+        '<td>' + (q.tipo === 'foto' ? '<span class="nota">—</span>' : '<select data-ps="' + i + '">' + Object.keys(CHK_SE).map(k => '<option value="' + k + '"' + (q.se === k ? ' selected' : '') + '>' + CHK_SE[k] + '</option>').join('') + '</select>') + '</td>' +
+        '<td style="white-space:nowrap"><button class="btn peq" type="button" data-pm="' + i + ':-1" title="Subir">↑</button> <button class="btn peq" type="button" data-pm="' + i + ':1" title="Descer">↓</button> <button class="btn peq perigo" type="button" data-px="' + i + '" title="Remover">✕</button></td></tr>').join('') +
+      '</tbody></table></div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn peq" type="button" id="ckAdd">+ Pergunta</button><button class="btn peq" type="button" id="ckColar">Colar lista</button></div>' +
+      '<div id="ckColarBox" class="oculto" style="margin-top:8px"><textarea id="ckColarTxt" rows="5" placeholder="Uma pergunta por linha" style="width:100%"></textarea><button class="btn peq prim" type="button" id="ckColarOk" style="margin-top:6px">Incluir perguntas</button></div>';
+    $$('[data-pq]', box).forEach(x => x.oninput = () => { K.perguntas[+x.dataset.pq].t = x.value; });
+    $$('[data-pt]', box).forEach(x => x.onchange = () => { K.perguntas[+x.dataset.pt].tipo = x.value; desenharPerguntasChk(); });
+    $$('[data-ps]', box).forEach(x => x.onchange = () => { K.perguntas[+x.dataset.ps].se = x.value; });
+    $$('[data-pm]', box).forEach(b => b.onclick = () => { const [i, d] = b.dataset.pm.split(':').map(Number), j = i + d; if (j < 0 || j >= K.perguntas.length) return; const t = K.perguntas[i]; K.perguntas[i] = K.perguntas[j]; K.perguntas[j] = t; desenharPerguntasChk(); });
+    $$('[data-px]', box).forEach(b => b.onclick = () => { K.perguntas.splice(+b.dataset.px, 1); desenharPerguntasChk(); });
+    $('#ckAdd').onclick = () => { K.perguntas.push({ t: '', tipo: 'ok', se: 'registra' }); desenharPerguntasChk(); const ul = $$('[data-pq]', box).pop(); if (ul) ul.focus(); };
+    $('#ckColar').onclick = () => $('#ckColarBox').classList.toggle('oculto');
+    $('#ckColarOk').onclick = () => { $('#ckColarTxt').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).forEach(t => K.perguntas.push({ t, tipo: 'ok', se: 'registra' }));
+      K.perguntas = K.perguntas.filter(q => String(q.t).trim()); desenharPerguntasChk(); };
   }
 
   function subAbasCad(subs) {
@@ -4071,6 +4373,7 @@
         ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
         ['Assinatura na entrega de EPI', 'simnao', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura; o aceite fica na ficha física'],
         ['Bloquear empréstimo com atraso', 'simnao', 'Sim = quem está com ferramenta atrasada não retira outra até devolver; o administrador pode liberar com justificativa'],
+        ['Checklist digital no empréstimo', 'simnao', 'Sim = os itens com modelo de checklist (Cadastros → Checklists) são avaliados na entrega e na devolução'],
         ['Inspeção / calibração: avisar com antecedência (dias)', 'number0', 'Ferramentas e EPC com calibração, inspeção ou teste vencendo dentro deste prazo aparecem nos alertas do Painel e da tela Ferramentas'],
         ['Tipo de fechamento', 'opcoes:Período de medição|Mês civil', 'Período de medição: do dia de início até a véspera dele no mês seguinte. Mês civil: dia 1 ao último dia.'],
         ['Dia de início do período de medição', 'number', 'Ex.: 26 = competência 12 vai de 26/11 a 25/12'],
@@ -4179,15 +4482,15 @@
     painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
-    higienizacao: () => renderLancar('higienizacao'),
+    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
   };
-  const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', destinos: 'cad_cc', familias: 'cad_familias' };
+  const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
     painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
     requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
-    ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'),
+    ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => Object.values(CAD_MOD).some(verMod),
     fechamento: () => verMod('fechamento') || pode('fechar'),

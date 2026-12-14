@@ -4,6 +4,7 @@ import { Planilha, esquema } from './planilha.js';
 import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
 import { consultarCA, prepararMaterial, usuarioSessao, soDigitos, baseInfo, perfilSessao, cargaCaepi } from './caepi.js';
 import { ehAcaoConjunto, acaoConjunto } from './conjuntos.js';
+import { ehAcaoFds, acaoFds, paginaFds } from './fds.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
@@ -124,6 +125,8 @@ export default {
       try {
         // ferramentas: fotos, composição dos conjuntos e faltas de peças (tabelas próprias)
         if (ehAcaoConjunto(acao)) return resp(await acaoConjunto(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
+        // produtos químicos: arquivos das FDS (tabela própria, em partes)
+        if (ehAcaoFds(acao)) return resp(await acaoFds(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
         // CA: consulta na base do CAEPI (fora do Code.gs, porque a base é grande demais para a "planilha")
         if (acao === 'consultarCA') {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });
@@ -191,6 +194,10 @@ export default {
         console.error(acao, e && e.stack || e);
         return resp({ ok: false, erro: 'Erro no servidor: ' + String(e.message || e) });
       }
+    }
+    // página pública da FDS (QR da etiqueta do produto químico): sem login
+    if (url.pathname.startsWith('/fds/') && req.method === 'GET') {
+      try { await esquema(env.DB); return await paginaFds(env.DB, url.pathname); } catch (e) { console.error('fds', e && e.stack || e); return new Response('Erro ao abrir a FDS.', { status: 500 }); }
     }
     if (url.pathname.startsWith('/api')) return resp({ ok: false, erro: 'Endereço não encontrado.' }, 404);
     return env.ASSETS.fetch(req);

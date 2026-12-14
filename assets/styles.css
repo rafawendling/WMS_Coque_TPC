@@ -404,3 +404,18 @@ table.comp-ed input[type=number] { width: 70px; }
   nav.abas .inner { max-width: none; flex-wrap: wrap; overflow-x: visible; row-gap: 0; }
   nav.abas .grupo-nav { min-height: 44px; }
 }
+
+/* checklist digital do empréstimo */
+.chk-dig { margin: 10px 0; }
+.chk-dig h4 { margin: 0 0 6px; color: var(--blue-2728); font-size: 14px; }
+.chk-dig table { width: 100%; border-collapse: collapse; }
+.chk-dig td, .chk-dig th { padding: 7px 8px; border-bottom: 1px solid #eef0f4; text-align: left; vertical-align: top; font-size: 13px; }
+.chk-dig th { color: var(--blue-2728); background: #eef2fa; font-size: 12px; }
+.seg-op.ck button { min-height: 32px; padding: 5px 12px; }
+.seg-op.ck button.on.v-ok { background: #12643a; border-color: #12643a; }
+.seg-op.ck button.on.v-nok { background: #b3261e; }
+.seg-op.ck button.on.v-na { background: #626261; }
+.ck-v { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 700; }
+.ck-v.v-ok { background: #e3f7eb; color: #12643a; } .ck-v.v-nok { background: #fde7e5; color: #b3261e; } .ck-v.v-na { background: #eee; color: #444; }
+tr.ck-piorou td { background: #fff6f5; }
+.painel.quim { margin-bottom: 10px; }
