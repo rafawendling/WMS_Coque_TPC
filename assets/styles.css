@@ -398,3 +398,9 @@ table.comp-ed input[type=number] { width: 70px; }
 .seg-op button { border: 0; background: var(--white); color: var(--blue-2728); font: 600 13px var(--body); padding: 7px 14px; cursor: pointer; min-height: 36px; }
 .seg-op button + button { border-left: 1px solid var(--blue-2728); }
 .seg-op button.on { background: var(--blue-2728); color: var(--white); }
+
+/* menu com o grupo Segurança: em tela larga quebra em duas linhas em vez de esconder abas */
+@media (min-width: 900px) {
+  nav.abas .inner { max-width: none; flex-wrap: wrap; overflow-x: visible; row-gap: 0; }
+  nav.abas .grupo-nav { min-height: 44px; }
+}

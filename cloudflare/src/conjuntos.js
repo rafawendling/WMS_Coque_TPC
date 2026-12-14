@@ -24,10 +24,13 @@ async function podeGravar(db, perfil, modulos) {
   if (perfil === 'Administrador') return true;
   try {
     const r = await db.prepare('SELECT * FROM "Perfis" WHERE "Perfil" = ?').bind(perfil).first();
-    return !!r && modulos.some(m => /^grav/i.test(String(r[m] || '')));
+    // módulo novo ainda sem coluna na tabela Perfis: vale o nível do módulo de origem
+    const val = m => r[m] === undefined && ORIGEM[m] ? val(ORIGEM[m]) : r[m];
+    return !!r && modulos.some(m => /^grav/i.test(String(val(m) || '')));
   } catch (e) { return false; }
 }
-const MOD_FERR = ['Ferramentas (empréstimo)'], MOD_CAD = ['Cadastro · Materiais e CAs', 'Ferramentas (empréstimo)'];
+const ORIGEM = { 'Empréstimo de EPC': 'Entrega de EPI', 'Equipamentos de apoio (empréstimo)': 'Ferramentas (empréstimo)' };
+const MOD_FERR = ['Ferramentas (empréstimo)', 'Empréstimo de EPC', 'Equipamentos de apoio (empréstimo)'], MOD_CAD = ['Cadastro · Materiais e CAs'].concat(MOD_FERR);
 
 export async function acaoConjunto(db, acao, d) {
   d = d || {};

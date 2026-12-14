@@ -57,15 +57,35 @@ const ABA = {
 };
 const DESTINO_EPI = 'Uso individual (EPI)';
 const LOCAL_HIGIENIZACAO = 'HIGIENIZACAO';
-/** Família de EPI = nome começa com "EPI" (ex.: "EPI - Botina"). Exige CA e, na entrega, assinatura do funcionário. */
-function ehEPI_(familia) { return /^EPI\b/i.test(String(familia || '').trim()); }
+// Tipo da família (coluna Tipo em Famílias): decide a tela, o patrimônio e o empréstimo.
+// Famílias sem tipo preenchido seguem a regra antiga, pelo nome.
+const TIPOS_FAMILIA = ['Consumo', 'EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
+const TIPOS_EMPRESTIMO = { 'Ferramenta': 'emprestar', 'EPC': 'emprestarEPC', 'Equipamento de apoio': 'emprestarEQ' };
+let FAM_CACHE_ = null;
+function tipoPeloNome_(n) {
+  n = String(n || '').trim();
+  return /^EPI\b/i.test(n) ? 'EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo';
+}
+function tipoFamilia_(familia) {
+  if (!FAM_CACHE_) { FAM_CACHE_ = {}; ler_(ABA.FAMILIAS).forEach(function (f) { FAM_CACHE_[String(f['Família']).trim().toLowerCase()] = String(f['Tipo'] || '').trim(); }); }
+  const t = FAM_CACHE_[String(familia || '').trim().toLowerCase()];
+  return TIPOS_FAMILIA.indexOf(t) >= 0 ? t : tipoPeloNome_(familia);
+}
+/** Família de EPI (tipo EPI). Exige CA e, na entrega, assinatura do funcionário. */
+function ehEPI_(familia) { return tipoFamilia_(familia) === 'EPI'; }
+/** permissão de empréstimo (F01–F03, patrimônio, inspeção) conforme o tipo da família */
+function permEmprestimo_(familia) { return TIPOS_EMPRESTIMO[tipoFamilia_(familia)] || 'emprestar'; }
+function exigirPermEmp_(eu, familia) {
+  const p = permEmprestimo_(familia);
+  if (eu && eu.permissoes && eu.permissoes.indexOf(p) < 0) erro_('Seu perfil (' + eu.perfil + ') não tem permissão para ' + ({ emprestar: 'ferramentas', emprestarEPC: 'EPC', emprestarEQ: 'equipamentos de apoio' }[p]) + '.');
+}
 const MOTIVOS_EPI = ['Kit de admissão', 'Troca por desgaste', 'Perda', 'Dano', 'Outro'];
 const SEM_LOCAL = '(sem local)';
 const LOCAL_PADRAO = 'GERAL';
 
 const CAB = {
   Config: ['Parâmetro', 'Valor', 'Descrição'],
-  Familias: ['Família', 'Prefixo', 'Ativo'],
+  Familias: ['Família', 'Prefixo', 'Ativo', 'Tipo'],
   Materiais: ['Código', 'Descrição', 'Família', 'Unidade', 'Local', 'Estoque mínimo', 'Estoque máximo',
     'Prazo de reposição (dias)', 'Controla validade', 'Ativo', 'Observação', 'Cadastrado em', 'Cadastrado por', 'CA padrão',
     'Último custo', 'Data do último custo', 'Origem do custo', 'Controle periódico', 'Periodicidade (dias)'],
@@ -127,7 +147,7 @@ const MOV = {
   E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'],
   E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'],
   E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'],
-  E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
+  E04: ['Devolução de EPI p/ higienização', 'Devolução', 'higienizar', 'DV'],
   E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
   S01: ['Requisição de material', 'Saída', 'saida', 'RQ'],
   S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'],
@@ -139,9 +159,9 @@ const MOV = {
   A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
   H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'],
   X01: ['Estorno', 'Estorno', 'estornar', 'ES'],
-  F01: ['Empréstimo de ferramenta', 'Empréstimo', 'emprestar', 'EM'],
+  F01: ['Empréstimo (ferramenta, EPC ou equipamento)', 'Empréstimo', 'emprestar', 'EM'],
   F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
-  F03: ['Baixa de ferramenta emprestada (perda/extravio)', 'Baixa de empréstimo', 'emprestar', 'BX']
+  F03: ['Baixa de item emprestado (perda/extravio)', 'Baixa de empréstimo', 'emprestar', 'BX']
 };
 const TIPOS = ['Entrada', 'Saída', 'Devolução', 'Ajuste +', 'Ajuste -', 'Transferência', 'Descarte', 'Devolução p/ descarte', 'Entrega histórica',
   'Estorno', 'Empréstimo', 'Retorno de empréstimo', 'Baixa de empréstimo'];
@@ -153,9 +173,8 @@ const TIPOS = ['Entrada', 'Saída', 'Devolução', 'Ajuste +', 'Ajuste -', 'Tran
 // Empréstimo (F01) tira a ferramenta do saldo disponível; o retorno (F02) devolve; a baixa (F03) só encerra o empréstimo.
 const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0,
   'Descarte': -1, 'Devolução p/ descarte': 0, 'Entrega histórica': 0, 'Estorno': 0, 'Empréstimo': -1, 'Retorno de empréstimo': 1, 'Baixa de empréstimo': 0 };
-/** Família de ferramentas emprestáveis = nome começa com "Ferrament" (ex.: "Ferramentas", "Ferramentas elétricas"). */
-/** Famílias com patrimônio e empréstimo: nome começando com "Ferrament" ou "EPC" (equipamento de proteção coletiva). */
-function ehFerramenta_(familia) { return /^(ferrament|epc\b)/i.test(String(familia || '').trim()); }
+/** Famílias com patrimônio e empréstimo: tipo Ferramenta, EPC ou Equipamento de apoio. */
+function ehFerramenta_(familia) { return !!TIPOS_EMPRESTIMO[tipoFamilia_(familia)]; }
 const CONDICOES_RETORNO = ['Em bom estado', 'Avariada', 'Precisa de manutenção'];
 
 /** Código do movimento de uma linha (linhas antigas, sem código, são deduzidas pelo Tipo). */
@@ -255,12 +274,16 @@ const MODULOS = [
   ['entradas', 'Lançar', 'Entradas', ['consultar'], ['entrada', 'devolucao'], 'LG'],
   ['requisicao', 'Lançar', 'Requisição (atender / lançar S01)', ['consultar'], ['saida'], 'LG'],
   ['solicitacoes', 'Lançar', 'Solicitação de material', ['consultar'], ['solicitar'], 'LG'],
-  ['epi', 'Lançar', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
+
   ['descarte', 'Lançar', 'Descarte', ['consultar'], ['descartar'], 'LG'],
   ['transferencia', 'Lançar', 'Transferência', ['consultar'], ['transferir'], 'LG'],
   ['ferramentas', 'Lançar', 'Ferramentas (empréstimo)', ['consultar'], ['emprestar'], 'LG'],
+  ['equipamentos', 'Lançar', 'Equipamentos de apoio (empréstimo)', ['consultar'], ['emprestarEQ'], 'LG', 'ferramentas'],
   ['inventario', 'Lançar', 'Inventário (abrir e ajustar)', ['consultar'], ['inventario', 'ajuste'], 'LG'],
   ['contagem', 'Lançar', 'Inventário (contagem cega)', [], ['contar'], 'G'],
+  ['epi', 'Segurança', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
+  ['epc', 'Segurança', 'Empréstimo de EPC', ['consultar'], ['emprestarEPC'], 'LG', 'epi'],
+  ['higienizacao', 'Segurança', 'Devolução de EPI p/ higienização (E04)', ['consultar'], ['higienizar'], 'LG', 'epi'],
   ['cad_materiais', 'Gestão', 'Cadastro · Materiais e CAs', ['consultar'], ['materiais'], 'LG'],
   ['cad_locais', 'Gestão', 'Cadastro · Endereços e áreas', ['consultar'], ['locais'], 'LG'],
   ['cad_pessoas', 'Gestão', 'Cadastro · Pessoas', ['consultar'], ['pessoas'], 'LG'],
@@ -283,7 +306,7 @@ const ESPECIAIS = [
 const ADMIN = 'Administrador';
 // Perfis da versão anterior: só para criar a aba Perfis na primeira vez
 const PERFIS_LEGADO = {
-  'Entrada e saída': ['consultar', 'entrada', 'saida', 'epi', 'devolucao', 'transferir', 'descartar', 'emprestar', 'solicitar', 'pessoas', 'importar'],
+  'Entrada e saída': ['consultar', 'entrada', 'saida', 'epi', 'devolucao', 'higienizar', 'transferir', 'descartar', 'emprestar', 'emprestarEPC', 'emprestarEQ', 'solicitar', 'pessoas', 'importar'],
   'Inventário': ['consultar', 'inventario', 'contar', 'ajuste', 'transferir', 'descartar'],
   'Contador': ['contar'],
   'Aprovador': ['consultar', 'solicitar', 'aprovar'],
@@ -328,7 +351,9 @@ function perfisDef_() {
   if (!sh || sh.getLastRow() < 2) lista = Object.keys(PERFIS_LEGADO).map(function (n) { return defDoLegado_(n, PERFIS_LEGADO[n]); });
   else lista = ler_(ABA.PERFIS).filter(function (r) { return String(r['Perfil']).trim() && String(r['Perfil']).trim() !== ADMIN; }).map(function (r) {
     const mods = {};
-    MODULOS.forEach(function (m) { const v = String(r[m[2]] || '').trim().toLowerCase(); mods[m[0]] = v.indexOf('grav') === 0 ? 2 : v.indexOf('leit') === 0 ? 1 : 0; });
+    // módulo novo ainda sem coluna na tabela Perfis: começa com o mesmo nível do módulo de origem (m[6])
+    const col = function (m) { return r[m[2]] === undefined && m[6] ? col(MODULOS.filter(function (x) { return x[0] === m[6]; })[0]) : r[m[2]]; };
+    MODULOS.forEach(function (m) { const v = String(col(m) || '').trim().toLowerCase(); mods[m[0]] = v.indexOf('grav') === 0 ? 2 : v.indexOf('leit') === 0 ? 1 : 0; });
     return { perfil: String(r['Perfil']).trim(), descricao: String(r['Descrição'] || ''), modulos: mods,
       especiais: ESPECIAIS.filter(function (e) { return sim_(r[e[1]]); }).map(function (e) { return e[0]; }) };
   });
@@ -932,10 +957,10 @@ const ACOES = {
   decidirSolicitacao: { perm: 'aprovar', fn: decidirSolicitacao_ },
   cancelarSolicitacao: { perm: 'solicitar', fn: cancelarSolicitacao_ },
   atenderSolicitacao: { perm: 'saida', fn: atenderSolicitacao_ },
-  salvarFerramenta: { perm: 'emprestar', fn: salvarFerramenta_ },
-  registrarInspecao: { perm: 'emprestar', fn: registrarInspecao_ },
+  salvarFerramenta: { fn: salvarFerramenta_ },
+  registrarInspecao: { fn: registrarInspecao_ },
   salvarFrente: { perm: 'pessoas', fn: salvarFrente_ },
-  situacaoFerramenta: { perm: 'emprestar', fn: situacaoFerramenta_ },
+  situacaoFerramenta: { fn: situacaoFerramenta_ },
   salvarMaterial: { perm: 'materiais', fn: salvarMaterial_ },
   salvarLocal: { perm: 'locais', fn: salvarLocal_ },
   salvarCA: { perm: 'materiais', fn: salvarCA_ },
@@ -1092,7 +1117,11 @@ function validarGrupos_(grupos, eu, ctx) {
     const rot = grupos.length > 1 ? (g.requisicao || 'sem ficha') + ' (' + (c || g.tipo) + '): ' : '';
     const err = function (m) { erros.push(rot + m); };
     if (!c) { err('Código de movimento inválido.'); return; }
-    if (eu && eu.permissoes && eu.permissoes.indexOf(MOV[c][2]) < 0) err('Seu perfil não lança ' + c + ' (' + MOV[c][0] + ').');
+    if (['F01', 'F02', 'F03'].indexOf(c) >= 0) {
+      (g.itens || []).forEach(function (it) { const m = ctx.mats[it.codigo]; if (m && eu && eu.permissoes && eu.permissoes.indexOf(permEmprestimo_(m['Família'])) < 0) err('Seu perfil não lança ' + c + ' de ' + tipoFamilia_(m['Família']).toLowerCase() + ' (' + it.codigo + ').'); });
+    } else if (c === 'E04') {
+      if (eu && eu.permissoes && eu.permissoes.indexOf('higienizar') < 0 && eu.permissoes.indexOf('devolucao') < 0) err('Seu perfil não lança E04 (' + MOV[c][0] + ').');
+    } else if (eu && eu.permissoes && eu.permissoes.indexOf(MOV[c][2]) < 0) err('Seu perfil não lança ' + c + ' (' + MOV[c][0] + ').');
     if (c === 'X01') { err('O estorno é feito pela consulta de movimentações.'); return; }
     const dt = parseData_(g.data);
     const mats = function () { return (g.itens || []).map(function (it) { return ctx.mats[it.codigo]; }).filter(Boolean); };
@@ -1130,7 +1159,7 @@ function validarGrupos_(grupos, eu, ctx) {
         });
       }
     }
-    if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias de ferramentas ou EPC (nome começando com "Ferrament" ou "EPC").');
+    if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias do tipo Ferramenta, EPC ou Equipamento de apoio (Cadastros → Famílias).');
     // ferramentas com patrimônio: cada item é uma unidade (quantidade 1)
     if (!ctx.unid) ctx.unid = unidades_(ctx.movs);
     const comPatr = {}; Object.keys(ctx.unid).forEach(function (p) { comPatr[ctx.unid[p].codigo] = true; });
@@ -1613,12 +1642,14 @@ function salvarFerramenta_(d, eu) {
   if (d.patrimonio) {
     const lst = ler_(ABA.FERR).filter(function (u) { return String(u['Patrimônio']).toUpperCase() === String(d.patrimonio).toUpperCase(); });
     if (!lst.length) erro_('Patrimônio não encontrado.');
+    exigirPermEmp_(eu, (mapaMateriais_()[lst[0]['Código']] || {})['Família']);
     atualizarUnidade_(d.patrimonio, { 'Nº de série': d.serie || '', 'Marca / modelo': d.modelo || '', 'Observação': d.observacao || '' }, eu);
     return { ok: true, patrimonios: [d.patrimonio] };
   }
   const mat = mapaMateriais_()[d.codigo];
   if (!mat) erro_('Material não encontrado.');
-  if (!ehFerramenta_(mat['Família'])) erro_('Só materiais de famílias de ferramentas ou EPC (nome começando com "Ferrament" ou "EPC") têm patrimônio.');
+  if (!ehFerramenta_(mat['Família'])) erro_('Só materiais de famílias do tipo Ferramenta, EPC ou Equipamento de apoio têm patrimônio.');
+  exigirPermEmp_(eu, mat['Família']);
   const n = Math.round(num_(d.quantidade));
   if (!(n >= 1 && n <= 200)) erro_('Quantidade de unidades entre 1 e 200.');
   const local = String(d.local || mat['Local'] || LOCAL_PADRAO).trim().toUpperCase();
@@ -1660,6 +1691,7 @@ function registrarInspecao_(d, eu) {
   if (!u) erro_('Patrimônio não encontrado.');
   if (u.situacao === 'Baixada') erro_(u.patrimonio + ' está baixada.');
   const mat = mapaMateriais_()[u.codigo] || {};
+  exigirPermEmp_(eu, mat['Família']);
   const tipo = String(mat['Controle periódico'] || '');
   const per = num_(mat['Periodicidade (dias)']);
   if (!tipo || tipo === 'Não tem' || !(per > 0)) erro_(u.codigo + ' não tem controle periódico. Configure em Cadastros → Materiais (controle periódico e periodicidade).');
@@ -1704,6 +1736,7 @@ function situacaoFerramenta_(d, eu) {
   const movs = ler_(ABA.MOV);
   const u = unidades_(movs)[String(d.patrimonio || '').toUpperCase()];
   if (!u) erro_('Patrimônio não encontrado.');
+  exigirPermEmp_(eu, (mapaMateriais_()[u.codigo] || {})['Família']);
   if (['Disponível', 'Em manutenção', 'Baixada'].indexOf(d.situacao) < 0) erro_('Situação inválida.');
   if (u.situacao === 'Baixada') erro_(u.patrimonio + ' já está baixada. Para desfazer, estorne a baixa em Movimentações.');
   if (u.emprestimo) erro_(u.patrimonio + ' está emprestada (' + u.emprestimo.doc + '). Registre a devolução antes.');
@@ -1840,7 +1873,9 @@ function salvarFamilia_(d) {
   if (!nome) erro_('Informe o nome da família.');
   if (!/^[A-Z]{2,4}$/.test(pre)) erro_('Prefixo deve ter de 2 a 4 letras (ex.: FER).');
   if (ler_(ABA.FAMILIAS).some(function (f) { return f['Prefixo'] === pre && f['Família'] !== nome; })) erro_('Prefixo já usado por outra família.');
-  return upsert_(ABA.FAMILIAS, 'Família', nome, [nome, pre, d.ativo === false ? 'Não' : 'Sim']);
+  const tipo = TIPOS_FAMILIA.indexOf(d.tipo) >= 0 ? d.tipo : tipoPeloNome_(nome);
+  garantirColunas_(ABA.FAMILIAS);
+  return upsert_(ABA.FAMILIAS, 'Família', nome, [nome, pre, d.ativo === false ? 'Não' : 'Sim', tipo]);
 }
 
 function upsert_(aba, chave, valor, linha) {

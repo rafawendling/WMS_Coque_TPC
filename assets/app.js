@@ -18,11 +18,13 @@
     mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
     lanc: { itens: [] }, lancs: {}, lancTela: '',
-    solic: { itens: [] }, ferr: { busca: '' },
+    solic: { itens: [] }, ferrs: { ferramentas: { busca: '' }, equipamentos: { busca: '' }, epc: { busca: '' } },
     inv: null, invCont: null,
     cad: 'materiais', edit: null,
     sort: {}
   };
+  // estado da tela de empréstimo aberta (ferramentas, equipamentos de apoio ou EPC)
+  Object.defineProperty(UI, 'ferr', { get: () => UI.ferrs[abaEmp()] });
 
   // ------------------------------------------------------------------ utilitários
   const $ = (s, el) => (el || document).querySelector(s);
@@ -89,15 +91,15 @@
   // Códigos de movimento — código: [nome, tipo-base (regra de saldo), permissão, prefixo do documento] (igual ao Code.gs)
   const MOVS = {
     E01: ['Entrada por NF', 'Entrada', 'entrada', 'NF'], E02: ['Entrada sem NF', 'Entrada', 'entrada', 'EN'],
-    E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'], E04: ['Devolução de EPI p/ higienização', 'Devolução', 'devolucao', 'DV'],
+    E03: ['Devolução ao estoque', 'Devolução', 'devolucao', 'DV'], E04: ['Devolução de EPI p/ higienização', 'Devolução', 'higienizar', 'DV'],
     E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
     S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'], S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
     T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
     A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
     H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'], X01: ['Estorno', 'Estorno', 'estornar', 'ES'],
-    F01: ['Empréstimo de ferramenta', 'Empréstimo', 'emprestar', 'EM'], F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
-    F03: ['Baixa de ferramenta emprestada (perda/extravio)', 'Baixa de empréstimo', 'emprestar', 'BX']
+    F01: ['Empréstimo (ferramenta, EPC ou equipamento)', 'Empréstimo', 'emprestar', 'EM'], F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
+    F03: ['Baixa de item emprestado (perda/extravio)', 'Baixa de empréstimo', 'emprestar', 'BX']
   };
   const GRUPOS_MOV = [['E', 'Entradas'], ['S', 'Saídas'], ['D', 'Sucata / descarte'], ['T', 'Transferência'], ['A', 'Inventário'], ['F', 'Ferramentas'], ['H', 'Histórico'], ['X', 'Estorno']];
   // telas de lançamento: quais códigos cada uma lança
@@ -105,16 +107,35 @@
     entradas: { titulo: 'Entradas', codigos: ['E01', 'E02', 'E03', 'E04'] },
     requisicao: { titulo: 'Requisição de material', codigos: ['S01'] },
     epi: { titulo: 'Entrega de EPI', codigos: ['S02', 'S03'] },
+    higienizacao: { titulo: 'Devolução de EPI p/ higienização', codigos: ['E04'] },
     descarte: { titulo: 'Sucata / descarte', codigos: ['D01', 'D02'] },
     transferencia: { titulo: 'Transferência entre locais', codigos: ['T01'] },
     ferramentas: { titulo: 'Novo empréstimo de ferramenta', codigos: ['F01'] }
   };
-  const podeTela = tela => TELAS[tela].codigos.some(c => pode(MOVS[c][2]));
+  const podeTela = tela => TELAS[tela].codigos.some(podeMov);
   const podeLancar = () => Object.keys(TELAS).some(podeTela);
   const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
-  const ehFerramenta = fam => /^(ferrament|epc\b)/i.test(String(fam || '').trim());
-  const ehEPC = fam => /^epc\b/i.test(String(fam || '').trim());
-  const ehEmprestimo = fam => ehFerramenta(fam) && (ehEPC(fam) || /empr[eé]stimo/i.test(String(fam || '')));
+  // tipo da família (Cadastros → Famílias): Consumo, EPI, EPC, Ferramenta ou Equipamento de apoio. Sem tipo: pelo nome (regra antiga).
+  const TIPOS_FAM = ['Consumo', 'EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
+  let MAPA_FAM = {};
+  const tipoPeloNome = n => { n = String(n || '').trim(); return /^EPI\b/i.test(n) ? 'EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo'; };
+  const tipoFam = fam => { const t = MAPA_FAM[String(fam || '').trim().toLowerCase()]; return TIPOS_FAM.includes(t) ? t : tipoPeloNome(fam); };
+  const ehFerramenta = fam => ['Ferramenta', 'EPC', 'Equipamento de apoio'].includes(tipoFam(fam));
+  const ehEPC = fam => tipoFam(fam) === 'EPC';
+  const ehEQ = fam => tipoFam(fam) === 'Equipamento de apoio';
+  const ehEmprestimo = fam => ehFerramenta(fam) && (tipoFam(fam) !== 'Ferramenta' || /empr[eé]stimo/i.test(String(fam || '')));
+  // telas de empréstimo: uma por tipo, cada uma com o seu acesso
+  const ABA_EMP = {
+    ferramentas: { tipo: 'Ferramenta', titulo: 'Ferramentas · patrimônio e empréstimos', item: 'ferramenta', itens: 'ferramentas', perm: 'emprestar', ex: 'FEM-001-P01' },
+    equipamentos: { tipo: 'Equipamento de apoio', titulo: 'Equipamentos de apoio · patrimônio e empréstimos', item: 'equipamento', itens: 'equipamentos', perm: 'emprestarEQ', ex: 'EAP-001-P01' },
+    epc: { tipo: 'EPC', titulo: 'EPC · empréstimo de equipamentos de proteção coletiva', item: 'EPC', itens: 'EPCs', perm: 'emprestarEPC', ex: 'EPC-001-P01' }
+  };
+  const abaEmp = () => ABA_EMP[UI.aba] ? UI.aba : 'ferramentas';
+  const abaDoTipo = t => Object.keys(ABA_EMP).find(a => ABA_EMP[a].tipo === t) || 'ferramentas';
+  const tipoCod = cod => tipoFam((C.mapa[cod] || {}).fam);
+  const abaDoCod = cod => abaDoTipo(tipoCod(cod));
+  /** pode lançar o código? E04 vale com a higienização ou com Entradas (devolução) */
+  const podeMov = c => c === 'E04' ? pode('higienizar') || pode('devolucao') : pode(MOVS[c][2]);
   const rotMov = c => c + ' · ' + (MOVS[c] ? MOVS[c][0] : '');
   /** código de linhas antigas (sem "Cód. mov."), deduzido pelo tipo — mesma regra do Code.gs */
   function codMovDe(m) {
@@ -129,7 +150,7 @@
   }
   const MOTIVOS_EPI = ['Kit de admissão', 'Troca por desgaste', 'Perda', 'Dano', 'Outro'];
   const DESTINO_EPI = 'Uso individual (EPI)';
-  function ehEPI(fam) { return /^EPI\b/i.test(String(fam || '').trim()); }
+  function ehEPI(fam) { return tipoFam(fam) === 'EPI'; }
   // tipos de EPI com kit de rodízio no início (não contam como durabilidade nos 30 primeiros dias)
   const RODIZIO = /macac|jaqueta/i;
 
@@ -288,7 +309,8 @@
 
     // listas sempre em ordem alfabética (o que é cadastrado depois entra no lugar certo)
     const ordTxt = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true, sensitivity: 'base' });
-    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']) })).sort((a, b) => ordTxt(a.nome, b.nome));
+    MAPA_FAM = {}; (DB.familias || []).forEach(f => { MAPA_FAM[String(f['Família'] || '').trim().toLowerCase()] = String(f['Tipo'] || '').trim(); });
+    const familias = (DB.familias || []).map(f => ({ nome: f['Família'], prefixo: f['Prefixo'], ativo: sim(f['Ativo']), tipo: tipoFam(f['Família']) })).sort((a, b) => ordTxt(a.nome, b.nome));
     const pessoas = (DB.pessoas || []).map(p => ({ nome: p['Nome'], matricula: p['Matrícula'], funcao: p['Função'], ativo: sim(p['Ativo']) })).sort((a, b) => ordTxt(a.nome, b.nome));
     // centros de custo (antigos destinos): código fixo, nome atual
     const destinos = (DB.destinos || []).map(d => ({ cod: String(d['Código'] || d['Destino']), nome: d['Destino'], tipo: d['Tipo'], ativo: sim(d['Ativo']) }))
@@ -684,7 +706,7 @@
       if (aba === 'lotes') { $('#tLotes').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       if (aba === 'painel') { UI.painelModo = filtro; renderPainel(); window.scrollTo(0, 0); return; }
       if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
-      if (aba === 'ferramentas' && filtro) UI.ferr.vista = filtro;
+      if (ABA_EMP[aba] && filtro) UI.ferrs[aba].vista = filtro;
       if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = UI.famPainel; }
       if (aba === 'movimentacoes') { UI.mov.preset = P.preset; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = 'Saída'; UI.mov.fam = UI.famPainel; }
       irPara(aba);
@@ -923,19 +945,29 @@
       card(cas.length, casVenc ? 'vermelho' : 'amarelo', casVenc ? 'CA de EPI vencido' : 'CA de EPI vencendo', cas.slice(0, 2).map(c => 'CA ' + c.ca + ' · ' + fmtD(c.validade)).join(' · ') + (cas.length > 2 ? '…' : ''), verMod('cad_materiais') ? 'cadastros:cas' : '', 'Ver CAs') +
       card(trocas.length, 'azul', 'Troca de EPI prevista', 'próximos ' + C.alertaTroca + ' dias, pela durabilidade', 'painel:epi', 'Ver pessoas') +
       card(x.parados.length, 'azul', 'Itens parados', 'sem saída há ' + C.diasParado + '+ dias', 'estoque:Parado', 'Ver itens') +
-      (fam ? '' : card(devolverInsp().length, 'vermelho', 'Solicitar devolução', 'emprestados com inspeção/calibração vencida: ' + devolverInsp().slice(0, 2).map(e => e.pat + ' · ' + (e.frente || e.pessoa)).join(' · ') + (devolverInsp().length > 2 ? '…' : ''), verMod('ferramentas') ? 'ferramentas:inspecoes' : '', 'Ver') +
-        card(C.unidades.filter(u => u.insp && u.insp !== 'ok').length, C.unidades.some(u => inspBloq(u)) ? 'vermelho' : 'amarelo', 'Inspeção / calibração', C.unidades.filter(u => inspBloq(u)).length + ' vencida(s) ou sem registro · ' + C.unidades.filter(u => u.insp === 'vence').length + ' vencem em ' + C.alertaInsp + ' dias', verMod('ferramentas') ? 'ferramentas:inspecoes' : '', 'Ver unidades'));
+      (fam ? '' : (() => {
+        // só os tipos de empréstimo que o perfil acessa (ferramentas, equipamentos de apoio, EPC)
+        const dvi = devolverInsp().filter(e => verMod(abaDoCod(e.cod)));
+        const ui = C.unidades.filter(u => u.insp && u.insp !== 'ok' && verMod(abaDoCod(u.cod)));
+        const prim = l => l.length ? abaDoCod(l[0].cod) + ':inspecoes' : '';
+        return card(dvi.length, 'vermelho', 'Solicitar devolução', 'emprestados com inspeção/calibração vencida: ' + dvi.slice(0, 2).map(e => e.pat + ' · ' + (e.frente || e.pessoa)).join(' · ') + (dvi.length > 2 ? '…' : ''), prim(dvi), 'Ver') +
+          card(ui.length, ui.some(u => inspBloq(u)) ? 'vermelho' : 'amarelo', 'Inspeção / calibração', ui.filter(u => inspBloq(u)).length + ' vencida(s) ou sem registro · ' + ui.filter(u => u.insp === 'vence').length + ' vencem em ' + C.alertaInsp + ' dias', prim(ui.filter(u => inspBloq(u)).concat(ui)), 'Ver unidades');
+      })());
     return '<h3 class="alertas-tit">Alertas de estoque</h3>' + (cards ? '<div class="alertas-grade">' + cards + '</div>' : '<p class="nota">Nenhum alerta de estoque' + (fam ? ' nesta família' : '') + '.</p>');
   }
   // ------------------------------------------------------------------ SINO: o que precisa da ação de cada perfil
   function avisos() {
     const L = [];
-    const atr = verMod('ferramentas') ? C.emprestimos.filter(e => e.atraso > 0).sort((a, b) => b.atraso - a.atraso) : [];
-    if (atr.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: atr.length + (atr.length > 1 ? ' ferramentas com devolução atrasada' : ' ferramenta com devolução atrasada'),
-      det: atr.slice(0, 2).map(e => (e.pat || e.cod) + ' · ' + e.pessoa + ' · ' + e.atraso + (e.atraso > 1 ? ' dias' : ' dia')).join(' — ') + (atr.length > 2 ? '…' : ''), ir: 'ferramentas', acao: 'Ver' });
-    const dvi = verMod('ferramentas') ? devolverInsp() : [];
-    if (dvi.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: 'Solicitar devolução: ' + dvi.length + (dvi.length > 1 ? ' itens emprestados com inspeção/calibração vencida' : ' item emprestado com inspeção/calibração vencida'),
-      det: dvi.slice(0, 2).map(e => e.pat + ' · ' + (e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa)).join(' — ') + (dvi.length > 2 ? '…' : ''), ir: 'ferramentas', acao: 'Ver' });
+    // atrasos e pedidos de devolução, separados por tela (cada perfil só vê o que acessa)
+    Object.keys(ABA_EMP).filter(verMod).forEach(a => {
+      const A = ABA_EMP[a];
+      const atr = C.emprestimos.filter(e => e.atraso > 0 && abaDoCod(e.cod) === a).sort((x, y) => y.atraso - x.atraso);
+      if (atr.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: atr.length + ' ' + (atr.length > 1 ? A.itens : A.item) + ' com devolução atrasada',
+        det: atr.slice(0, 2).map(e => (e.pat || e.cod) + ' · ' + (e.frente || e.pessoa) + ' · ' + e.atraso + (e.atraso > 1 ? ' dias' : ' dia')).join(' — ') + (atr.length > 2 ? '…' : ''), ir: a, acao: 'Ver' });
+      const dvi = devolverInsp().filter(e => abaDoCod(e.cod) === a);
+      if (dvi.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: 'Solicitar devolução: ' + dvi.length + ' ' + (dvi.length > 1 ? A.itens : A.item) + ' com inspeção/calibração vencida',
+        det: dvi.slice(0, 2).map(e => e.pat + ' · ' + (e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa)).join(' — ') + (dvi.length > 2 ? '…' : ''), ir: a, acao: 'Ver' });
+    });
     if (exigeAprovacao()) { pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
       if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
       const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
@@ -968,7 +1000,7 @@
     const L = avisos(), b = $('#btnSino'), pop = $('#sinoPop');
     if (!b) return;
     b.onclick = e => { e.stopPropagation(); pop.classList.toggle('oculto'); };
-    $$('[data-aviso]', pop).forEach(x => x.onclick = () => { const a = L[+x.dataset.aviso]; pop.classList.add('oculto'); if (a.ir === 'ferramentas') UI.ferr.vista = 'abertos'; irPara(a.ir); });
+    $$('[data-aviso]', pop).forEach(x => x.onclick = () => { const a = L[+x.dataset.aviso]; pop.classList.add('oculto'); if (ABA_EMP[a.ir]) UI.ferrs[a.ir].vista = 'abertos'; irPara(a.ir); });
   }
   document.addEventListener('click', e => { const p = $('#sinoPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.sino-wrap')) p.classList.add('oculto'); });
   function kpi(rot, val, det, cls, ir) {
@@ -1211,7 +1243,7 @@
     const el = alvo || $('#aba-' + tela);
     UI.lancTela = tela;
     const L = UI.lanc = UI.lancs[tela] = UI.lancs[tela] || { itens: [] };
-    const codsOk = TELAS[tela].codigos.filter(x => pode(MOVS[x][2]));
+    const codsOk = TELAS[tela].codigos.filter(podeMov);
     if (!codsOk.length) return renderLancLeitura(tela, el);
     if (!codsOk.includes(L.mov)) { L.mov = codsOk[0]; L.itens = []; }
     const c = L.mov;
@@ -1672,7 +1704,7 @@
     if (!ehFerramenta(fam)) { box.innerHTML = ''; box.classList.add('oculto'); return; }
     box.classList.remove('oculto');
     const S = UI.cf;
-    box.innerHTML = '<div class="ferr-cols"><div><h4>Foto da ferramenta' + (ehEmprestimo(fam) ? ' <span class="obr">*</span>' : '') + '</h4>' +
+    box.innerHTML = '<div class="ferr-cols"><div><h4>Foto do item' + (ehEmprestimo(fam) ? ' <span class="obr">*</span>' : '') + '</h4>' +
       '<div class="ft-cad">' + (S.mini ? '<img src="' + S.mini + '" alt="">' : '<span class="ft-sem" style="width:120px;height:120px">sem foto</span>') + '</div>' +
       '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:6px"><button class="btn peq" type="button" id="cfFoto">' + (S.mini ? 'Trocar foto' : 'Tirar / escolher foto') + '</button>' +
       (S.mini ? '<button class="btn peq" type="button" id="cfSemFoto">Remover</button>' : '') + '</div><p class="nota">Vale para todas as unidades deste material. Em conjunto, fotografe a maleta aberta e completa.</p></div>' +
@@ -1715,7 +1747,7 @@
   /** Janela das peças de um patrimônio: composição, faltas abertas, registrar falta e repor */
   function abrirConjunto(pat) {
     const u = C.mapaUn[pat]; if (!u) return;
-    const comp = compConj(u.cod), ab = faltasAb(pat), rep = CONJ.faltas.filter(f => f.pat === pat && f.reposta_em).slice(0, 15), ed = pode('emprestar');
+    const comp = compConj(u.cod), ab = faltasAb(pat), rep = CONJ.faltas.filter(f => f.pat === pat && f.reposta_em).slice(0, 15), ed = pode(ABA_EMP[abaDoCod(u.cod)].perm);
     const falt = {}; ab.forEach(f => { falt[f.peca] = (falt[f.peca] || 0) + f.qtd; });
     const html = '<div class="conj-topo">' + thumb(u.cod, pat, 96) + '<div><p style="margin:0"><strong>' + esc(pat) + '</strong> ' + esc(u.desc) + '</p>' +
       '<p class="nota" style="margin:2px 0">' + esc([u.modelo, u.serie && 'série ' + u.serie, u.com ? 'com ' + u.com : u.local].filter(Boolean).join(' · ')) + '</p>' +
@@ -1854,21 +1886,23 @@
   const comQuem = e => e.frente ? esc(e.frente) + '<br><span class="nota">resp. ' + esc(e.pessoa) + '</span>' : esc(e.pessoa);
 
   function renderFerramentas() {
-    const el = $('#aba-ferramentas');
-    const F = UI.ferr, ed = pode('emprestar');
+    const A = ABA_EMP[abaEmp()], el = $('#aba-' + abaEmp()), doTipo = cod => tipoCod(cod) === A.tipo;
+    const F = UI.ferr, ed = pode(A.perm);
     if (!F.vista) F.vista = 'abertos';
-    const U = C.unidades.filter(u => u.sit !== 'Baixada');
-    const ab = C.emprestimos.filter(e => e.q > 1e-9);
+    const UT = C.unidades.filter(u => doTipo(u.cod));
+    const U = UT.filter(u => u.sit !== 'Baixada');
+    const ab = C.emprestimos.filter(e => e.q > 1e-9 && doTipo(e.cod));
     const atr = ab.filter(e => e.atraso > 0);
     const pessoasAtr = [...new Set(atr.map(e => e.pessoa))];
-    const nFaltas = new Set(CONJ.faltas.filter(f => !f.reposta_em).map(f => f.pat)).size;
+    const faltasT = CONJ.faltas.filter(f => C.mapaUn[f.pat] && doTipo(C.mapaUn[f.pat].cod));
+    const nFaltas = new Set(faltasT.filter(f => !f.reposta_em).map(f => f.pat)).size;
     const nInsp = U.filter(u => u.insp && u.insp !== 'ok').length;
     const vistas = [['abertos', 'Empréstimos em aberto (' + ab.length + ')'], ['novo', 'Novo empréstimo', 1], ['unidades', 'Unidades / patrimônio (' + U.length + ')'], ['inspecoes', 'Inspeções' + (nInsp ? ' (' + nInsp + ')' : '')], ['faltas', 'Conjuntos incompletos (' + nFaltas + ')']].filter(v => !v[2] || ed);
     if (!vistas.some(v => v[0] === F.vista)) F.vista = 'abertos';
     let corpo = '';
     if (F.vista === 'abertos') {
       const b = norm(F.busca);
-      const lista = ab.filter(e => !b || norm([e.doc, e.cod, e.pat, e.desc, e.pessoa].join(' ')).includes(b));
+      const lista = ab.filter(e => !b || norm([e.doc, e.cod, e.pat, e.desc, e.pessoa, e.frente].join(' ')).includes(b));
       const t = tabela('empr', [
         { t: 'Foto', h: r => thumb(r.cod, r.pat) },
         { t: 'Patrimônio', k: r => r.pat || r.cod, h: r => '<strong>' + esc(r.pat || r.cod) + '</strong><br><span class="nota">' + esc(r.desc) + '</span>' + (r.pat && faltasAb(r.pat).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">falta: ' + esc(faltaTxt(r.pat)) + '</span>' : '') },
@@ -1884,8 +1918,8 @@
       corpo = (dvi.length ? '<p class="msg erro" style="box-shadow:none">Solicitar a devolução (inspeção/calibração vencida): <strong>' + esc(dvi.map(e => e.pat + ' com ' + (e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa)).join(' · ')) + '</strong></p>' : '') +
         (pessoasAtr.length ? '<p class="msg erro" style="box-shadow:none">Com devolução atrasada: <strong>' + esc(pessoasAtr.join(', ')) + '</strong>' +
           (bloqueioAtraso() ? ' — bloqueado(s) para novo empréstimo até devolver' + (pode('liberarAtraso') ? ' (o administrador pode liberar com justificativa).' : '.') : '.') + '</p>' : '') +
-        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="fBusca" placeholder="Patrimônio, ferramenta, pessoa, documento…" value="' + esc(F.busca || '') + '"></div>' +
-        '<button class="btn" type="button" id="fHist">Histórico (F01–F03) em Movimentações</button></div><div id="tEmpr">' + t.html + '</div>';
+        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="fBusca" placeholder="Patrimônio, ' + A.item + ', pessoa, equipe, documento…" value="' + esc(F.busca || '') + '"></div>' +
+        (verMod('movimentacoes') ? '<button class="btn" type="button" id="fHist">Histórico (F01–F03) em Movimentações</button>' : '') + '</div><div id="tEmpr">' + t.html + '</div>';
     } else if (F.vista === 'novo') {
       const N = F.novo = F.novo || { itens: [] };
       const prazo = num(C.cfg['Prazo padrão de empréstimo (dias)']) || 1;
@@ -1893,7 +1927,7 @@
       const avisos = N.pessoa ? atrasosDe(N.pessoa) : [];
       const paraEq = N.para === 'equipe';
       const vencAntes = N.itens.map(p => C.mapaUn[p]).filter(u => u && u.proxInsp && u.proxInsp < (N.prev || somaDias(C.hoje, prazo)));
-      corpo = '<p class="nota">Saída de ferramenta por unidade (patrimônio). Ela sai do saldo disponível até a devolução (F02) ou a baixa por perda (F03). ' +
+      corpo = '<p class="nota">Saída de ' + A.item + ' por unidade (patrimônio). Ela sai do saldo disponível até a devolução (F02) ou a baixa por perda (F03). ' +
         (bloqueioAtraso() ? 'Quem está com devolução atrasada não retira outra (bloqueio ligado em Configurações).' : 'Bloqueio por atraso desligado em Configurações.') + '</p>' +
         '<div class="painel"><div class="form-grade">' +
         '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="nData" max="' + C.hoje + '" value="' + esc(N.data || C.hoje) + '"></div>' +
@@ -1908,7 +1942,7 @@
         (avisos.length ? '<p class="msg erro" style="box-shadow:none">' + esc(N.pessoa) + ' está com devolução atrasada: ' + esc(avisos.map(e => (e.pat || e.cod) + ' (' + e.doc + ', ' + e.atraso + ' dia(s))').join(', ')) + '.' +
           (bloqueioAtraso() ? (pode('liberarAtraso') ? ' Para emprestar mesmo assim, você precisará justificar a liberação.' : ' Novo empréstimo bloqueado até a devolução.') : '') + '</p>' : '') +
         '<datalist id="dlUn">' + disp.map(u => '<option value="' + esc(u.pat + ' — ' + u.desc) + '">' + esc(u.local + (u.modelo ? ' · ' + u.modelo : '') + (faltasAb(u.pat).length ? ' · INCOMPLETO (falta: ' + faltaTxt(u.pat) + ')' : '') + (inspBloq(u) ? ' · BLOQUEADA: ' + u.ctl.toUpperCase() + (u.insp === 'sem' ? ' NÃO REGISTRADA' : ' VENCIDA') : '')) + '</option>').join('') + '</datalist>' +
-        '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Ferramenta / EPC (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: FEM-001-P01)"></div>' +
+        '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>' + esc(A.item.charAt(0).toUpperCase() + A.item.slice(1)) + ' (patrimônio) — ' + disp.length + ' disponível(is)</label><input type="text" id="nUn" list="dlUn" placeholder="Digite o patrimônio ou o nome (ex.: ' + A.ex + ')"></div>' +
         '<button class="btn" type="button" id="nAdd">Adicionar</button><button class="btn" type="button" id="nLimpa" title="Apaga o que foi digitado nesta linha">Limpar linha</button></div>' +
         '<div style="margin-top:10px">' + (N.itens.length ? '<div class="tab-wrap"><table><tbody>' + N.itens.map((p, k) => { const u = C.mapaUn[p]; return '<tr><td style="width:52px">' + thumb(u.cod, p) + '</td><td><strong>' + esc(p) + '</strong> ' + esc(u.desc) + (faltasAb(p).length ? '<br><span class="selo repor">Incompleto</span> <span class="nota">sai sem: ' + esc(faltaTxt(p)) + '</span>' : '') + '</td><td>' + esc(u.local) + '</td><td class="nota">' + esc([u.modelo, u.serie && 'série ' + u.serie].filter(Boolean).join(' · ')) + '</td><td><button class="btn peq perigo" type="button" data-nrm="' + k + '">Remover</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma ferramenta adicionada.</div>') + '</div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="nLimpar">Limpar</button><button class="btn prim" type="button" id="nGravar">Registrar F01 · empréstimo</button></div></div>';
@@ -1933,7 +1967,7 @@
         (comCtl.length ? '<div id="tInsp">' + t.html + '</div>' : '<div class="vazio">Nenhum material com controle periódico. Configure em Cadastros → Materiais → editar a ferramenta ou o EPC → Controle periódico.</div>');
     } else if (F.vista === 'faltas') {
       const fl = F.fltSit || 'abertas', b = norm(F.buscaFl);
-      const lista = CONJ.faltas.filter(f => (fl === 'todas' || (fl === 'abertas' ? !f.reposta_em : f.reposta_em)) && (!b || norm([f.pat, f.peca, f.pessoa, f.doc, (C.mapaUn[f.pat] || {}).desc].join(' ')).includes(b)));
+      const lista = faltasT.filter(f => (fl === 'todas' || (fl === 'abertas' ? !f.reposta_em : f.reposta_em)) && (!b || norm([f.pat, f.peca, f.pessoa, f.doc, (C.mapaUn[f.pat] || {}).desc].join(' ')).includes(b)));
       const t = tabela('faltas', [
         { t: 'Foto', h: r => thumb(r.conjunto || (C.mapaUn[r.pat] || {}).cod, r.pat) },
         { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong><br><span class="nota">' + esc((C.mapaUn[r.pat] || {}).desc || '') + '</span>' },
@@ -1949,11 +1983,11 @@
         '<div id="tFlt">' + t.html + '</div>';
     } else {
       const b = norm(F.buscaUn), fs = F.sitUn || '';
-      const lista = C.unidades.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || norm([u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ')).includes(b)));
+      const lista = UT.filter(u => (!fs ? u.sit !== 'Baixada' : u.sit === fs) && (!b || norm([u.pat, u.cod, u.desc, u.modelo, u.serie, u.local, u.com].join(' ')).includes(b)));
       const t = tabela('unid', [
         { t: 'Foto', h: r => thumb(r.cod, r.pat) },
         { t: 'Patrimônio', k: r => r.pat, h: r => '<strong>' + esc(r.pat) + '</strong>' + (compConj(r.cod).length ? '<br><span class="nota">conjunto · ' + compConj(r.cod).length + ' itens</span>' : '') },
-        { t: 'Ferramenta', k: r => r.desc, h: r => esc(r.desc) + (r.modelo || r.serie ? '<br><span class="nota">' + esc([r.modelo, r.serie && 'série ' + r.serie].filter(Boolean).join(' · ')) + '</span>' : '') },
+        { t: A.item.charAt(0).toUpperCase() + A.item.slice(1), k: r => r.desc, h: r => esc(r.desc) + (r.modelo || r.serie ? '<br><span class="nota">' + esc([r.modelo, r.serie && 'série ' + r.serie].filter(Boolean).join(' · ')) + '</span>' : '') },
         { t: 'Situação', k: r => r.sit, h: r => seloUn(r) + (r.sit === 'Em manutenção' || r.sit === 'Baixada' ? '<br><span class="nota">' + esc(r.motivo) + '</span>' : '') +
           (faltasAb(r.pat).length ? '<br><span class="selo repor">Incompleto</span><br><span class="nota">falta: ' + esc(faltaTxt(r.pat)) + '</span>' : '') },
         { t: 'Calibração / inspeção', k: r => r.insp ? ({ sem: 0, vencida: 1, vence: 2, ok: 3 }[r.insp] + (r.proxInsp || '')) : '9', h: r => seloInsp(r) + (r.insp && r.insp !== 'sem' ? '<br><span class="nota">' + esc(r.ctl + (r.cert ? ' · cert. ' + r.cert : '')) + '</span>' : '') },
@@ -1964,10 +1998,10 @@
           ' <button class="btn peq" type="button" data-pc="' + esc(r.pat) + '">' + (compConj(r.cod).length || faltasAb(r.pat).length ? 'Peças / checklist' : 'Checklist') + '</button>' }
       ], lista, { ordem: { c: 1, d: 1 } });
       F._t = t;
-      const ferMats = C.mats.filter(m => m.ativo && ehFerramenta(m.fam));
+      const ferMats = C.mats.filter(m => m.ativo && tipoFam(m.fam) === A.tipo);
       const conf = ferMats.map(m => { const n = C.unidades.filter(u => u.cod === m.cod && u.sit !== 'Baixada').length; const emp = ab.filter(e => e.cod === m.cod).reduce((s, e) => s + e.q, 0); return { m, n, total: Math.round(m.saldo + emp) }; }).filter(x => x.n > 0 && x.n !== x.total);
       corpo = (ed ? '<details class="painel"' + (F.abrirCad ? ' open' : '') + '><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Cadastrar unidades (gera os códigos de patrimônio)</summary><div class="form-grade" style="margin-top:12px">' +
-          '<div class="campo largo"><label>Ferramenta (material) <span class="obr">*</span></label><select id="uMat"><option value="">Selecione…</option>' + ferMats.map(m => '<option value="' + esc(m.cod) + '">' + esc(m.cod + ' — ' + m.desc + ' · saldo ' + qtd(m.saldo)) + '</option>').join('') + '</select></div>' +
+          '<div class="campo largo"><label>' + esc(A.item.charAt(0).toUpperCase() + A.item.slice(1)) + ' (material) <span class="obr">*</span></label><select id="uMat"><option value="">Selecione…</option>' + ferMats.map(m => '<option value="' + esc(m.cod) + '">' + esc(m.cod + ' — ' + m.desc + ' · saldo ' + qtd(m.saldo)) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Quantidade de unidades <span class="obr">*</span></label><input type="number" id="uQ" min="1" max="200" step="1" value="1"></div>' +
           '<div class="campo"><label>Local</label>' + selLocal('uLoc', '', { soAtivos: true }) + '</div>' +
           '<div class="campo"><label>Marca / modelo</label><input type="text" id="uMod"></div>' +
@@ -1980,14 +2014,14 @@
         (ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length ? '<p class="msg aviso" style="box-shadow:none;max-width:none">Sem foto (' + ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length + '): ' +
           esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em Cadastros → Materiais → editar o item.</p>' : '') +
         (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
-        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ferramenta, modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
+        '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ' + A.item + ', modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
         '<div class="campo"><label>Situação</label><select id="uSit"><option value="">Ativas</option>' + ['Disponível', 'Emprestada', 'Atrasada', 'Em manutenção', 'Baixada'].map(s => '<option' + (s === fs ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
         '<button class="btn" type="button" id="uEtiq">Imprimir etiquetas (' + lista.length + ')</button></div><div id="tUnid">' + t.html + '</div>';
     }
-    const n = s => C.unidades.filter(u => u.sit === s).length;
-    el.innerHTML = '<h2 class="secao">Ferramentas · patrimônio e empréstimos</h2>' +
+    const n = s => UT.filter(u => u.sit === s).length;
+    el.innerHTML = '<h2 class="secao">' + esc(A.titulo) + '</h2>' +
       '<div class="kpis" style="margin-top:0">' +
-      kpi('Unidades ativas', String(U.length), C.unidades.length - U.length ? (C.unidades.length - U.length) + ' baixada(s)' : 'por patrimônio') +
+      kpi('Unidades ativas', String(U.length), UT.length - U.length ? (UT.length - U.length) + ' baixada(s)' : 'por patrimônio') +
       kpi('Disponíveis', String(n('Disponível')), 'para emprestar') +
       kpi('Emprestadas', String(n('Emprestada') + n('Atrasada')), ab.length + ' em aberto') +
       kpi('Atrasadas', String(atr.length), pessoasAtr.length ? pessoasAtr.length + ' pessoa(s)' : 'nenhuma', atr.length ? 'alerta' : '') +
@@ -2028,7 +2062,7 @@
     const add = () => {
       const p = String($('#nUn').value || '').split(' — ')[0].trim().toUpperCase();
       const u = C.mapaUn[p];
-      if (!u) { toast('Escolha uma ferramenta da lista (patrimônio).', 'erro'); return; }
+      if (!u || !doTipo(u.cod)) { toast('Escolha ' + (A.tipo === 'EPC' ? 'um EPC' : A.tipo === 'Ferramenta' ? 'uma ferramenta' : 'um equipamento') + ' da lista (patrimônio).', 'erro'); return; }
       if (u.sit !== 'Disponível') { toast(p + ' está ' + u.sit.toLowerCase() + '.', 'erro'); return; }
       if (inspBloq(u)) { toast(p + ' bloqueada: ' + u.ctl.toLowerCase() + (u.insp === 'sem' ? ' não registrada' : ' vencida desde ' + fmtD(u.proxInsp)) + '. Registre a ' + u.ctl.toLowerCase() + ' antes de emprestar.', 'erro'); return; }
       guardaNovo(); N.itens.push(p); renderFerramentas(); $('#nUn').focus();
@@ -2042,7 +2076,7 @@
       guardaNovo();
       const paraEq = N.para === 'equipe';
       if (paraEq && !N.frente) { toast('Escolha a equipe / frente.', 'erro'); return; }
-      if (!N.data || !N.pessoa || !N.prev || !N.itens.length) { toast('Preencha data, ' + (paraEq ? 'responsável' : 'quem retira') + ', devolver até e pelo menos uma ferramenta.', 'erro'); return; }
+      if (!N.data || !N.pessoa || !N.prev || !N.itens.length) { toast('Preencha data, ' + (paraEq ? 'responsável' : 'quem retira') + ', devolver até e pelo menos um item.', 'erro'); return; }
       const inc = N.itens.filter(p => faltasAb(p).length).map(p => p + ' sem ' + faltaTxt(p));
       const dados = { mov: 'F01', tipo: 'Empréstimo', data: N.data, pessoa: N.pessoa, frente: paraEq ? N.frente : '', destino: N.dest || '', prevista: N.prev, observacao: [N.obs || '', inc.length ? 'Saiu incompleto: ' + inc.join('; ') : ''].filter(Boolean).join(' · '),
         itens: N.itens.map(p => ({ codigo: C.mapaUn[p].cod, patrimonio: p, quantidade: 1, local: C.mapaUn[p].local })) };
@@ -2065,7 +2099,7 @@
         dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
       }
       const r = await gravar('movimentar', dados, e.target, r => 'Empréstimo ' + r.documento + ' registrado: ' + dados.itens.map(i => i.patrimonio).join(', ') + '.');
-      if (r) { UI.ferr.novo = { itens: [], data: N.data, para: N.para }; UI.ferr.vista = 'abertos'; if (UI.aba === 'ferramentas') renderFerramentas(); }
+      if (r) { UI.ferr.novo = { itens: [], data: N.data, para: N.para }; UI.ferr.vista = 'abertos'; if (ABA_EMP[UI.aba]) renderFerramentas(); }
     };
   }
   // ---- calibração / inspeção / teste periódico de uma unidade
@@ -2096,7 +2130,7 @@
       if (!r) return;
       if (r.aviso) toast(r.aviso, 'aviso');
       if (FC.foto) { const rf = await enviar('conjSalvarFoto', { chave: 'I:' + r.id, foto: FC.foto, mini: FC.mini }); if (!rf.ok) toast('A inspeção foi registrada, mas a foto não: ' + (rf.erro || 'erro'), 'erro'); else await carregarConj(); }
-      fecharModal(); if (UI.aba === 'ferramentas') renderFerramentas();
+      fecharModal(); if (ABA_EMP[UI.aba]) renderFerramentas();
     };
   }
   function historicoInspecao(pat) {
@@ -2116,7 +2150,7 @@
     if ($('#uGerar')) $('#uGerar').onclick = async e => {
       const d = { codigo: $('#uMat').value, quantidade: num($('#uQ').value), local: $('#uLoc').value, modelo: $('#uMod').value.trim(), serie: $('#uSer').value.trim(),
         observacao: $('#uObs').value.trim(), darEntrada: $('#uEnt').checked, valorUnitario: num($('#uVu').value) };
-      if (!d.codigo || !(d.quantidade >= 1)) { toast('Escolha a ferramenta e a quantidade.', 'erro'); return; }
+      if (!d.codigo || !(d.quantidade >= 1)) { toast('Escolha o material e a quantidade.', 'erro'); return; }
       UI.ferr.abrirCad = true;
       await gravar('salvarFerramenta', d, e.target, r => 'Patrimônio(s) gerado(s): ' + r.patrimonios.join(', ') + (r.documento ? ' · entrada ' + r.documento : '') + '.');
     };
@@ -2292,11 +2326,14 @@
     }
     const fs = l.cod.length <= 11 ? 10 : l.cod.length <= 14 ? 8.5 : 7;
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    return '<div class="e pat"><div class="tj"' + (l.epc ? ' style="' + COR_EPC + '"' : '') + '>' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"' + (l.epc ? ' style="border-bottom-color:#2fa865"' : '') + '><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
-      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd"' + (l.epc ? ' style="' + COR_EPC + '"' : '') + '>NÃO REMOVA · DEVOLVER AO ALMOXARIFADO</div></div></div>';
+    const T = tarja(l);
+    return '<div class="e pat"><div class="tj"' + (T.cor ? ' style="' + T.cor + '"' : '') + '>' + T.txt + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"' + (T.linha ? ' style="border-bottom-color:' + T.linha + '"' : '') + '><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
+      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd"' + (T.cor ? ' style="' + T.cor + '"' : '') + '>NÃO REMOVA · DEVOLVER AO ALMOXARIFADO</div></div></div>';
   }
   // EPC: tarja e rodapé verde TPC claro (353) com texto azul TPC, no lugar do azul de patrimônio
   const COR_EPC = 'background:#80e0a7;color:#0047bb';
+  // tarja por tipo: ferramenta = azul PATRIMÔNIO (padrão), EPC = verde EPI / EPC, equipamento de apoio = preta EQUIPAMENTO
+  const tarja = l => l.epc ? { txt: 'EPI / EPC', cor: COR_EPC, linha: '#2fa865' } : l.eq ? { txt: 'EQUIPAMENTO', cor: 'background:#1d1d1b;color:#fff', linha: '#1d1d1b' } : { txt: 'PATRIMÔNIO', cor: '', linha: '' };
   // etiqueta de patrimônio: tarja lateral azul (PATRIMÔNIO) + faixa de rodapé com o aviso de devolução
   const CSS_PAT = '.e.pat{padding:0;flex-direction:row;align-items:stretch;gap:0}' +
     '.tj{background:#0047bb;color:#fff;font-weight:700;letter-spacing:.08em;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;display:flex;align-items:center;justify-content:center;flex:0 0 auto}' +
@@ -2456,11 +2493,11 @@
       const comRod = g.h >= 18 && g.w >= 45, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
       const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * (g.w < 60 ? 0.33 : 0.3), 40)), livreP = g.w - tj - qp - 7;
       const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
-      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt' + (l.epc ? ';' + COR_EPC : '') + '">' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
-        '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"' + (l.epc ? ' style="border-bottom-color:#2fa865"' : '') + '><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
+      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt' + (tarja(l).cor ? ';' + tarja(l).cor : '') + '">' + tarja(l).txt + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
+        '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"' + (tarja(l).linha ? ' style="border-bottom-color:' + tarja(l).linha + '"' : '') + '><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
         (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(' + fsDescPat(l.desc, g.w < 60 ? 6.2 : 6.6, livreP + 1) + 'pt * var(--k));line-height:1.15;max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden">' + esc(l.desc || '') + '</div>') +
         (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
-        (comRod ? '<div class="rd" style="' + (l.epc ? COR_EPC + ';' : '') + 'height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
+        (comRod ? '<div class="rd" style="' + (tarja(l).cor ? tarja(l).cor + ';' : '') + 'height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
     }
     if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
     return '<div class="q">' + qrSVG(l.cod, qr.toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span>' +
@@ -2536,7 +2573,7 @@
         '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
     }
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FD' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '^FS' +
+    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FD' + tarja(l).txt + '^FS' +
       '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDNÃO REMOVA · DEVOLVER AO ALMOXARIFADO^FS' +
       '^FO32,10^BQN,2,4^FDMA,' + zt(l.cod) + '^FS' +
       '^FO150,14^A0N,' + (l.cod.length <= 11 ? 30 : 24) + ',' + (l.cod.length <= 11 ? 22 : 18) + '^FB244,1,0,L^FD' + zt(l.cod) + '^FS^FO150,46^GB240,2,2^FS' +
@@ -2552,7 +2589,7 @@
   }
 
   function imprimirEtiquetas(lista) {
-    abrirEtiquetas('patrimonio', lista.map(u => ({ cod: u.pat, desc: u.desc, modelo: u.modelo || '', serie: u.serie || '', epc: ehEPC((C.mapa[u.cod] || {}).fam), copias: 1 })), 'Etiquetas de patrimônio');
+    abrirEtiquetas('patrimonio', lista.map(u => ({ cod: u.pat, desc: u.desc, modelo: u.modelo || '', serie: u.serie || '', epc: ehEPC((C.mapa[u.cod] || {}).fam), eq: ehEQ((C.mapa[u.cod] || {}).fam), copias: 1 })), 'Etiquetas de patrimônio');
   }
 
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
@@ -2569,7 +2606,7 @@
   function coletarAssinatura(pessoa, itens, data, motivo, textoPronto) {
     return new Promise(res => {
       const decl = textoPronto || textoDeclaracao(pessoa, itens, data, motivo);
-      abrirModal(textoPronto ? 'Termo de responsabilidade · empréstimo de ferramenta' : 'Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
+      abrirModal(textoPronto ? 'Termo de responsabilidade · empréstimo de ' + ABA_EMP[abaEmp()].item : 'Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
         '<p class="nota">Peça para <strong>' + esc(pessoa) + '</strong> assinar com o dedo (ou caneta) no quadro abaixo.</p>' +
         '<div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha">Assinatura de ' + esc(pessoa) + '</span></div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="assLimpar">Limpar</button><button class="btn" type="button" id="assCanc">Cancelar</button><button class="btn prim" type="button" id="assOk">Confirmar entrega</button></div>', 'assin', true);
@@ -2718,7 +2755,7 @@
       if (!ficha) e.push('sem Nº da ficha');
       if (!it.data || it.data === 'inválida') e.push('data inválida'); else if (it.data > C.hoje) e.push('data futura');
       if (it.mat && !it.mov) it.mov = codMovDe({ 'Tipo': it.tipo, 'NF': it.nf, 'Fornecedor': it.forn, 'Justificativa': it.just, 'Família': it.mat.fam, 'Local': it.loc });
-      if (!IMPORTAVEIS.includes(it.mov)) e.push('tipo inválido (use E01, E02, E03, E04, S01, S02, D01, D02 ou T01)'); else if (!pode(MOVS[it.mov][2])) e.push('seu perfil não lança ' + it.mov);
+      if (!IMPORTAVEIS.includes(it.mov)) e.push('tipo inválido (use E01, E02, E03, E04, S01, S02, D01, D02 ou T01)'); else if (!podeMov(it.mov)) e.push('seu perfil não lança ' + it.mov);
       if (it.mov === 'E01' && (!it.nf || !it.forn)) e.push('E01 exige NF e fornecedor');
       if (it.mov === 'S01' && it.mat && it.mat.epi) e.push('EPI é S02');
       if ((it.mov === 'S02' || it.mov === 'E04') && it.mat && !it.mat.epi) e.push(it.mov + ' só para EPI');
@@ -3374,7 +3411,7 @@
         '<div class="campo"><label>Estoque mínimo</label><input type="number" min="0" step="any" id="cMin" value="' + (E ? E.min : '') + '"></div>' +
         '<div class="campo"><label>Estoque máximo</label><input type="number" min="0" step="any" id="cMax" value="' + (E ? E.max : '') + '"></div>' +
         '<div class="campo"><label>Prazo de reposição (dias)</label><input type="number" min="0" step="1" id="cPrazo" value="' + (E && E.prazoProprio != null ? E.prazoProprio : '') + '" placeholder="Padrão: ' + C.prazoPad + '"></div>' +
-        '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Controle periódico <span class="nota">(ferramenta / EPC)</span></label><select id="cCtl">' + ['Não tem', 'Calibração', 'Inspeção', 'Teste'].map(x => '<option' + ((E && E.ctl ? E.ctl : 'Não tem') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Controle periódico <span class="nota">(itens de empréstimo)</span></label><select id="cCtl">' + ['Não tem', 'Calibração', 'Inspeção', 'Teste'].map(x => '<option' + ((E && E.ctl ? E.ctl : 'Não tem') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Periodicidade (dias)</label><input type="number" id="cPer" min="1" max="3650" step="1" value="' + (E && E.ctl ? E.per : '') + '" placeholder="Ex.: 180"></div>' +
         '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
@@ -3488,14 +3525,17 @@
       t = tabela('cadFam', [
         { t: 'Família', k: r => r.nome, h: r => esc(r.nome) },
         { t: 'Prefixo do código', k: r => r.prefixo, h: r => '<strong>' + esc(r.prefixo) + '</strong>' },
+        { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
         { t: 'Materiais', num: 1, k: r => cont[r.nome] || 0, h: r => qtd(cont[r.nome] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.familias, { clique: r => { UI.edit = { tipo: 'familias', reg: r }; renderCadastros(); } });
       corpo = '<div class="painel"><h3>' + (E ? 'Editar família' : 'Nova família') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><input type="text" id="fNome" value="' + esc(E ? E.nome : '') + '"' + (E ? ' readonly' : '') + '></div>' +
         '<div class="campo"><label>Prefixo (2 a 4 letras) <span class="obr">*</span></label><input type="text" id="fPre" maxlength="4" style="text-transform:uppercase" value="' + esc(E ? E.prefixo : '') + '"' + (E && cont[E.nome] ? ' readonly' : '') + '></div>' +
+        '<div class="campo"><label>Tipo <span class="obr">*</span></label><select id="fTipo">' + TIPOS_FAM.map(x => '<option' + ((E ? E.tipo : 'Consumo') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         '<label class="check"><input type="checkbox" id="fAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativa</label>' +
-        '</div><p class="nota">EPIs ficam fora por enquanto. Quando for incluir, basta criar a família aqui.</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
+        '</div><p class="nota">O tipo decide onde o material aparece: <strong>EPI</strong> (Entrega de EPI, com CA e ficha), <strong>EPC</strong> (Segurança → Empréstimo EPC), <strong>Ferramenta</strong> (Lançar → Ferramentas), <strong>Equipamento de apoio</strong> (Lançar → Equip. de apoio) ou <strong>Consumo</strong> (requisição comum). EPC, ferramenta e equipamento de apoio têm patrimônio e empréstimo.' +
+        (E && cont[E.nome] ? ' Esta família já tem ' + cont[E.nome] + ' material(is): mudar o tipo muda a tela e as regras deles.' : '') + '</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
 
     const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', frentes: 'pessoas', destinos: 'destinos', familias: 'familias' }[sub];
@@ -3673,7 +3713,7 @@
       if (sub === 'pessoas') { acao = 'salvarPessoa'; dados = { nome: $('#pNome').value.trim().toUpperCase(), matricula: $('#pMat').value.trim(), funcao: $('#pFunc').value.trim().toUpperCase(), ativo: $('#pAtivo').checked }; if (!dados.nome) { toast('Informe o nome.', 'erro'); return; } msg = 'Pessoa salva.'; }
       if (sub === 'frentes') { acao = 'salvarFrente'; dados = { frente: $('#frNome').value.trim(), descricao: $('#frDesc').value.trim(), ativo: E ? $('#frAtivo').checked : true, novo: !E }; if (!dados.frente) { toast('Informe o nome da equipe / frente.', 'erro'); return; } msg = 'Equipe / frente salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
-      if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
+      if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked, tipo: $('#fTipo').value }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
       const r = await gravar(acao, dados, e.target, msg);
       if (r && sub === 'materiais' && ehFerramenta(dados.familia)) await posSalvarFerr(r.codigo || dados.codigo);
       if (r) { UI.edit = null; renderCadastros(); }
@@ -4138,7 +4178,8 @@
   const RENDER = {
     painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
-    transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas,
+    transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
+    higienizacao: () => renderLancar('higienizacao'),
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', destinos: 'cad_cc', familias: 'cad_familias' };
@@ -4146,7 +4187,7 @@
     painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
     requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
-    ferramentas: () => verMod('ferramentas'),
+    ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => Object.values(CAD_MOD).some(verMod),
     fechamento: () => verMod('fechamento') || pode('fechar'),
