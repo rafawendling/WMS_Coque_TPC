@@ -7,6 +7,7 @@ async function garantir(db) {
   if (PRONTO) return;
   await db.batch([
     db.prepare('CREATE TABLE IF NOT EXISTS ConjFotos (chave TEXT PRIMARY KEY, foto TEXT, mini TEXT, atualizado TEXT, por TEXT)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS ConjPartes (chave TEXT NOT NULL, n INTEGER NOT NULL, dados TEXT, PRIMARY KEY (chave, n))'),
     db.prepare('CREATE TABLE IF NOT EXISTS ConjComposicao (conjunto TEXT NOT NULL, ordem INTEGER NOT NULL, peca TEXT NOT NULL, qtd REAL NOT NULL, PRIMARY KEY (conjunto, ordem))'),
     db.prepare('CREATE TABLE IF NOT EXISTS ConjFaltas (id INTEGER PRIMARY KEY AUTOINCREMENT, pat TEXT NOT NULL, conjunto TEXT, peca TEXT NOT NULL, qtd REAL NOT NULL, ' +
       'data TEXT, doc TEXT, pessoa TEXT, registrado_em TEXT, registrado_por TEXT, reposta_em TEXT, rep_nf TEXT, rep_fornecedor TEXT, rep_valor REAL, rep_obs TEXT, reposto_por TEXT)')
@@ -48,8 +49,16 @@ export async function acaoConjunto(db, acao, d) {
     return { ok: true, fotos, comp: c.results, faltas: x.results };
   }
   if (acao === 'conjFoto') {
-    const r = await db.prepare('SELECT foto, atualizado, por FROM ConjFotos WHERE chave = ?').bind(txt(d.chave, 80)).first();
-    return { ok: true, foto: r ? r.foto : null, atualizado: r ? r.atualizado : null, por: r ? r.por : null };
+    const ch = txt(d.chave, 80);
+    const r = await db.prepare('SELECT foto, atualizado, por FROM ConjFotos WHERE chave = ?').bind(ch).first();
+    let foto = r ? r.foto : null;
+    // PDF grande: guardado em partes (ConjPartes); a coluna foto traz 'partes:<n>:<mime>'
+    const m = /^partes:(\d+):([\w/.+-]+)$/.exec(foto || '');
+    if (m) {
+      const ps = await db.prepare('SELECT dados FROM ConjPartes WHERE chave = ? ORDER BY n').bind(ch).all();
+      foto = 'data:' + m[2] + ';base64,' + ps.results.map(x => x.dados).join('');
+    }
+    return { ok: true, foto,  atualizado: r ? r.atualizado : null, por: r ? r.por : null };
   }
 
   const mods = acao === 'conjSalvarComp' || (acao === 'conjSalvarFoto' && /^M:/.test(d.chave || '')) ? MOD_CAD : MOD_FERR;
@@ -58,11 +67,24 @@ export async function acaoConjunto(db, acao, d) {
   if (acao === 'conjSalvarFoto') {
     const chave = txt(d.chave, 80);
     if (!/^(M|U|I|C):[A-Z0-9-]+$/i.test(chave)) return { ok: false, erro: 'Foto sem item.' };
-    if (!d.foto) { await db.prepare('DELETE FROM ConjFotos WHERE chave = ?').bind(chave).run(); return { ok: true }; }
-    const foto = String(d.foto), mini = String(d.mini || '');
+    if (!d.foto) { await db.batch([db.prepare('DELETE FROM ConjFotos WHERE chave = ?').bind(chave), db.prepare('DELETE FROM ConjPartes WHERE chave = ?').bind(chave)]); return { ok: true }; }
+    const foto = String(d.foto);
+    // certificado de inspeção/calibração (I:) também aceita PDF, até 10 MB, guardado em partes
+    if (/^I:/i.test(chave) && /^data:application\/pdf;base64,/.test(foto)) {
+      const b64 = foto.slice(foto.indexOf(',') + 1);
+      if (b64.length > 14000000) return { ok: false, erro: 'PDF grande demais (máximo 10 MB).' };
+      const TAM = 700000, partes = [];
+      for (let i = 0; i < b64.length; i += TAM) partes.push(b64.slice(i, i + TAM));
+      await db.batch([db.prepare('DELETE FROM ConjPartes WHERE chave = ?').bind(chave)].concat(
+        partes.map((x, i) => db.prepare('INSERT INTO ConjPartes (chave, n, dados) VALUES (?, ?, ?)').bind(chave, i, x)),
+        [db.prepare('INSERT OR REPLACE INTO ConjFotos (chave, foto, mini, atualizado, por) VALUES (?, ?, ?, ?, ?)').bind(chave, 'partes:' + partes.length + ':application/pdf', 'pdf', agora(), p.usuario)]));
+      return { ok: true };
+    }
+    const mini = String(d.mini || '');
     if (!/^data:image\/(jpeg|png|webp);base64,/.test(foto) || !/^data:image\//.test(mini)) return { ok: false, erro: 'Imagem inválida.' };
     if (foto.length > 1400000 || mini.length > 80000) return { ok: false, erro: 'Imagem grande demais.' };
-    await db.prepare('INSERT OR REPLACE INTO ConjFotos (chave, foto, mini, atualizado, por) VALUES (?, ?, ?, ?, ?)').bind(chave, foto, mini, agora(), p.usuario).run();
+    await db.batch([db.prepare('DELETE FROM ConjPartes WHERE chave = ?').bind(chave),
+      db.prepare('INSERT OR REPLACE INTO ConjFotos (chave, foto, mini, atualizado, por) VALUES (?, ?, ?, ?, ?)').bind(chave, foto, mini, agora(), p.usuario)]);
     return { ok: true };
   }
   if (acao === 'conjSalvarComp') {

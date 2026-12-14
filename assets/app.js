@@ -1704,6 +1704,29 @@
       inp.click();
     });
   }
+  /** certificado: imagem (reduzida) ou PDF (até 10 MB, sem alteração) */
+  function escolherCertificado() {
+    return new Promise(res => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*,application/pdf,.pdf';
+      inp.onchange = async () => {
+        const f = inp.files && inp.files[0]; if (!f) return res(null);
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+          if (f.size > 10 * 1024 * 1024) { toast('PDF grande demais (máximo 10 MB).', 'erro'); return res(null); }
+          const fr = new FileReader();
+          fr.onload = () => res({ foto: String(fr.result).replace(/^data:[^;]*;/, 'data:application/pdf;'), mini: 'pdf', pdf: true, nome: f.name });
+          fr.onerror = () => { toast('Não consegui ler o PDF.', 'erro'); res(null); };
+          fr.readAsDataURL(f); return;
+        }
+        try { res(await lerImagem(f)); } catch (e) { toast(e.message, 'erro'); res(null); }
+      };
+      inp.click();
+    });
+  }
+  function abrirPdfDataUrl(du) {
+    const b = atob(du.slice(du.indexOf(',') + 1)), u8 = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i);
+    return URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));
+  }
   /** foto ampliada numa camada própria (por cima de qualquer janela aberta) */
   async function verFoto(chave, titulo) {
     let z = $('#fotoZoom'); if (z) z.remove();
@@ -1714,6 +1737,13 @@
     $('.fechar', z).onclick = fechar; z.onclick = e => { if (e.target === z) fechar(); };
     const r = await chamar('conjFoto', { chave });
     if (!z.isConnected) return;
+    if (r && r.foto && /^data:application\/pdf/.test(r.foto)) {
+      const url = abrirPdfDataUrl(r.foto);
+      $('.corpo', z).innerHTML = '<iframe src="' + url + '" title="PDF" style="display:block;width:min(900px,85vw);height:75vh;border:0"></iframe>' +
+        '<p class="nota" style="text-align:center"><a href="' + url + '" target="_blank" rel="noopener">Abrir o PDF em nova aba</a>' +
+        (r.atualizado ? ' · enviado por ' + esc(r.por || '') + ' · ' + fmtD(String(r.atualizado).slice(0, 10)) : '') + '</p>';
+      return;
+    }
     $('.corpo', z).innerHTML = r && r.foto ? '<img src="' + r.foto + '" alt="" style="display:block;max-width:100%;max-height:75vh;margin:0 auto">' +
       (r.atualizado ? '<p class="nota" style="text-align:center">Foto de ' + esc(r.por || '') + ' · ' + fmtD(String(r.atualizado).slice(0, 10)) + '</p>' : '') : '<p class="nota">Sem foto cadastrada.</p>';
   }
@@ -2338,13 +2368,14 @@
       '<div class="campo"><label>Certificado / laudo nº</label><input type="text" id="ipCert"></div>' +
       '<div class="campo"><label>Empresa / executante</label><input type="text" id="ipExec"></div>' +
       '<div class="campo"><label>Próxima ' + esc(tipo) + '</label><input type="date" id="ipProx" value="' + somaDias(C.hoje, m.per) + '"><span class="nota">Calculada pela periodicidade; pode ajustar (ex.: data do certificado)</span></div>' +
-      '<div class="campo"><label>Foto do certificado</label><div style="display:flex;gap:8px;align-items:center"><button class="btn peq" type="button" id="ipFoto">Anexar foto</button><span id="ipFotoOk" class="nota"></span></div></div>' +
+      '<div class="campo"><label>Certificado (foto ou PDF)</label><div style="display:flex;gap:8px;align-items:center"><button class="btn peq" type="button" id="ipFoto">Anexar foto ou PDF</button><span id="ipFotoOk" class="nota"></span></div></div>' +
       '<div class="campo largo"><label>Observação</label><input type="text" id="ipObs"></div></div>' +
       '<p class="nota" id="ipNota">Reprovado: a unidade vai para "Em manutenção" (se estiver emprestada, fica bloqueada e aparece para devolução).</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="ipCanc">Cancelar</button><button class="btn prim" type="button" id="ipOk">Registrar</button></div>');
     $('#ipData').onchange = () => { if ($('#ipData').value) $('#ipProx').value = somaDias($('#ipData').value, m.per); };
     $('#ipRes').onchange = () => { $('#ipProx').disabled = $('#ipRes').value === 'Reprovado'; };
-    $('#ipFoto').onclick = async () => { const f = await escolherFoto(); if (!f) return; FC.foto = f.foto; FC.mini = f.mini; $('#ipFotoOk').innerHTML = '<img src="' + f.mini + '" alt="" style="height:40px;vertical-align:middle"> anexada'; };
+    $('#ipFoto').onclick = async () => { const f = await escolherCertificado(); if (!f) return; FC.foto = f.foto; FC.mini = f.mini;
+      $('#ipFotoOk').innerHTML = f.pdf ? '<span class="selo ok">PDF</span> ' + esc(f.nome) + ' anexado' : '<img src="' + f.mini + '" alt="" style="height:40px;vertical-align:middle"> anexada'; };
     $('#ipCanc').onclick = fecharModal;
     $('#ipOk').onclick = async ev => {
       const d = { patrimonio: pat, data: $('#ipData').value, resultado: $('#ipRes').value, certificado: $('#ipCert').value.trim(), executante: $('#ipExec').value.trim(),
@@ -2354,7 +2385,7 @@
       const r = await gravar('registrarInspecao', d, ev.target, r => pat + ': ' + tipo + ' ' + d.resultado.toLowerCase() + (r.proxima ? ' · próxima em ' + fmtD(r.proxima) : '') + '.');
       if (!r) return;
       if (r.aviso) toast(r.aviso, 'aviso');
-      if (FC.foto) { const rf = await enviar('conjSalvarFoto', { chave: 'I:' + r.id, foto: FC.foto, mini: FC.mini }); if (!rf.ok) toast('A inspeção foi registrada, mas a foto não: ' + (rf.erro || 'erro'), 'erro'); else await carregarConj(); }
+      if (FC.foto) { const rf = await enviar('conjSalvarFoto', { chave: 'I:' + r.id, foto: FC.foto, mini: FC.mini }); if (!rf.ok) toast('A inspeção foi registrada, mas o certificado não: ' + (rf.erro || 'erro'), 'erro'); else await carregarConj(); }
       fecharModal(); if (ABA_EMP[UI.aba]) renderFerramentas();
     };
   }
