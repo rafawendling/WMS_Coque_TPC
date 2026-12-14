@@ -2292,7 +2292,7 @@
     }
     const fs = l.cod.length <= 11 ? 10 : l.cod.length <= 14 ? 8.5 : 7;
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    return '<div class="e pat"><div class="tj"' + (l.epc ? ' style="' + COR_EPC + '"' : '') + '>' + (l.epc ? 'EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"' + (l.epc ? ' style="border-bottom-color:#2fa865"' : '') + '><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
+    return '<div class="e pat"><div class="tj"' + (l.epc ? ' style="' + COR_EPC + '"' : '') + '>' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"' + (l.epc ? ' style="border-bottom-color:#2fa865"' : '') + '><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
       '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd"' + (l.epc ? ' style="' + COR_EPC + '"' : '') + '>NÃO REMOVA · DEVOLVER AO ALMOXARIFADO</div></div></div>';
   }
   // EPC: tarja e rodapé verde TPC claro (353) com texto azul TPC, no lugar do azul de patrimônio
@@ -2456,7 +2456,7 @@
       const comRod = g.h >= 18 && g.w >= 45, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
       const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * (g.w < 60 ? 0.33 : 0.3), 40)), livreP = g.w - tj - qp - 7;
       const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
-      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * (l.epc ? 2 : 1.55)).toFixed(1) + 'pt' + (l.epc ? ';' + COR_EPC + ';letter-spacing:.14em' : '') + '">' + (l.epc ? 'EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
+      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt' + (l.epc ? ';' + COR_EPC : '') + '">' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
         '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"' + (l.epc ? ' style="border-bottom-color:#2fa865"' : '') + '><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
         (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(' + fsDescPat(l.desc, g.w < 60 ? 6.2 : 6.6, livreP + 1) + 'pt * var(--k));line-height:1.15;max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden">' + esc(l.desc || '') + '</div>') +
         (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
@@ -2536,7 +2536,7 @@
         '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
     }
     const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FD' + (l.epc ? 'EPC' : 'PATRIMÔNIO') + '^FS' +
+    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FD' + (l.epc ? 'EPI / EPC' : 'PATRIMÔNIO') + '^FS' +
       '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDNÃO REMOVA · DEVOLVER AO ALMOXARIFADO^FS' +
       '^FO32,10^BQN,2,4^FDMA,' + zt(l.cod) + '^FS' +
       '^FO150,14^A0N,' + (l.cod.length <= 11 ? 30 : 24) + ',' + (l.cod.length <= 11 ? 22 : 18) + '^FB244,1,0,L^FD' + zt(l.cod) + '^FS^FO150,46^GB240,2,2^FS' +
@@ -2564,7 +2564,7 @@
   function textoTermo(pessoa, itens, data, prevista, frente) {
     return 'Eu, ' + pessoa + ', declaro que recebi em ' + fmtD(data) + ' da Pronto Express Logística S.A. (TPC), por empréstimo' + (frente ? ', como responsável pela equipe / frente ' + frente + ',' : '') + ' os itens abaixo, que devolverei até ' + fmtD(prevista) + ': ' +
       itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.cod + ' ' + m.desc; }).join('; ') +
-      '. Comprometo-me a usá-las somente no trabalho, zelar pela sua guarda e conservação e comunicar imediatamente qualquer dano, perda ou extravio.';
+      '. Comprometo-me a usá-los somente no trabalho, zelar pela sua guarda e conservação e comunicar imediatamente qualquer dano, perda ou extravio.';
   }
   function coletarAssinatura(pessoa, itens, data, motivo, textoPronto) {
     return new Promise(res => {
