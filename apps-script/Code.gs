@@ -42,6 +42,8 @@ const ABA = {
   ASSINATURAS: 'Assinaturas',
   SOLIC: 'Solicitacoes',
   FERR: 'Ferramentas',
+  INSP: 'Inspecoes',
+  FRENTES: 'Frentes',
   CC: 'CentrosCusto',
   CC_HIST: 'CentrosCustoHist',
   AREAS: 'Areas',
@@ -66,7 +68,7 @@ const CAB = {
   Familias: ['Família', 'Prefixo', 'Ativo'],
   Materiais: ['Código', 'Descrição', 'Família', 'Unidade', 'Local', 'Estoque mínimo', 'Estoque máximo',
     'Prazo de reposição (dias)', 'Controla validade', 'Ativo', 'Observação', 'Cadastrado em', 'Cadastrado por', 'CA padrão',
-    'Último custo', 'Data do último custo', 'Origem do custo'],
+    'Último custo', 'Data do último custo', 'Origem do custo', 'Controle periódico', 'Periodicidade (dias)'],
   Pessoas: ['Nome', 'Matrícula', 'Função', 'Ativo'],
   // Centros de custo (antigos "destinos"): não se excluem, só se inativam; toda alteração fica em CentrosCustoHist
   CentrosCusto: ['Código', 'Centro de custo', 'Tipo', 'Ativo', 'Cadastrado em', 'Cadastrado por', 'Alterado em', 'Alterado por'],
@@ -74,7 +76,7 @@ const CAB = {
   Movimentacoes: ['ID', 'Registrado em', 'Data', 'Tipo', 'Código', 'Material', 'Família', 'Quantidade',
     'Unidade', 'Valor unitário', 'Valor total', 'Responsável', 'Entregue a / Devolvido por', 'Destino', 'NF',
     'Fornecedor', 'Requisição / Pedido', 'Lote', 'Validade', 'Justificativa', 'Observação', 'Status', 'Inventário',
-    'Local', 'Local destino', 'CA', 'Motivo', 'Aceite', 'Cód. mov.', 'Movimento', 'Documento', 'Doc. origem', 'Devolução prevista', 'Patrimônio', 'Centro de custo'],
+    'Local', 'Local destino', 'CA', 'Motivo', 'Aceite', 'Cód. mov.', 'Movimento', 'Documento', 'Doc. origem', 'Devolução prevista', 'Patrimônio', 'Centro de custo', 'Frente'],
   // Status: Em contagem → Recontagem → Aguardando aprovação → Concluído | Rejeitado | Cancelado (antigos sem status = Concluído)
   Inventarios: ['ID', 'Data', 'Responsável', 'Família', 'Itens contados', 'Itens com divergência',
     'Acuracidade (%)', 'Valor ajustado', 'Observação', 'Registrado em', 'Locais',
@@ -109,7 +111,12 @@ const CAB = {
     'Decidida em', 'Motivo da decisão', 'Atendida por', 'Atendida em', 'Documento'],
   // uma linha por unidade física de ferramenta (patrimônio). Situação gravada: Disponível | Em manutenção | Baixada (Emprestada vem dos movimentos)
   Ferramentas: ['Patrimônio', 'Código', 'Material', 'Nº de série', 'Marca / modelo', 'Local', 'Situação', 'Observação',
-    'Cadastrado em', 'Cadastrado por', 'Situação alterada em', 'Situação alterada por', 'Motivo da situação']
+    'Cadastrado em', 'Cadastrado por', 'Situação alterada em', 'Situação alterada por', 'Motivo da situação',
+    'Última inspeção', 'Próxima inspeção', 'Certificado'],
+  // calibração / inspeção / teste periódico das unidades (ferramentas e EPC)
+  Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
+  // equipes / frentes de trabalho que recebem EPC e ferramentas (o responsável assina)
+  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por']
 };
 
 // ---------------------------------------------------------------------------
@@ -147,7 +154,8 @@ const TIPOS = ['Entrada', 'Saída', 'Devolução', 'Ajuste +', 'Ajuste -', 'Tran
 const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0,
   'Descarte': -1, 'Devolução p/ descarte': 0, 'Entrega histórica': 0, 'Estorno': 0, 'Empréstimo': -1, 'Retorno de empréstimo': 1, 'Baixa de empréstimo': 0 };
 /** Família de ferramentas emprestáveis = nome começa com "Ferrament" (ex.: "Ferramentas", "Ferramentas elétricas"). */
-function ehFerramenta_(familia) { return /^ferrament/i.test(String(familia || '').trim()); }
+/** Famílias com patrimônio e empréstimo: nome começando com "Ferrament" ou "EPC" (equipamento de proteção coletiva). */
+function ehFerramenta_(familia) { return /^(ferrament|epc\b)/i.test(String(familia || '').trim()); }
 const CONDICOES_RETORNO = ['Em bom estado', 'Avariada', 'Precisa de manutenção'];
 
 /** Código do movimento de uma linha (linhas antigas, sem código, são deduzidas pelo Tipo). */
@@ -219,7 +227,7 @@ function unidades_(movs) {
   const un = {};
   ler_(ABA.FERR).forEach(function (u) {
     const p = String(u['Patrimônio']).trim().toUpperCase();
-    if (p) un[p] = { patrimonio: p, codigo: u['Código'], local: String(u['Local'] || '').trim().toUpperCase(), situacao: u['Situação'] || 'Disponível', emprestimo: null };
+    if (p) un[p] = { patrimonio: p, codigo: u['Código'], local: String(u['Local'] || '').trim().toUpperCase(), situacao: u['Situação'] || 'Disponível', emprestimo: null, proxima: u['Próxima inspeção'] || '' };
   });
   const ab = emprestimos_(movs);
   Object.keys(ab).forEach(function (k) { const e = ab[k]; if (e.q > 1e-9 && e.patrimonio && un[e.patrimonio]) un[e.patrimonio].emprestimo = e; });
@@ -439,6 +447,7 @@ const CONFIG_PADRAO = [
   ['Assinatura no empréstimo de ferramentas', 'Sim', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
   ['Assinatura na entrega de EPI', 'Sim', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura (use a ficha física)'],
   ['Bloquear empréstimo com atraso', 'Sim', 'Sim = quem tem ferramenta com devolução atrasada não retira outra; o administrador pode liberar com justificativa'],
+  ['Inspeção / calibração: avisar com antecedência (dias)', 30, 'Unidades (ferramentas e EPC) com inspeção ou calibração vencendo dentro deste prazo aparecem nos alertas'],
   ['Tipo de fechamento', 'Período de medição', 'Período de medição (do dia de início até a véspera dele no mês seguinte) ou Mês civil'],
   ['Dia de início do período de medição', 26, 'Ex.: 26 = de 26/11 a 25/12 (competência 12). Só vale para o tipo Período de medição'],
   ['Inventário: aprovar ajustes acima de (R$)', 0, '0 = todo ajuste de inventário precisa da aprovação do administrador'],
@@ -924,6 +933,8 @@ const ACOES = {
   cancelarSolicitacao: { perm: 'solicitar', fn: cancelarSolicitacao_ },
   atenderSolicitacao: { perm: 'saida', fn: atenderSolicitacao_ },
   salvarFerramenta: { perm: 'emprestar', fn: salvarFerramenta_ },
+  registrarInspecao: { perm: 'emprestar', fn: registrarInspecao_ },
+  salvarFrente: { perm: 'pessoas', fn: salvarFrente_ },
   situacaoFerramenta: { perm: 'emprestar', fn: situacaoFerramenta_ },
   salvarMaterial: { perm: 'materiais', fn: salvarMaterial_ },
   salvarLocal: { perm: 'locais', fn: salvarLocal_ },
@@ -1027,6 +1038,8 @@ function dados_(d, eu) {
     destinatarios: pode('ver:alertas') ? ler_(ABA.DEST_EMAIL) : [],
     solicitacoes: ['solicitar', 'aprovar', 'saida'].some(pode) ? ler_(ABA.SOLIC) : [],
     ferramentas: ler_(ABA.FERR),
+    inspecoes: ler_(ABA.INSP),
+    frentes: ler_(ABA.FRENTES),
     movimentos: Object.keys(MOV).map(function (c) { return { codigo: c, nome: MOV[c][0], tipo: MOV[c][1], permissao: MOV[c][2], prefixo: MOV[c][3] }; })
   };
   if (!pode('verCustos')) ['materiais', 'movimentacoes', 'inventarios', 'inventarioItens', 'cas', 'fechamentos', 'saldoBase'].forEach(function (k) { tudo[k] = semCustos_(tudo[k]); });
@@ -1117,7 +1130,7 @@ function validarGrupos_(grupos, eu, ctx) {
         });
       }
     }
-    if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias de ferramentas (nome começando com "Ferrament").');
+    if (['F01', 'F02', 'F03'].indexOf(c) >= 0 && mats().some(function (m) { return !ehFerramenta_(m['Família']); })) err('Empréstimo é só para materiais de famílias de ferramentas ou EPC (nome começando com "Ferrament" ou "EPC").');
     // ferramentas com patrimônio: cada item é uma unidade (quantidade 1)
     if (!ctx.unid) ctx.unid = unidades_(ctx.movs);
     const comPatr = {}; Object.keys(ctx.unid).forEach(function (p) { comPatr[ctx.unid[p].codigo] = true; });
@@ -1140,11 +1153,24 @@ function validarGrupos_(grupos, eu, ctx) {
       if (c === 'F01' || c === 'D01' || c === 'T01') {
         if (u.emprestimo) err(pat + ' está emprestada (' + u.emprestimo.doc + ' com ' + u.emprestimo.pessoa + ').');
         if (c === 'F01' && u.situacao === 'Em manutenção') err(pat + ' está em manutenção. Libere a unidade antes de emprestar.');
+        if (c === 'F01') {
+          const mt = ctx.mats[u.codigo] || {}, per = num_(mt['Periodicidade (dias)']);
+          if (per > 0 && String(mt['Controle periódico'] || '') && String(mt['Controle periódico']) !== 'Não tem') {
+            const px = parseData_(u.proxima), dEmp = parseData_(g.data);
+            if (!px) err(pat + ': registre a ' + String(mt['Controle periódico']).toLowerCase() + ' antes de emprestar (nenhuma registrada).');
+            else if (dEmp && px < dEmp) err(pat + ': ' + String(mt['Controle periódico']).toLowerCase() + ' vencida em ' + Utilities.formatDate(px, tz_(), 'dd/MM/yyyy') + '. Registre a inspeção antes de emprestar.');
+          }
+        }
         if (!String(it.local || '').trim()) it.local = u.local;
       }
     });
     if (c === 'F01') {
-      if (!String(g.pessoa || '').trim()) err('Informe quem retirou a ferramenta.');
+      if (!String(g.pessoa || '').trim()) err(g.frente ? 'Informe o responsável da equipe (quem assina).' : 'Informe quem retirou a ferramenta.');
+      if (g.frente) {
+        const fr = ler_(ABA.FRENTES).filter(function (f) { return String(f['Frente']).trim().toLowerCase() === String(g.frente).trim().toLowerCase(); })[0];
+        if (!fr) err('Equipe / frente não cadastrada: ' + g.frente + '.'); else if (!sim_(fr['Ativo'])) err('Equipe / frente inativa: ' + g.frente + '.'); else g.frente = String(fr['Frente']).trim();
+        garantirColunas_(ABA.MOV);
+      }
       // bloqueio por atraso: a pessoa com devolução vencida não retira outra ferramenta
       if (sim_(config_()['Bloquear empréstimo com atraso'] == null ? 'Sim' : config_()['Bloquear empréstimo com atraso']) && dt) {
         const hojeTxt = Utilities.formatDate(dt, tz_(), 'yyyy-MM-dd');
@@ -1311,7 +1337,7 @@ function gravarGrupos_(grupos, eu, ctx) {
         'CA': it.ca || '', 'Motivo': g.motivo || '', 'Aceite': aceite,
         'Cód. mov.': c, 'Movimento': MOV[c][0], 'Documento': documento, 'Doc. origem': g.docOrigem || '',
         'Devolução prevista': c === 'F01' ? parseData_(g.prevista) : '', 'Patrimônio': it.patrimonio || '',
-        'Centro de custo': g.cc || ''
+        'Centro de custo': g.cc || '', 'Frente': c === 'F01' ? (g.frente || '') : ''
       };
       if (it.patrimonio) {
         if (c === 'F02') unidAtual.push([it.patrimonio, { 'Local': it.local, 'Situação': /avariad|manuten/i.test(g.motivo || '') ? 'Em manutenção' : null, 'Motivo da situação': /avariad|manuten/i.test(g.motivo || '') ? 'Devolvida ' + String(g.motivo).toLowerCase() + ' (' + documento + ')' + (g.observacao ? ': ' + g.observacao : '') : null }]);
@@ -1592,7 +1618,7 @@ function salvarFerramenta_(d, eu) {
   }
   const mat = mapaMateriais_()[d.codigo];
   if (!mat) erro_('Material não encontrado.');
-  if (!ehFerramenta_(mat['Família'])) erro_('Só materiais de famílias de ferramentas (nome começando com "Ferrament") têm patrimônio.');
+  if (!ehFerramenta_(mat['Família'])) erro_('Só materiais de famílias de ferramentas ou EPC (nome começando com "Ferrament" ou "EPC") têm patrimônio.');
   const n = Math.round(num_(d.quantidade));
   if (!(n >= 1 && n <= 200)) erro_('Quantidade de unidades entre 1 e 200.');
   const local = String(d.local || mat['Local'] || LOCAL_PADRAO).trim().toUpperCase();
@@ -1625,6 +1651,52 @@ function salvarFerramenta_(d, eu) {
     doc = r.documento;
   }
   return { ok: true, patrimonios: novos.map(function (l) { return l[0]; }), documento: doc };
+}
+
+/** Inspeção / calibração / teste de uma unidade: { patrimonio, data, resultado: 'Aprovado'|'Reprovado', certificado, executante, proxima?, observacao } */
+function registrarInspecao_(d, eu) {
+  const movs = ler_(ABA.MOV);
+  const u = unidades_(movs)[String(d.patrimonio || '').trim().toUpperCase()];
+  if (!u) erro_('Patrimônio não encontrado.');
+  if (u.situacao === 'Baixada') erro_(u.patrimonio + ' está baixada.');
+  const mat = mapaMateriais_()[u.codigo] || {};
+  const tipo = String(mat['Controle periódico'] || '');
+  const per = num_(mat['Periodicidade (dias)']);
+  if (!tipo || tipo === 'Não tem' || !(per > 0)) erro_(u.codigo + ' não tem controle periódico. Configure em Cadastros → Materiais (controle periódico e periodicidade).');
+  const data = parseData_(d.data);
+  if (!data) erro_('Informe a data da ' + tipo.toLowerCase() + '.');
+  if (data > new Date()) erro_('A data não pode ser futura.');
+  if (['Aprovado', 'Reprovado'].indexOf(d.resultado) < 0) erro_('Informe o resultado (Aprovado ou Reprovado).');
+  let prox = '';
+  if (d.resultado === 'Aprovado') {
+    prox = d.proxima ? parseData_(d.proxima) : new Date(data.getTime() + per * 86400000);
+    if (!prox || prox <= data) erro_('Próxima ' + tipo.toLowerCase() + ' inválida.');
+  }
+  garantirColunas_(ABA.FERR);
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.INSP);
+  const id = 'IP-' + String(proximoNum_(ler_(ABA.INSP), 'ID')).padStart(6, '0');
+  sh.appendRow([id, new Date(), u.patrimonio, u.codigo, tipo, data, d.resultado, String(d.certificado || '').trim(), String(d.executante || '').trim(), prox, String(d.observacao || '').trim(), eu.nome]);
+  const campos = { 'Última inspeção': data, 'Próxima inspeção': prox, 'Certificado': String(d.certificado || '').trim() };
+  let aviso = '';
+  if (d.resultado === 'Reprovado') {
+    if (u.emprestimo) aviso = u.patrimonio + ' está emprestada (' + u.emprestimo.doc + '): fica bloqueada para novo empréstimo; registre a devolução e coloque em manutenção.';
+    else { campos['Situação'] = 'Em manutenção'; campos['Motivo da situação'] = tipo + ' reprovada em ' + Utilities.formatDate(data, tz_(), 'dd/MM/yyyy') + (d.observacao ? ': ' + d.observacao : ''); }
+  }
+  atualizarUnidade_(u.patrimonio, campos, eu);
+  return { ok: true, id: id, proxima: prox ? Utilities.formatDate(prox, tz_(), 'yyyy-MM-dd') : '', aviso: aviso };
+}
+
+/** Equipe / frente de trabalho: { frente, descricao, ativo, novo } */
+function salvarFrente_(d, eu) {
+  const nome = String(d.frente || '').trim();
+  if (!nome) erro_('Informe o nome da equipe / frente.');
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.FRENTES);
+  const vals = sh.getDataRange().getValues();
+  const idx = vals.findIndex(function (l, k) { return k > 0 && String(l[0]).trim().toLowerCase() === nome.toLowerCase(); });
+  if (d.novo && idx > 0) erro_('Já existe a equipe / frente ' + nome + '.');
+  if (idx > 0) sh.getRange(idx + 1, 2, 1, 2).setValues([[String(d.descricao || '').trim(), d.ativo === false ? 'Não' : 'Sim']]);
+  else sh.appendRow([nome, String(d.descricao || '').trim(), 'Sim', new Date(), eu ? eu.nome : '']);
+  return { ok: true, frente: nome };
 }
 
 /** { patrimonio, situacao: 'Disponível' | 'Em manutenção' | 'Baixada', justificativa } */
@@ -1670,6 +1742,13 @@ function salvarMaterial_(d, eu) {
     'Controla validade': sim_(d.validade) ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim',
     'Observação': d.observacao || '', 'CA padrão': String(d.ca || '').trim()
   };
+  if (d.controle !== undefined) {
+    const ctl = ['Calibração', 'Inspeção', 'Teste'].indexOf(d.controle) >= 0 ? d.controle : '';
+    const per = Math.round(num_(d.periodicidade));
+    if (ctl && !(per >= 1 && per <= 3650)) erro_('Informe a periodicidade da ' + ctl.toLowerCase() + ' em dias (1 a 3650).');
+    valores['Controle periódico'] = ctl; valores['Periodicidade (dias)'] = ctl ? per : '';
+    garantirColunas_(ABA.MATERIAIS);
+  }
   if (valores['CA padrão'] && !ler_(ABA.CAS).some(function (c) { return String(c['CA']).trim() === valores['CA padrão']; })) erro_('CA ' + valores['CA padrão'] + ' não cadastrado (Cadastros → CAs).');
   if (d.codigo && ehEPI_(d.familia)) {
     const atual = mats.filter(function (m) { return m['Código'] === d.codigo; })[0] || {};

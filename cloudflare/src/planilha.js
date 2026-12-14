@@ -7,8 +7,18 @@ const TRANSITORIAS = ['Saldo', 'SaldoPorLocal', 'LogEdicoes', 'CargaInicial', 'D
 const q = n => '"' + String(n).replace(/"/g, '""') + '"';
 let ESQUEMA = null; // { tabela: [colunas] } (cache por instância do Worker)
 
+// tabelas criadas depois da migração inicial (criadas sozinhas na primeira leitura)
+const NOVAS_TABELAS = {
+  Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
+  Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por']
+};
+let novasOk = false;
 export async function esquema(db, recarregar) {
   if (ESQUEMA && !recarregar) return ESQUEMA;
+  if (!novasOk) {
+    await db.batch(Object.keys(NOVAS_TABELAS).map(t => db.prepare('CREATE TABLE IF NOT EXISTS ' + q(t) + ' (_id INTEGER PRIMARY KEY AUTOINCREMENT, ' + NOVAS_TABELAS[t].map(q).join(', ') + ')')));
+    novasOk = true;
+  }
   const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT IN ('Sessoes', 'Controle')").all();
   const nomes = t.results.map(r => r.name);
   const info = nomes.length ? await db.batch(nomes.map(n => db.prepare('PRAGMA table_info(' + q(n) + ')'))) : [];
