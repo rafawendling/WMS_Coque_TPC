@@ -16,7 +16,9 @@ const NOVAS_TABELAS = {
   FdsLinks: ['Código', 'Token'],
   // checklist digital do empréstimo: modelos editáveis e respostas na entrega / devolução
   ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
-  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por']
+  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por'],
+  // tamanhos de etiqueta do gerador único (A4, rolo e Zebra)
+  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por']
 };
 let novasOk = false;
 export async function esquema(db, recarregar) {

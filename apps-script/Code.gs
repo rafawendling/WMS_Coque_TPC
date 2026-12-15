@@ -46,6 +46,7 @@ const ABA = {
   FDS_LINKS: 'FdsLinks',
   CHK_MOD: 'ChecklistModelos',
   CHK_RESP: 'ChecklistRespostas',
+  TAM_ETQ: 'TamanhosEtiqueta',
   INSP: 'Inspecoes',
   FRENTES: 'Frentes',
   CC: 'CentrosCusto',
@@ -146,7 +147,8 @@ const CAB = {
   FdsLinks: ['Código', 'Token'],
   // checklist digital do empréstimo: modelos editáveis (perguntas em JSON) e respostas na entrega / devolução
   ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
-  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por']
+  ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por'],
+  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por']
 };
 
 // ---------------------------------------------------------------------------
@@ -974,6 +976,7 @@ const ACOES = {
   salvarFrente: { perm: 'pessoas', fn: salvarFrente_ },
   salvarQuimico: { perm: 'quimicos', fn: salvarQuimico_ },
   salvarChecklistModelo: { perm: 'materiais', fn: salvarChecklistModelo_ },
+  salvarTamanhoEtiqueta: { perm: 'config', fn: salvarTamanhoEtiqueta_ },
   situacaoFerramenta: { fn: situacaoFerramenta_ },
   salvarMaterial: { perm: 'materiais', fn: salvarMaterial_ },
   salvarLocal: { perm: 'locais', fn: salvarLocal_ },
@@ -1082,6 +1085,7 @@ function dados_(d, eu) {
     fds: ler_(ABA.FDS),
     fdsLinks: ler_(ABA.FDS_LINKS),
     checklistModelos: ler_(ABA.CHK_MOD),
+    tamanhosEtiqueta: ler_(ABA.TAM_ETQ),
     checklistRespostas: ler_(ABA.CHK_RESP),
     movimentos: Object.keys(MOV).map(function (c) { return { codigo: c, nome: MOV[c][0], tipo: MOV[c][1], permissao: MOV[c][2], prefixo: MOV[c][3] }; })
   };
@@ -1854,6 +1858,30 @@ function salvarChecklistModelo_(d, eu) {
     }
   } else sh.appendRow(linha);
   return { ok: true };
+}
+
+/** Tamanho de etiqueta (gerador único): { id?, nome, tipo, largura, altura, midia, dpi, campos[], padrao, ativo } */
+function salvarTamanhoEtiqueta_(d, eu) {
+  const nome = String(d.nome || '').trim().slice(0, 60);
+  if (!nome) erro_('Informe o nome do tamanho.');
+  const tipo = ['material', 'patrimonio', 'endereco'].indexOf(d.tipo) >= 0 ? d.tipo : erro_('Tipo de etiqueta inválido.');
+  const midia = ['a4', 'rolo', 'zebra'].indexOf(d.midia) >= 0 ? d.midia : erro_('Escolha onde imprimir.');
+  const w = Number(d.largura), h = Number(d.altura);
+  if (!(w >= 15 && w <= 200) || !(h >= 10 && h <= 150)) erro_('Largura entre 15 e 200 mm e altura entre 10 e 150 mm.');
+  if (midia === 'a4' && (w > 194 || h > 281)) erro_('No A4 a etiqueta cabe até 194 × 281 mm.');
+  const dpi = midia === 'zebra' ? (Number(d.dpi) === 300 ? 300 : 203) : '';
+  const campos = (Array.isArray(d.campos) ? d.campos : []).map(String).filter(function (c) { return /^[a-z0-9]{1,12}$/.test(c); }).slice(0, 12);
+  garantirColunas_(ABA.TAM_ETQ);
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.TAM_ETQ);
+  const v = sh.getDataRange().getValues();
+  let i = d.id ? v.findIndex(function (l, k) { return k > 0 && String(l[0]) === String(d.id); }) : -1;
+  if (v.some(function (l, k) { return k > 0 && k !== i && String(l[2]) === tipo && String(l[1]).trim().toLowerCase() === nome.toLowerCase() && String(l[9]) !== 'Não'; })) erro_('Já existe um tamanho chamado ' + nome + ' para este tipo.');
+  const id = i > 0 ? String(v[i][0]) : 'TE-' + ('000' + (v.length)).slice(-4) + '-' + Utilities.getUuid().slice(0, 4);
+  const padrao = d.padrao === true && d.ativo !== false;
+  const linha = [id, nome, tipo, Math.round(w * 10) / 10, Math.round(h * 10) / 10, midia, dpi, JSON.stringify(campos), padrao ? 'Sim' : 'Não', d.ativo === false ? 'Não' : 'Sim', new Date(), eu.nome];
+  if (padrao) v.forEach(function (l, k) { if (k > 0 && k !== i && String(l[2]) === tipo && String(l[8]) === 'Sim') sh.getRange(k + 1, 9).setValue('Não'); });
+  if (i > 0) sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]); else sh.appendRow(linha);
+  return { ok: true, id: id };
 }
 
 /** Equipe / frente de trabalho: { frente, descricao, ativo, novo } */

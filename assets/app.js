@@ -534,7 +534,9 @@
     const inspecoes = (DB.inspecoes || []).map(i => ({ id: i['ID'], reg: i['Registrado em'], pat: String(i['Patrimônio'] || '').toUpperCase(), cod: i['Código'], tipo: i['Tipo'], data: dataStr(i['Data']), res: i['Resultado'],
       cert: i['Certificado'] || '', exec: i['Executante'] || '', prox: dataStr(i['Próxima']), obs: i['Observação'] || '', por: i['Registrado por'] || '' })).sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.id).localeCompare(String(a.id)));
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
-    C = { fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
+      return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
+    C = { tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -2553,105 +2555,292 @@
   function abrirEtiquetasMaterial(linhas, titulo) { abrirEtiquetas('material', linhas, titulo); }
   function abrirEtiquetas(tipo, linhas, titulo) {
     if (!linhas.length) { toast('Nada para etiquetar no filtro.', 'erro'); return; }
-    const T = ETQ[tipo], mat = tipo === 'material';
-    UI.etq = { tipo, linhas };
-    abrirModal(titulo || 'Etiquetas de ' + T.nome, '<p class="nota">Etiqueta ' + String(T.w / 10).replace('.', ',') + ' × ' + String(T.h / 10).replace('.', ',') + ' cm com logo TPC e QR Code' +
-      (mat ? ' (código do material), família, unidade, CA (EPI) e lote/validade quando controla.' : tipo === 'endereco' ? ' (código do endereço) e a posição.' : ' (número de patrimônio) e a descrição.') + ' Ajuste as cópias (0 = não imprime).</p>' +
-      '<div class="linha-acoes" style="margin:0 0 6px"><span class="nota">' + linhas.length + ' etiqueta(s) diferentes</span><span><button class="btn peq" type="button" data-etqtodas="1">Todas = 1</button> <button class="btn peq" type="button" data-etqtodas="0">Todas = 0</button></span></div>' +
-      '<div class="tab-wrap" style="max-height:46vh;overflow:auto"><table><thead><tr><th class="sem-ordem">' + (mat ? 'Material' : tipo === 'endereco' ? 'Endereço' : 'Patrimônio') + '</th>' +
+    const mat = tipo === 'material';
+    UI.etq = { tipo, linhas, i: 0 };
+    const chave = 'almox_etq_' + tipo;
+    const tams = tamanhosEtq(tipo);
+    let sel = ''; try { sel = localStorage.getItem(chave) || ''; } catch (e) { sel = ''; }
+    if (sel !== 'folha' && sel !== 'outro' && !tams.some(t => t.id === sel)) sel = (tams.find(t => t.padrao) || tams[0] || { id: 'folha' }).id;
+    const ult = (() => { try { return localStorage.getItem(chave + '_ult') || ''; } catch (e) { return ''; } })();
+    const opcoes = tams.map(t => '<option value="' + esc(t.id) + '"' + (t.id === sel ? ' selected' : '') + '>' + (t.padrao ? '★ ' : '') + esc(t.nome) + (new RegExp(t.midia === 'a4' ? 'A4' : t.midia, 'i').test(t.nome) ? '' : ' · ' + MIDIA_ETQ[t.midia].replace(' (PDF)', '').replace(' (arquivo ZPL)', '')) + (t.midia === 'zebra' ? ' · ' + (t.dpi || 203) + ' dpi' : '') + (t.padrao ? ' · padrão' : t.id === ult ? ' · último usado' : '') + '</option>').join('') +
+      '<option value="folha"' + (sel === 'folha' ? ' selected' : '') + '>Folha adesiva · ' + esc(UI.folhaRotulo || 'A4354 (22 × 99 × 25,4 mm)') + '</option><option value="outro"' + (sel === 'outro' ? ' selected' : '') + '>+ Outro tamanho (só desta vez)…</option>';
+    abrirModal(titulo || 'Etiquetas', '<p class="nota">Ajuste as cópias (0 = não imprime), escolha o tamanho e confira a prévia.</p>' +
+      '<div class="linha-acoes" style="margin:0 0 6px"><span class="nota" id="etqTot"></span><span><button class="btn peq" type="button" data-etqtodas="1">Todas = 1</button> <button class="btn peq" type="button" data-etqtodas="0">Todas = 0</button></span></div>' +
+      '<div class="tab-wrap" style="max-height:30vh;overflow:auto"><table><thead><tr><th class="sem-ordem">' + (mat ? 'Material' : tipo === 'endereco' ? 'Endereço' : 'Patrimônio') + '</th>' +
       (mat ? '<th class="sem-ordem">CA</th><th class="sem-ordem">Lote · validade</th>' : '') + '<th class="sem-ordem num">Cópias</th></tr></thead><tbody>' +
-      linhas.map((l, i) => '<tr><td><strong>' + esc(l.cod) + '</strong> ' + esc(mat ? l.desc : tipo === 'endereco' ? l.pos : l.desc) + '</td>' +
+      linhas.map((l, i) => '<tr><td><strong>' + esc(l.cod) + '</strong> ' + esc(mat ? l.desc : tipo === 'endereco' ? l.pos : l.desc) + (l.fds ? ' <span class="selo" style="background:#e8590c;color:#fff">FDS</span>' : '') + '</td>' +
         (mat ? '<td>' + (l.ca ? 'CA ' + esc(l.ca) : '<span class="nota">—</span>') + '</td><td>' + (l.lote || l.validade ? esc((l.lote || 's/ lote') + (l.validade ? ' · ' + fmtD(l.validade) : '')) : '<span class="nota">—</span>') + '</td>' : '') +
         '<td class="num"><input type="number" min="0" max="500" step="1" data-etqc="' + i + '" value="' + (l.copias == null ? 1 : l.copias) + '" style="width:80px"></td></tr>').join('') + '</tbody></table></div>' +
-      '<div class="rodape-form" style="flex-wrap:wrap"><button class="btn" type="button" data-etqf="folha">Folha adesiva · ' + esc(UI.folhaRotulo || 'A4354 (22 × 99 × 25,4 mm)') + '</button><button class="btn" type="button" data-etqf="a4">A4 comum para recortar (' + T.cols + ' por linha)</button>' +
-      '<button class="btn" type="button" data-etqf="rolo">Rolo ' + String(T.w / 10).replace('.', ',') + ' × ' + String(T.h / 10).replace('.', ',') + ' (PDF)</button><button class="btn prim" type="button" data-etqf="zpl">Zebra (arquivo ZPL)</button></div>' +
-      '<p class="nota">A4: imprima em 100% (sem ajustar à página) e recorte na linha tracejada. Rolo: escolha o papel ' + T.w + ' × ' + T.h + ' mm no driver da impressora. Zebra: o arquivo .zpl (203 dpi) é enviado direto à impressora (ex.: Zebra Setup Utilities → Enviar arquivo).</p>');
-    lerFolha().then(() => { const bf = $('[data-etqf="folha"]'); if (bf) bf.textContent = 'Folha adesiva · ' + UI.folhaRotulo; });
-    $$('[data-etqtodas]').forEach(b => b.onclick = () => $$('[data-etqc]').forEach(x => { x.value = b.dataset.etqtodas; }));
-    $$('[data-etqf]').forEach(b => b.onclick = () => {
-      const lista = []; UI.etq.linhas.forEach((l, i) => { const n = Math.max(0, Math.min(500, Math.floor(num($('[data-etqc="' + i + '"]').value)))); if (n) lista.push(Object.assign({}, l, { copias: n })); });
+      '<div class="campo" style="margin-top:12px"><label>Tamanho da etiqueta</label><select id="etqTam">' + opcoes + '</select></div>' +
+      '<div id="etqOutro" class="form-grade grade4" style="display:none"><div class="campo"><label>Largura (mm)</label><input type="number" id="etqW" min="15" max="200" step="0.1" value="' + (ETQ[tipo] ? ETQ[tipo].w : 80) + '"></div>' +
+      '<div class="campo"><label>Altura (mm)</label><input type="number" id="etqH" min="10" max="150" step="0.1" value="' + (ETQ[tipo] ? ETQ[tipo].h : 50) + '"></div>' +
+      '<div class="campo"><label>Onde imprimir</label><select id="etqM"><option value="a4">A4 para recortar</option><option value="rolo">Rolo (PDF)</option><option value="zebra">Zebra (ZPL)</option></select></div>' +
+      '<div class="campo" id="etqDw"><label>Resolução (Zebra)</label><select id="etqD"><option>203</option><option>300</option></select></div></div>' +
+      '<div class="etq-prev"><div class="etq-prev-cab"><button class="btn peq" type="button" id="etqAnt" aria-label="Anterior">‹</button><span id="etqPvT"></span><button class="btn peq" type="button" id="etqProx" aria-label="Próxima">›</button></div><div id="etqPv"></div><div id="etqAv"></div></div>' +
+      '<div class="rodape-form" style="justify-content:space-between">' + (verMod('config') && gravaMod('config') ? '<button class="btn" type="button" id="etqGer">Gerenciar tamanhos</button>' : '<span></span>') +
+      '<button class="btn prim" type="button" id="etqImp">Imprimir</button></div>');
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
+    const copias = () => UI.etq.linhas.map((l, i) => Math.max(0, Math.min(500, Math.floor(num($('[data-etqc="' + i + '"]').value)))));
+    const tamAtual = () => {
+      const v = $('#etqTam').value;
+      if (v === 'folha') { const g = UI.folhaGeo || { w: 99, h: 25.4 }; return { id: 'folha', nome: 'Folha adesiva', w: g.w, h: g.h, midia: 'folha', campos: [] }; }
+      if (v === 'outro') { const w = num($('#etqW').value), h = num($('#etqH').value); return { id: 'outro', nome: 'Outro tamanho', w, h, midia: $('#etqM').value, dpi: Number($('#etqD').value), campos: [], avulso: true }; }
+      return tams.find(t => t.id === v);
+    };
+    const atualizar = () => {
+      const T = tamAtual(), cp = copias(), tot = cp.reduce((s, n) => s + n, 0);
+      $('#etqOutro').style.display = T.id === 'outro' ? '' : 'none'; $('#etqDw').style.display = $('#etqM').value === 'zebra' ? '' : 'none';
+      $('#etqTot').textContent = UI.etq.linhas.length + ' item(ns) · ' + tot + ' etiqueta(s)';
+      const ok = T.w >= 15 && T.w <= 200 && T.h >= 10 && T.h <= 150;
+      const idx = UI.etq.linhas.map((l, i) => i).filter(i => cp[i] > 0), lista = idx.length ? idx : UI.etq.linhas.map((l, i) => i);
+      UI.etq.i = Math.max(0, Math.min(UI.etq.i, lista.length - 1));
+      const l = UI.etq.linhas[lista[UI.etq.i]];
+      $('#etqPvT').textContent = 'Prévia · ' + l.cod + ' (' + (UI.etq.i + 1) + ' de ' + lista.length + ') · ' + nmmEtq(T.w) + ' × ' + nmmEtq(T.h) + ' mm';
+      $('#etqAnt').disabled = UI.etq.i === 0; $('#etqProx').disabled = UI.etq.i >= lista.length - 1;
+      if (!ok) { $('#etqPv').innerHTML = '<p class="nota">Informe largura entre 15 e 200 mm e altura entre 10 e 150 mm.</p>'; $('#etqAv').innerHTML = ''; $('#etqImp').disabled = true; return; }
+      $('#etqImp').disabled = !tot;
+      const usa = camposOn(T), esc1 = Math.min(1.6, 430 / (T.w * 3.78), 230 / (T.h * 3.78));
+      $('#etqPv').innerHTML = '<div style="width:' + (T.w * 3.78 * esc1).toFixed(0) + 'px;height:' + (T.h * 3.78 * esc1).toFixed(0) + 'px;margin:0 auto"><div style="transform:scale(' + esc1.toFixed(3) + ');transform-origin:0 0;width:' + T.w + 'mm">' +
+        htmlLayout(layoutEtq(tipo, l, T.w, T.h, usa), T.w, T.h, logo, ' data-prev="1"') + '</div></div>';
+      const falta = []; UI.etq.linhas.forEach((x, i) => { if (!cp[i]) return; const om = layoutEtq(tipo, x, T.w, T.h, usa).om; if (om.length) falta.push('<strong>' + esc(x.cod) + '</strong>: ' + esc(om.join(', '))); });
+      $('#etqAv').innerHTML = falta.length ? '<div class="aviso-etq">⚠ Neste tamanho fica de fora: ' + falta.slice(0, 6).join(' · ') + (falta.length > 6 ? ' · e mais ' + (falta.length - 6) + ' item(ns)' : '') +
+        (UI.etq.linhas.some((x, i) => cp[i] && x.fds) && falta.some(f => f.includes('FDS')) ? '<br>Para produtos químicos, use um tamanho com 60 mm ou mais de largura.' : '') + '</div>' : '<p class="ok-etq">✓ Todas as etiquetas cabem completas neste tamanho.</p>';
+      $('#etqImp').textContent = T.midia === 'zebra' ? 'Gerar arquivo Zebra (' + tot + ' etiqueta(s))' : T.midia === 'folha' ? 'Continuar na folha adesiva (' + tot + ')' : 'Imprimir ' + tot + ' etiqueta(s) (PDF)';
+    };
+    $$('[data-etqtodas]').forEach(b => b.onclick = () => { $$('[data-etqc]').forEach(x => { x.value = b.dataset.etqtodas; }); atualizar(); });
+    $$('[data-etqc]').forEach(x => x.oninput = atualizar);
+    ['#etqTam', '#etqW', '#etqH', '#etqM', '#etqD'].forEach(s => { $(s).onchange = atualizar; $(s).oninput = atualizar; });
+    $('#etqAnt').onclick = () => { UI.etq.i--; atualizar(); };
+    $('#etqProx').onclick = () => { UI.etq.i++; atualizar(); };
+    if ($('#etqGer')) $('#etqGer').onclick = () => { fecharModal(); UI.adm = 'etiquetas'; UI.edit = null; irPara('administracao'); };
+    lerFolha().then(() => { const o = $('#etqTam option[value="folha"]'); if (o) { o.textContent = 'Folha adesiva · ' + UI.folhaRotulo; if ($('#etqTam').value === 'folha') atualizar(); } });
+    $('#etqImp').onclick = async () => {
+      const T = tamAtual(), cp = copias();
+      const lista = []; UI.etq.linhas.forEach((l, i) => { if (cp[i]) lista.push(Object.assign({}, l, { copias: cp[i] })); });
       if (!lista.length) { toast('Todas as cópias estão em 0.', 'erro'); return; }
-      if (b.dataset.etqf === 'zpl') baixarZPL(UI.etq.tipo, lista);
-      else if (b.dataset.etqf === 'folha') abrirFolhaEtiquetas(UI.etq.tipo, lista);
-      else imprimirEtiquetasPDF(UI.etq.tipo, lista, b.dataset.etqf);
-    });
+      try { localStorage.setItem(chave, T.id); if (!T.avulso && T.id !== 'folha') localStorage.setItem(chave + '_ult', T.id); } catch (e) { /* sem armazenamento */ }
+      if (T.midia === 'folha') abrirFolhaEtiquetas(UI.etq.tipo, lista);
+      else await imprimirEtqLivre(UI.etq.tipo, lista, T);
+    };
+    atualizar();
   }
-  function rodapeEtiqueta(l) {
-    const p = [];
-    if (l.lote) p.push('<b>Lote</b> ' + esc(l.lote));
-    if (l.validade) p.push('<b>Validade</b> ' + esc(fmtD(l.validade)));
-    if (l.entrada) p.push('<b>Entrada</b> ' + esc(fmtD(l.entrada)));
-    return p;
-  }
-  function htmlEtiqueta(tipo, l, logo) {
-    // produto químico: QR do material à esquerda, texto no meio e QR da FDS à direita
-    if (tipo === 'material' && l.fds) return '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m">' +
-      '<div class="q">' + qrSVG(l.cod, '19mm') + '<div>' + esc(l.cod) + '</div></div>' +
-      '<div class="x"><div class="c" style="font-size:' + (l.cod.length <= 8 ? 14 : 12) + 'pt">' + esc(l.cod) + '</div><div class="d" style="max-height:9.4mm">' + esc(l.desc) + '</div>' +
-      '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
-      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '<div style="color:#b3261e;font-weight:800;font-size:6.8pt;margin-top:1mm;line-height:1.2">⚠ PRODUTO QUÍMICO · LEIA A FDS</div></div>' +
-      '<div class="q">' + qrSVG(l.fds, '19mm') + '<div style="background:#e8590c;color:#fff;font-weight:800">FDS</div></div></div>' +
-      (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
-    if (tipo === 'material') return '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m"><div class="x">' +
-      '<div class="c">' + esc(l.cod) + '</div><div class="d">' + esc(l.desc) + '</div>' +
-      '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
-      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '</div>' +
-      '<div class="q">' + qrSVG(l.cod, '27mm') + '<div>' + esc(l.cod) + '</div></div></div>' +
-      (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
-    if (tipo === 'endereco') {
-      const fs = l.cod.length <= 10 ? 15 : l.cod.length <= 13 ? 12.5 : l.cod.length <= 15 ? 11 : 9.5;
-      return '<div class="e"><div class="x"><div class="t"><img src="' + logo + '" alt="TPC"><span>ENDEREÇO</span></div>' +
-        '<div class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</div><div class="a"><b>Área</b> ' + esc(l.area) + '</div><div class="a"><b>Tipo</b> ' + esc(l.tipo) + '</div></div>' +
-        '<div class="q">' + qrSVG(l.cod, '23mm') + '</div></div>';
-    }
-    const fs = l.cod.length <= 11 ? 10 : l.cod.length <= 14 ? 8.5 : 7;
-    const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    const T = tarja(l);
-    return '<div class="e pat"><div class="tj"' + (T.cor ? ' style="' + T.cor + '"' : '') + '>' + T.txt + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, '13mm') + '</div><div class="x"><div class="t"' + (T.linha ? ' style="border-bottom-color:' + T.linha + '"' : '') + '><span class="c" style="font-size:' + fs + 'pt">' + esc(l.cod) + '</span></div>' +
-      '<div class="d">' + esc(l.desc || '') + '</div>' + (ms ? '<div class="ms">' + esc(ms) + '</div>' : '') + '</div></div><div class="rd"' + (T.cor ? ' style="' + T.cor + '"' : '') + '>NÃO REMOVA · DEVOLVER AO ALMOXARIFADO</div></div></div>';
-  }
+
   // EPC: tarja e rodapé verde TPC claro (353) com texto azul TPC, no lugar do azul de patrimônio
   const COR_EPC = 'background:#80e0a7;color:#0047bb';
   // tarja por tipo: ferramenta = azul PATRIMÔNIO (padrão), EPC = verde EPI / EPC, equipamento de apoio = preta EQUIPAMENTO
   const tarja = l => l.epc ? { txt: 'EPI / EPC', cor: COR_EPC, linha: '#2fa865' } : l.eq ? { txt: 'EQUIPAMENTO', cor: 'background:#1d1d1b;color:#fff', linha: '#1d1d1b' } : { txt: 'PATRIMÔNIO', cor: '', linha: '' };
-  // etiqueta de patrimônio: tarja lateral azul (PATRIMÔNIO) + faixa de rodapé com o aviso de devolução
-  const CSS_PAT = '.e.pat{padding:0;flex-direction:row;align-items:stretch;gap:0}' +
-    '.tj{background:#0047bb;color:#fff;font-weight:700;letter-spacing:.08em;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;display:flex;align-items:center;justify-content:center;flex:0 0 auto}' +
-    '.cp{flex:1;min-width:0;display:flex;flex-direction:column}.m{flex:1;min-height:0;display:flex;align-items:center}.q svg{display:block}.x{flex:1;min-width:0;display:flex;flex-direction:column;gap:.4mm}' +
-    '.t{display:flex;justify-content:space-between;align-items:center;gap:1.5mm;border-bottom:.4mm solid #0047bb;padding-bottom:.5mm}.c{font-weight:800;line-height:1;white-space:nowrap}' +
-    '.d{font-weight:700;line-height:1.18;overflow:hidden}.ms{color:#444;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-    '.rd{background:#0047bb;color:#fff;font-weight:700;letter-spacing:.03em;text-align:center;white-space:nowrap;overflow:hidden}';
-  const CSS_ETQ = {
-    material: '.e{padding:2.2mm 2.8mm;flex-direction:column}' +
-      '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.6mm solid #0047bb;padding-bottom:1.2mm}.t img{height:4.6mm}.t span{font-size:6.5pt;font-weight:700;letter-spacing:.04em;color:#0047bb}' +
-      '.m{display:flex;gap:2mm;flex:1;padding-top:1.4mm;min-height:0}.x{flex:1;min-width:0}.c{font-size:17pt;font-weight:800;line-height:1.05}' +
-      '.d{font-size:8.5pt;font-weight:700;line-height:1.2;margin-top:.6mm;max-height:6.2mm;overflow:hidden}' +
-      '.g{display:grid;grid-template-columns:auto 1fr;column-gap:1.5mm;font-size:7pt;margin-top:1mm;line-height:1.3}.g b{font-weight:400;color:#555}.g span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.ca{display:inline-block;border:.4mm solid #111;border-radius:.8mm;padding:0 1.4mm;font-weight:800;font-size:9pt;margin-top:1.2mm}' +
-      '.q{text-align:center;font-size:7pt;font-weight:700}.q svg{display:block}' +
-      '.r{display:flex;gap:3mm;border-top:.25mm solid #999;padding-top:.8mm;font-size:7.5pt;white-space:nowrap}.r b{font-weight:400;color:#555}',
-    endereco: '.e{padding:1.6mm 2mm;gap:1.5mm;align-items:center}.x{flex:1;min-width:0;height:100%;display:flex;flex-direction:column}' +
-      '.t{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #0047bb;padding-bottom:.8mm}.t img{height:3.4mm}.t span{font-size:5.5pt;font-weight:700;letter-spacing:.05em;color:#0047bb}' +
-      '.c{font-weight:800;margin:auto 0;white-space:nowrap;line-height:1.1}' +
-      '.a b{font-weight:400;color:#666}.a{font-size:7pt;color:#111;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q svg{display:block}',
-    patrimonio: CSS_PAT + '.tj{width:3.4mm;font-size:4.6pt}.rd{font-size:4.6pt;padding:.5mm 1mm}.m{padding:1mm 1.4mm;gap:1.4mm}' +
-      '.t img{height:2.4mm}.d{font-size:5.5pt;max-height:4.2mm}.ms{font-size:5pt}'
+  // ------------------------------------------------------------------ GERADOR ÚNICO DE ETIQUETAS (tamanho livre)
+  // Um só desenho (em mm) para A4, rolo, folha adesiva e Zebra: o layout se ajusta à largura × altura
+  // e, se faltar espaço, tira primeiro o que é menos importante (código e QR ficam sempre).
+  const PT = 0.3528, LOGO_AR = 900 / 167;
+  const CAMPOS_ETQ = {
+    material: [['fds2', '2º QR da FDS (químicos)'], ['ca', 'CA (EPI)'], ['desc', 'Descrição'], ['famun', 'Família e unidade'], ['logo', 'Logo TPC'], ['lote', 'Lote e validade']],
+    patrimonio: [['desc', 'Descrição'], ['ms', 'Modelo e série'], ['logo', 'Logo TPC'], ['rod', 'Faixa “Não remova”']],
+    endereco: [['desc', 'Posição'], ['famun', 'Área e tipo'], ['logo', 'Logo TPC']]
   };
-  function imprimirEtiquetasPDF(tipo, lista, modo) {
+  const MIDIA_ETQ = { a4: 'A4 para recortar (PDF)', rolo: 'Rolo (PDF)', zebra: 'Zebra (arquivo ZPL)', folha: 'Folha adesiva' };
+  // tamanhos de fábrica: valem enquanto ninguém cadastrar os da operação (Admin. → Tamanhos de etiqueta)
+  const TAM_PADRAO = [['material', 80, 50], ['patrimonio', 50, 20], ['endereco', 63, 30]].reduce((a, x) => a.concat([
+    { id: 'P-' + x[0] + '-a4', nome: 'A4 para recortar · ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'a4', dpi: '', campos: [], padrao: true, ativo: true, fabrica: true },
+    { id: 'P-' + x[0] + '-rolo', nome: 'Rolo ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'rolo', dpi: '', campos: [], padrao: false, ativo: true, fabrica: true },
+    { id: 'P-' + x[0] + '-zebra', nome: 'Zebra ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'zebra', dpi: 203, campos: [], padrao: false, ativo: true, fabrica: true }]), []);
+  const tamanhosEtq = tipo => { const s = (C.tamEtq || []).filter(t => t.tipo === tipo); const l = (s.length ? s : TAM_PADRAO.filter(t => t.tipo === tipo)).filter(t => t.ativo);
+    return l.sort((a, b) => (b.padrao - a.padrao) || a.nome.localeCompare(b.nome, 'pt-BR')); };
+  const nmmEtq = v => String(Math.round(v * 10) / 10).replace('.', ',');
+  const camposOn = t => { const s = new Set(t && t.campos || []); return k => !s.size || s.has(k); };
+  const lhEtq = pt => pt * PT * 1.18;
+  const largTxt = (t, pt, b) => String(t || '').length * pt * PT * (b ? 0.6 : 0.54);
+  const fitEtq = (t, w, max, min, b) => Math.max(min, Math.min(max, w / Math.max(1, String(t || '').length * PT * (b ? 0.6 : 0.54))));
+  const nLin = (t, pt, w, b) => Math.max(1, Math.ceil(largTxt(t, pt, b) / Math.max(1, w) - 0.08));
+  const tx = (x, y, w, pt, t, o) => Object.assign({ k: 'txt', x, y, w, pt, t: String(t == null ? '' : t), ln: 1, b: false, cor: '#111', al: 'L' }, o || {});
+
+  /** Desenho de uma etiqueta: { els: [...], om: [o que ficou de fora] } (tudo em mm). */
+  function layoutEtq(tipo, l, w, h, usa) {
+    usa = usa || (() => true);
+    const om = [], pad = Math.max(1.2, Math.min(2.5, Math.min(w, h) * 0.06));
+    if (tipo === 'patrimonio') return layoutPat(l, w, h, usa, om, pad);
+    const end = tipo === 'endereco';
+    const o = end ? { cod: l.cod, desc: l.pos || '', linha3: 'Área ' + (l.area || '—') + ' · Tipo ' + (l.tipo || ''), rot: 'ENDEREÇO', curto: 'ENDEREÇO' }
+      : { cod: l.cod, desc: l.desc || '', linha3: [l.fam ? 'Família ' + l.fam : '', l.un ? 'Unidade ' + l.un : ''].filter(Boolean).join(' · '), rot: 'IDENTIFICAÇÃO DE MATERIAL', curto: 'MATERIAL',
+        ca: l.ca || '', aviso: !!l.fds, fds: l.fds || '', lote: [l.lote ? 'Lote ' + l.lote : '', l.validade ? 'Validade ' + fmtD(l.validade) : '', l.entrada ? 'Entrada ' + fmtD(l.entrada) : ''].filter(Boolean).join(' · ') };
+    const E = [], r = w / h, logoOk = usa('logo');
+    const nomes = { desc: end ? 'posição' : 'descrição', linha3: end ? 'área e tipo' : 'família e unidade', ca: 'CA', aviso: 'aviso de químico', lote: 'lote e validade' };
+    // itens de texto em ordem de exibição; pri = ordem em que saem quando falta espaço (maior sai primeiro)
+    const itens = (tw, fsD) => {
+      const it = [];
+      if (o.desc && usa('desc')) it.push({ id: 'desc', pri: 3, pt: fsD, ln: Math.min(2, nLin(o.desc, fsD, tw, true)), b: true, t: o.desc });
+      if (o.ca && usa('ca')) it.push({ id: 'ca', pri: 2, ca: true, alt: 8 * PT * 1.3 + 0.6, t: 'CA ' + o.ca });
+      if (o.aviso) it.push({ id: 'aviso', pri: 1, pt: 6.4, ln: Math.min(2, nLin('⚠ PRODUTO QUÍMICO · LEIA A FDS', 6.4, tw, true)), b: true, cor: '#b3261e', t: 'PRODUTO QUÍMICO · LEIA A FDS', ic: '⚠ ' });
+      if (o.linha3 && usa('famun')) it.push({ id: 'linha3', pri: 4, pt: 6.4, ln: 1, cor: '#444', t: o.linha3 });
+      if (o.lote && usa('lote')) it.push({ id: 'lote', pri: 6, pt: 6.6, ln: 1, t: o.lote, sep: true });
+      it.forEach(x => { if (!x.alt) x.alt = x.ln * lhEtq(x.pt) + (x.sep ? 0.8 : 0); });
+      return it;
+    };
+    const caber = (it, H0) => { // tira o que não cabe, do menos importante para o mais importante
+      const tot = () => it.reduce((s, x) => s + x.alt + 0.5, 0);
+      while (tot() > H0 + 0.01 && it.length) {
+        const d = it.find(x => x.id === 'desc' && x.ln > 1);
+        if (d && tot() - lhEtq(d.pt) <= H0) { d.ln = 1; d.alt = lhEtq(d.pt); continue; }
+        const pior = it.reduce((a, x) => x.pri > a.pri ? x : a, it[0]); it.splice(it.indexOf(pior), 1); om.push(nomes[pior.id]);
+      }
+      return tot();
+    };
+    const emitir = (it, x, y, tw, al) => it.forEach(i => {
+      if (i.ca) { const bw = Math.min(tw, largTxt(i.t, 8, true) + 2.4); E.push({ k: 'box', x: al === 'C' ? x + (tw - bw) / 2 : x, y: y + 0.2, w: bw, h: i.alt - 0.6 }); E.push(tx(al === 'C' ? x + (tw - bw) / 2 : x, y + 0.45, bw, 8, i.t, { b: true, al: 'C' })); }
+      else { if (i.sep) E.push({ k: 'hl', x, y, w: tw, t: 0.25, cor: '#999' }); E.push(tx(x, y + (i.sep ? 0.8 : 0), tw, i.pt, i.t, { ln: i.ln, b: !!i.b, cor: i.cor || '#111', al: al || 'L', ic: i.ic })); }
+      y += i.alt + 0.5;
+    });
+    if (r < 1.15) { // etiqueta alta e estreita: QR em cima, texto embaixo
+      let y = pad;
+      if (logoOk && h >= 28) { const lh = Math.min(4, h * 0.08); E.push({ k: 'logo', x: (w - lh * LOGO_AR) / 2, y, h: lh }); y += lh + 1; } else if (logoOk) om.push('logo');
+      if (o.fds && usa('fds2')) om.push('2º QR da FDS');
+      const fsC = fitEtq(o.cod, w - 2 * pad, 14, 6.5, true);
+      const q = Math.max(8, Math.min(w - 2 * pad, (h - y - pad - lhEtq(fsC)) * 0.62));
+      E.push({ k: 'qr', x: (w - q) / 2, y, s: q, d: o.cod }); y += q + 0.5;
+      E.push(tx(pad, y, w - 2 * pad, fsC, o.cod, { b: true, al: 'C' })); y += lhEtq(fsC) + 0.4;
+      const it = itens(w - 2 * pad, Math.max(6.2, Math.min(7.5, w * 0.2))).filter(i => i.id !== 'linha3' || (om.push(nomes.linha3), false));
+      caber(it, h - pad - y); emitir(it, pad, y, w - 2 * pad, 'C');
+      return { els: E, om };
+    }
+    const cartao = h >= 34 && r < 2.6;
+    let y0 = pad;
+    if (cartao) { // cabeçalho com logo e "IDENTIFICAÇÃO DE MATERIAL"
+      const hh = Math.max(5, Math.min(7, h * 0.13));
+      if (logoOk) E.push({ k: 'logo', x: pad, y: pad, h: hh - 2.2 });
+      const rotT = w >= 62 ? o.rot : o.curto;
+      E.push(tx(logoOk ? pad + (hh - 2.2) * LOGO_AR + 2 : pad, pad + (hh - 2.2) / 2 - Math.min(6.5, hh) * PT * 0.55, w - 2 * pad - (logoOk ? (hh - 2.2) * LOGO_AR + 2 : 0), Math.min(6.5, hh), rotT, { b: true, cor: '#0047bb', al: logoOk ? 'R' : 'L' }));
+      E.push({ k: 'hl', x: pad, y: pad + hh - 1, w: w - 2 * pad, t: 0.5, cor: '#0047bb' });
+      y0 = pad + hh + 0.6;
+    }
+    const H = h - y0 - pad, gap = Math.max(1.2, Math.min(2.5, w * 0.025));
+    let q = Math.max(Math.min(H, 9), Math.min(H, w * (o.fds ? 0.24 : 0.36), 42));
+    let qf = 0;
+    if (o.fds && usa('fds2')) { if (w >= 58 && H >= 11) qf = Math.min(q, H - 3.2); else om.push('2º QR da FDS'); }
+    const codSob = cartao && H - q >= 3.4;
+    if (codSob) q = Math.min(q, H - 3.4);
+    const qy = y0 + (H - q - (codSob ? 3.2 : 0)) / 2;
+    E.push({ k: 'qr', x: pad, y: qy, s: q, d: o.cod });
+    if (codSob) E.push(tx(pad, qy + q + 0.4, q, 7, o.cod, { b: true, al: 'C' }));
+    if (qf) { const fx = w - pad - qf, fy = y0 + (H - qf - 3.2) / 2; E.push({ k: 'qr', x: fx, y: fy, s: qf, d: o.fds }); E.push(tx(fx, fy + qf + 0.4, qf, 6.5, 'FDS', { b: true, al: 'C', cor: '#fff', fundo: '#e8590c' })); }
+    const tx0 = pad + q + gap, tw = w - pad - tx0 - (qf ? qf + gap : 0);
+    const lgH0 = Math.max(2.2, Math.min(3.2, h * 0.11));
+    // o logo só entra se não espremer o código (código abaixo de 9 pt com logo, mas legível sem ele)
+    const logoFx = !cartao && logoOk && w >= 55 && tw >= 30 && !(fitEtq(o.cod, tw - lgH0 * LOGO_AR - 1.5, 13, 0, true) < 9 && fitEtq(o.cod, tw, 13, 0, true) >= 9);
+    if (!cartao && logoOk && !logoFx) om.push('logo');
+    const lgH = logoFx ? lgH0 : 0, lgW = lgH * LOGO_AR;
+    const fsC = fitEtq(o.cod, tw - (logoFx ? lgW + 1.5 : 0), cartao ? 16 : 13, 6.5, true);
+    const altCod = lhEtq(fsC) + (cartao ? 0.4 : 1.2);
+    const it = itens(tw, Math.max(6.4, Math.min(9, h * 0.17)));
+    const tot = caber(it, H - altCod);
+    let y = y0 + Math.max(0, (H - altCod - tot) / 2);
+    E.push(tx(tx0, y, tw - (logoFx ? lgW + 1.5 : 0), fsC, o.cod, { b: true }));
+    if (logoFx) E.push({ k: 'logo', x: tx0 + tw - lgW, y: y + (lhEtq(fsC) - lgH) / 2, h: lgH });
+    if (!cartao) E.push({ k: 'hl', x: tx0, y: y + lhEtq(fsC) + 0.2, w: tw, t: 0.4, cor: '#0047bb' });
+    emitir(it, tx0, y + altCod, tw, 'L');
+    return { els: E, om };
+  }
+  function layoutPat(l, w, h, usa, om, pad) {
+    const E = [], T = tarja(l), corT = l.epc ? '#80e0a7' : l.eq ? '#1d1d1b' : '#0047bb', txtT = l.epc ? '#0047bb' : '#fff', linha = T.linha || '#0047bb';
+    const tj = Math.max(2.6, Math.min(5, h * 0.17));
+    const rod = usa('rod') && h >= 17 && w >= 38 ? Math.max(2.6, Math.min(4.2, h * 0.14)) : 0;
+    if (usa('rod') && !rod) om.push('faixa “Não remova”');
+    E.push({ k: 'rect', x: 0, y: 0, w: tj, h, cor: corT });
+    E.push({ k: 'vtxt', x: 0, y: 0, w: tj, h: h - rod, pt: Math.min(7, tj * 1.5), t: T.txt, cor: txtT });
+    if (rod) { E.push({ k: 'rect', x: tj, y: h - rod, w: w - tj, h: rod, cor: corT });
+      E.push(tx(tj, h - rod + (rod - Math.min(6.5, rod * 1.6) * PT * 1.18) / 2, w - tj, Math.min(6.5, rod * 1.6), w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : w >= 58 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER', { b: true, cor: txtT, al: 'C' })); }
+    const H = h - rod - 2 * pad, x0 = tj + pad;
+    const q = Math.max(Math.min(H, 8), Math.min(H, (w - tj) * 0.34, 40));
+    E.push({ k: 'qr', x: x0, y: pad + (H - q) / 2, s: q, d: l.cod });
+    const tx0 = x0 + q + pad, tw = w - pad - tx0;
+    const lgH0 = Math.max(2.2, Math.min(3, h * 0.1));
+    const logo = usa('logo') && w >= 66 && tw >= 30 && !(fitEtq(l.cod, tw - lgH0 * LOGO_AR - 1.5, 13, 0, true) < 8 && fitEtq(l.cod, tw, 13, 0, true) >= 8); if (usa('logo') && !logo) om.push('logo');
+    const lgH = logo ? lgH0 : 0, lgW = lgH * LOGO_AR;
+    const fsC = fitEtq(l.cod, tw - (logo ? lgW + 1.5 : 0), 13, 6, true);
+    const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
+    const fsD = Math.max(5.6, Math.min(7.5, h * 0.3));
+    let it = [];
+    if (l.desc && usa('desc')) it.push({ id: 'descrição', pri: 1, pt: fsD, ln: Math.min(3, nLin(l.desc, fsD, tw, true)), b: true, t: l.desc });
+    if (ms && usa('ms')) it.push({ id: 'modelo e série', pri: 2, pt: Math.max(5.4, fsD - 1), ln: 1, cor: '#444', t: ms });
+    const altCod = lhEtq(fsC) + 1.1;
+    const tot = () => it.reduce((s, x) => s + x.ln * lhEtq(x.pt) + 0.4, 0);
+    while (tot() > H - altCod + 0.01 && it.length) {
+      const d = it.find(x => x.ln > 1); if (d && it.length === 1) { d.ln--; continue; }
+      if (it.length > 1) { om.push(it[it.length - 1].id); it.pop(); } else { d ? d.ln-- : (om.push(it[0].id), it.pop()); }
+    }
+    let y = pad + Math.max(0, (H - altCod - tot()) / 2);
+    E.push(tx(tx0, y, tw - (logo ? lgW + 1.5 : 0), fsC, l.cod, { b: true }));
+    if (logo) E.push({ k: 'logo', x: tx0 + tw - lgW, y: y + (lhEtq(fsC) - lgH) / 2, h: lgH });
+    E.push({ k: 'hl', x: tx0, y: y + lhEtq(fsC) + 0.2, w: tw, t: 0.4, cor: linha });
+    y += altCod;
+    it.forEach(i => { E.push(tx(tx0, y, tw, i.pt, i.t, { ln: i.ln, b: !!i.b, cor: i.cor || '#111' })); y += i.ln * lhEtq(i.pt) + 0.4; });
+    return { els: E, om };
+  }
+  /** HTML (posições em mm) de um desenho */
+  function htmlLayout(L, w, h, logo, extra) {
+    const mm = v => (Math.round(v * 100) / 100) + 'mm';
+    return '<div class="ev"' + (extra || '') + ' style="width:' + mm(w) + ';height:' + mm(h) + '">' + L.els.map(e => {
+      const p = 'position:absolute;left:' + mm(e.x) + ';top:' + mm(e.y) + ';';
+      if (e.k === 'qr') return '<div style="' + p + '">' + qrSVG(e.d, mm(e.s)) + '</div>';
+      if (e.k === 'logo') return '<img src="' + logo + '" alt="TPC" style="' + p + 'height:' + mm(e.h) + '">';
+      if (e.k === 'hl') return '<div style="' + p + 'width:' + mm(e.w) + ';height:' + mm(e.t) + ';background:' + e.cor + '"></div>';
+      if (e.k === 'rect') return '<div style="' + p + 'width:' + mm(e.w) + ';height:' + mm(e.h) + ';background:' + e.cor + '"></div>';
+      if (e.k === 'box') return '<div style="' + p + 'width:' + mm(e.w) + ';height:' + mm(e.h) + ';border:.35mm solid #111;border-radius:.7mm;box-sizing:border-box"></div>';
+      if (e.k === 'vtxt') return '<div style="' + p + 'width:' + mm(e.w) + ';height:' + mm(e.h) + ';color:' + e.cor + ';font-size:' + e.pt.toFixed(1) + 'pt;font-weight:700;letter-spacing:.06em;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">' + esc(e.t) + '</div>';
+      return '<div style="' + p + 'width:' + mm(e.w) + ';font-size:' + e.pt.toFixed(1) + 'pt;line-height:1.18;font-weight:' + (e.b ? 700 : 400) + ';color:' + e.cor + ';text-align:' + ({ L: 'left', C: 'center', R: 'right' })[e.al] + ';overflow:hidden;' +
+        (e.fundo ? 'background:' + e.fundo + ';' : '') + (e.ln === 1 ? 'white-space:nowrap;text-overflow:ellipsis;padding-top:.3em;margin-top:-.3em' : 'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:' + e.ln + ';max-height:' + mm(e.ln * e.pt * PT * 1.18)) + '">' + (e.ic ? e.ic : '') + esc(e.t) + '</div>';
+    }).join('') + '</div>';
+  }
+  const CSS_EV = '.ev{position:relative;overflow:hidden;background:#fff;font-family:Arial,Helvetica,sans-serif;color:#111;box-sizing:border-box}.ev svg{display:block}.ev img{display:block}';
+  /** ZPL de um desenho (203 ou 300 dpi) */
+  function zplLayout(L, w, h, dpi, copias, logos) {
+    const k = dpi / 25.4, d = v => Math.max(0, Math.round(v * k));
+    let z = '^XA^CI28^PW' + d(w) + '^LL' + d(h) + '^LH0,0';
+    L.els.forEach(e => {
+      if (e.k === 'rect') { if (e.cor !== '#fff') z += '^FO' + d(e.x) + ',' + d(e.y) + '^GB' + d(e.w) + ',' + d(e.h) + ',' + Math.min(d(e.w), d(e.h)) + '^FS'; }
+      else if (e.k === 'hl') z += '^FO' + d(e.x) + ',' + d(e.y) + '^GB' + d(e.w) + ',' + Math.max(1, d(e.t)) + ',' + Math.max(1, d(e.t)) + '^FS';
+      else if (e.k === 'box') z += '^FO' + d(e.x) + ',' + d(e.y) + '^GB' + d(e.w) + ',' + d(e.h) + ',' + Math.max(2, d(0.35)) + '^FS';
+      else if (e.k === 'qr') { const n = qrMatriz(e.d).length, mag = Math.max(1, Math.min(10, Math.floor(d(e.s) / (n + 2)))), off = Math.max(0, Math.round((d(e.s) - mag * n) / 2));
+        z += '^FO' + (d(e.x) + off) + ',' + Math.max(0, d(e.y) + off - 2 * mag) + '^BQN,2,' + mag + '^FDMA,' + zt(e.d) + '^FS'; }
+      else if (e.k === 'logo') { const W = d(e.h * LOGO_AR); if (logos[W]) z += '^FO' + d(e.x) + ',' + d(e.y) + logos[W]; }
+      else if (e.k === 'vtxt') { const hd = d(e.pt * PT * 1.05); z += '^FO' + d(e.x + (e.w - e.pt * PT) / 2) + ',' + d(e.y) + '^A0B,' + hd + ',' + Math.round(hd * 0.85) + '^FB' + d(e.h) + ',1,0,C^FR^FD' + zt(e.t) + '^FS'; }
+      else if (e.k === 'txt') {
+        const hd = Math.max(10, d(e.pt * PT * 1.05)), wd = Math.round(hd * (e.b ? 0.9 : 0.8));
+        let t = e.t; const cab = Math.floor(e.w * e.ln / (e.pt * PT * 0.56)); if (t.length > cab) t = t.slice(0, Math.max(1, cab - 3)) + '...';
+        if (e.fundo) z += '^FO' + d(e.x) + ',' + d(e.y - 0.2) + '^GB' + d(e.w) + ',' + d(e.pt * PT * 1.3) + ',' + d(e.pt * PT * 1.3) + '^FS';
+        z += '^FO' + d(e.x) + ',' + d(e.y) + '^A0N,' + hd + ',' + wd + '^FB' + d(e.w) + ',' + e.ln + ',' + Math.round(hd * 0.15) + ',' + e.al + (e.fundo ? '^FR' : '') + '^FD' + zt((e.ic ? '! ' : '') + t) + '^FS';
+      }
+    });
+    return z + '^PQ' + copias + ',0,1,Y^XZ';
+  }
+  /** imprime / gera arquivo no tamanho escolhido. T = { w, h, midia, dpi, campos, nome } */
+  async function imprimirEtqLivre(tipo, lista, T) {
+    const usa = camposOn(T);
+    if (T.midia === 'zebra') {
+      const dpi = Number(T.dpi) === 300 ? 300 : 203, k = dpi / 25.4;
+      const Ls = lista.map(l => layoutEtq(tipo, l, T.w, T.h, usa));
+      const ws = new Set(); Ls.forEach(L => L.els.forEach(e => { if (e.k === 'logo') ws.add(Math.round(e.h * LOGO_AR * k)); }));
+      const logos = {}; for (const W of ws) logos[W] = await logoZPL(W);
+      const txt = Ls.map((L, i) => zplLayout(L, T.w, T.h, dpi, lista[i].copias, logos)).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([txt], { type: 'application/octet-stream' }));
+      a.download = 'etiquetas-' + tipo + '-' + nmmEtq(T.w) + 'x' + nmmEtq(T.h) + '-' + hojeStr() + '.zpl'; document.body.appendChild(a); a.click(); a.remove();
+      toast(lista.reduce((s, l) => s + l.copias, 0) + ' etiqueta(s) no arquivo ZPL (' + nmmEtq(T.w) + ' × ' + nmmEtq(T.h) + ' mm, ' + dpi + ' dpi).', 'ok');
+      return true;
+    }
     const w = window.open('', '_blank');
-    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
-    const T = ETQ[tipo], logo = new URL('assets/tpc-logo-azul.png', location.href).href, rolo = modo === 'rolo';
-    const todas = []; lista.forEach(l => { const h = htmlEtiqueta(tipo, l, logo); for (let i = 0; i < l.copias; i++) todas.push(h); });
-    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas de ' + T.nome + ' · TPC</title><style>' +
+    if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return false; }
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href, rolo = T.midia === 'rolo';
+    const todas = []; lista.forEach(l => { const hh = htmlLayout(layoutEtq(tipo, l, T.w, T.h, usa), T.w, T.h, logo); for (let i = 0; i < l.copias; i++) todas.push(hh); });
+    const cols = Math.max(1, Math.floor((194 + 4) / (T.w + 4)));
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · ' + esc(T.nome || '') + ' · TPC</title><style>' +
       (rolo ? '@page{size:' + T.w + 'mm ' + T.h + 'mm;margin:0}' : '@page{size:A4;margin:8mm}') +
-      '*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#111}' +
-      '.gr{display:grid;grid-template-columns:repeat(' + T.cols + ',' + T.w + 'mm);gap:2mm 4mm;justify-content:center}' +
-      '.e{width:' + T.w + 'mm;height:' + T.h + 'mm;background:#fff;display:flex;overflow:hidden;break-inside:avoid;' + (rolo ? 'break-after:page;' : 'border:.25mm dashed #999;') + '}' +
-      CSS_ETQ[tipo] + 'p.n{font-size:9pt;color:#626261}@media print{p.n{display:none}}</style></head><body><p class="n">' + todas.length + ' etiqueta(s) · ' +
-      (rolo ? 'rolo ' + T.w + ' × ' + T.h + ' mm: escolha esse tamanho de papel no driver da impressora.' : 'A4: imprima em 100% (sem ajustar à página) e recorte na linha tracejada.') + '</p>' +
-      (rolo ? todas.join('') : '<div class="gr">' + todas.join('') + '</div>') +
-      '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
+      '*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif}' + CSS_EV +
+      '.gr{display:grid;grid-template-columns:repeat(' + cols + ',' + T.w + 'mm);gap:2mm 4mm;justify-content:center}.gr .ev{outline:.25mm dashed #999;outline-offset:-.12mm;break-inside:avoid}' +
+      (rolo ? '.ev{break-after:page}' : '') + 'p.n{font-size:9pt;color:#626261;font-family:Arial}@media print{p.n{display:none}}</style></head><body><p class="n">' + todas.length + ' etiqueta(s) · ' + nmmEtq(T.w) + ' × ' + nmmEtq(T.h) + ' mm · ' +
+      (rolo ? 'rolo: escolha esse tamanho de papel no driver da impressora.' : 'A4: imprima em 100% (sem ajustar à página) e recorte na linha tracejada.') + '</p>' +
+      (rolo ? todas.join('') : '<div class="gr">' + todas.join('') + '</div>') + '<script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>');
     w.document.close();
+    return true;
   }
   // ---- Folha adesiva A4 (Maxprint A4354 ou modelo personalizado).
   // Modelo, margens e posições já usadas (por modelo) ficam guardados no usuário: a próxima impressão começa nas livres.
@@ -2669,11 +2858,13 @@
     else { try { const r = await chamar('lerPrefs', {}); F = (r && r.ok && r.prefs && r.prefs.etiquetas) || {}; } catch (e) { F = {}; } }
     if (!F.modelos) F = { modelo: 'a4354', modelos: { a4354: { usadas: F.usadas || [], top: F.top, left: F.left, gap: F.gap } } };
     if (!MODELOS_FOLHA[F.modelo]) F.modelo = 'a4354';
-    UI.folhaRotulo = rotuloFolha(F.modelo, geoFolha(F.modelo, F.modelos[F.modelo]));
+    UI.folhaGeo = geoFolha(F.modelo, F.modelos[F.modelo]);
+    UI.folhaRotulo = rotuloFolha(F.modelo, UI.folhaGeo);
     return F;
   }
   async function gravarFolha(F) {
-    UI.folhaRotulo = rotuloFolha(F.modelo, geoFolha(F.modelo, F.modelos[F.modelo]));
+    UI.folhaGeo = geoFolha(F.modelo, F.modelos[F.modelo]);
+    UI.folhaRotulo = rotuloFolha(F.modelo, UI.folhaGeo);
     if (DEMO) { localStorage.setItem('almox_folha', JSON.stringify(F)); return true; }
     try { const r = await chamar('salvarPrefs', { etiquetas: F }); return !!(r && r.ok); } catch (e) { return false; }
   }
@@ -2749,70 +2940,25 @@
     };
     desenhar();
   }
-  /** Etiqueta para folha adesiva: o conteúdo se ajusta ao tamanho (g.w × g.h). */
-  // fonte da descrição do patrimônio: reduz conforme o tamanho do texto para caber em 3 linhas (mínimo 4,8 pt)
-  const fsDescPat = (desc, base, larg) => { const n = String(desc || '').length, cap = 3 * larg / (0.56 * base * 0.3528) * 0.92; return (n <= cap ? base : Math.max(4.8, base * Math.sqrt(cap / n))).toFixed(1); };
-  function htmlEtiquetaFolha(tipo, l, logo, g) {
-    const rot = tipo === 'material' ? 'MATERIAL' : tipo === 'endereco' ? 'ENDEREÇO' : 'PATRIMÔNIO';
-    const k = Math.max(0.7, Math.min(1.6, g.h / 25.4)), pq = g.h < 20 || g.w < 55, semLogo = pq || g.w < 80;
-    const qr = Math.max(8, Math.min(g.h - 5.9 * Math.min(k, 1), g.w * 0.34, 42));
-    const livre = g.w - qr - 7.6, ptmm = 0.3528;
-    const fs = Math.max(6, Math.min(15 * k, livre / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
-    let info = '';
-    if (tipo === 'material') {
-      const p = [];
-      if (l.ca) p.push('<span class="ca">CA ' + esc(l.ca) + '</span>');
-      if (l.un) p.push('<span>' + esc(l.un) + '</span>');
-      rodapeEtiqueta(l).forEach(x => p.push('<span>' + x + '</span>'));
-      if (!l.ca && l.fam) p.push('<span>' + esc(l.fam) + '</span>');
-      info = '<div class="d">' + esc(l.desc || '') + '</div><div class="i">' + p.join('') + '</div>';
-    } else if (tipo === 'endereco') info = '<div class="d">' + esc(l.pos || '') + '</div><div class="i"><span><b>Área</b> ' + esc(l.area || '') + '</span><span><b>Tipo</b> ' + esc(l.tipo || '') + '</span></div>';
-    else info = '<div class="d">' + esc(l.desc || '') + '</div>';
-    if (tipo === 'patrimonio') {
-      const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-      const comRod = g.h >= 18 && g.w >= 45, tj = Math.max(3, Math.min(5, g.h * 0.17)), rod = comRod ? Math.max(2.8, Math.min(4.2, g.h * 0.14)) : 0;
-      const qp = Math.max(8, Math.min(g.h - rod - 3.2, g.w * (g.w < 60 ? 0.33 : 0.3), 40)), livreP = g.w - tj - qp - 7;
-      const fsP = Math.max(6, Math.min(14 * k, livreP / (Math.max(l.cod.length, 4) * 0.64 * ptmm))).toFixed(1);
-      return '<div class="tj" style="width:' + tj.toFixed(1) + 'mm;font-size:' + (tj * 1.55).toFixed(1) + 'pt' + (tarja(l).cor ? ';' + tarja(l).cor : '') + '">' + tarja(l).txt + '</div><div class="cp"><div class="m"><div class="q">' + qrSVG(l.cod, qp.toFixed(1) + 'mm') + '</div>' +
-        '<div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"' + (tarja(l).linha ? ' style="border-bottom-color:' + tarja(l).linha + '"' : '') + '><span class="c" style="font-size:' + fsP + 'pt">' + esc(l.cod) + '</span>' + (semLogo ? '' : '<img src="' + logo + '" alt="TPC" style="height:' + (3 * Math.min(k, 1.3)).toFixed(1) + 'mm">') + '</div>' +
-        (pq && g.h < 15 ? '' : '<div class="d" style="font-size:calc(' + fsDescPat(l.desc, g.w < 60 ? 6.2 : 6.6, livreP + 1) + 'pt * var(--k));line-height:1.15;max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden">' + esc(l.desc || '') + '</div>') +
-        (ms && !pq ? '<div class="ms" style="font-size:calc(6.4pt * var(--k))">' + esc(ms) + '</div>' : '') + '</div></div>' +
-        (comRod ? '<div class="rd" style="' + (tarja(l).cor ? tarja(l).cor + ';' : '') + 'height:' + rod.toFixed(1) + 'mm;line-height:' + rod.toFixed(1) + 'mm;font-size:' + Math.min(7, rod * 1.75).toFixed(1) + 'pt">' + (g.w >= 80 ? 'NÃO REMOVA · EMPRÉSTIMO CONTROLADO · DEVOLVER AO ALMOXARIFADO' : g.w >= 62 ? 'NÃO REMOVA · DEVOLVER AO ALMOXARIFADO' : 'NÃO REMOVA · DEVOLVER') + '</div>' : '') + '</div>';
-    }
-    if (pq) info = g.h >= 15 && g.w >= 45 ? info.replace(/<div class="i">[\s\S]*$/, '') : '';
-    // produto químico: 2º QR à direita, que abre a FDS (aviso no lugar do logo)
-    const qf = tipo === 'material' && l.fds && g.w >= 45 ? Math.max(8, Math.min(qr * 0.82, g.h - 5)) : 0;
-    if (qf) info += '<div style="color:#b3261e;font-weight:800;font-size:calc(5.8pt * var(--k))">⚠ PRODUTO QUÍMICO · LEIA A FDS</div>';
-    return '<div class="q">' + qrSVG(l.cod, (qf ? qr * 0.82 : qr).toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + (qf ? Math.min(fs, 11 * k).toFixed(1) : fs) + 'pt">' + esc(l.cod) + '</span>' +
-      (semLogo ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>' +
-      (qf ? '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-left:.3mm dashed #999;padding-left:1.2mm;margin-left:1mm;flex:0 0 auto">' + qrSVG(l.fds, qf.toFixed(1) + 'mm') +
-        '<b style="background:#e8590c;color:#fff;font-size:6pt;padding:0 1.2mm;margin-top:.4mm">FDS</b></div>' : '');
-  }
   function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste, compacta) {
     const w = window.open('', '_blank');
     if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return false; }
     const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
     const todas = []; const gE = compacta ? Object.assign({}, g, { w: g.w / 2 }) : g;
-    lista.forEach(l => { const h = htmlEtiquetaFolha(tipo, l, logo, gE); for (let i = 0; i < l.copias; i++) todas.push(h); });
+    lista.forEach(l => { const h = htmlLayout(layoutEtq(tipo, l, gE.w, gE.h), gE.w, gE.h, logo); for (let i = 0; i < l.copias; i++) todas.push(h); });
     const folhas = [];
     plano.forEach((p, k) => { (folhas[p.folha] = folhas[p.folha] || []).push({ pos: p.pos, h: todas[k] }); });
     if (teste) folhas[0] = Array.from({ length: g.n }, (_, i) => ({ pos: i, h: '<div class="tst">' + (i + 1) + (g.h >= 15 ? '<br><small>' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</small>' : '') + '</div>' }));
     const pag = (itens) => '<div class="pg">' + itens.map(it => {
       const c = it.pos % g.cols, r = Math.floor(it.pos / g.cols);
       const x = g.left + c * (g.w + g.gap), y = g.top + r * (g.h + g.gapY);
-      return '<div class="e' + (teste ? ' borda' : tipo === 'patrimonio' ? ' pat' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm' + (compacta && !teste ? ';width:' + gE.w.toFixed(2) + 'mm;border-right:.15mm dashed #c8c8c8' : '') + '">' + it.h + '</div>';
+      return '<div class="e' + (teste ? ' borda' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm' + (compacta && !teste ? ';width:' + gE.w.toFixed(2) + 'mm;border-right:.15mm dashed #c8c8c8' : '') + '">' + it.h + '</div>';
     }).join('') + '</div>';
-    const pd = Math.min(2.2, g.h * 0.087).toFixed(2);
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · folha adesiva A4 · TPC</title><style>' +
       '@page{size:A4;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#111}' +
       '.pg{position:relative;width:210mm;height:297mm;overflow:hidden;break-after:page}.pg:last-child{break-after:auto}' +
-      '.e{position:absolute;width:' + g.w + 'mm;height:' + g.h + 'mm;display:flex;align-items:center;gap:2mm;padding:' + pd + 'mm 3mm ' + pd + 'mm 2.6mm;overflow:hidden}' +
-      '.q svg{display:block}.x{flex:1;min-width:0;display:flex;flex-direction:column;gap:calc(.6mm * var(--k))}' +
-      '.t{display:flex;align-items:center;justify-content:space-between;gap:2mm;border-bottom:.45mm solid #0047bb;padding-bottom:.6mm}' +
-      '.c{font-weight:800;line-height:1;white-space:nowrap}.r{display:flex;flex-direction:column;align-items:flex-end;gap:.3mm}.r img{height:calc(3mm * var(--k))}.r em{font-style:normal;font-size:calc(4.8pt * var(--k));font-weight:700;color:#0047bb;letter-spacing:.05em}' +
-      '.d{font-size:calc(7.3pt * var(--k));font-weight:700;line-height:1.18;max-height:calc(5.8mm * var(--k));overflow:hidden}' +
-      '.i{display:flex;flex-wrap:wrap;gap:.6mm 2.4mm;font-size:calc(6.6pt * var(--k));line-height:1.2;white-space:nowrap}.i b{font-weight:400;color:#555}.i .ca{border:.3mm solid #111;border-radius:.6mm;padding:0 .9mm;font-weight:800}' +
-      (tipo === 'patrimonio' ? CSS_PAT + '.m{padding:1.2mm 2mm 1.2mm 1.8mm;gap:1.8mm}' : '') +
+      '.e{position:absolute;width:' + g.w + 'mm;height:' + g.h + 'mm;overflow:hidden}' + CSS_EV +
+      '.e.borda{display:flex;align-items:center;justify-content:center}' +
       '.e.borda{outline:.2mm solid #0047bb;outline-offset:-.1mm;justify-content:center}.tst{text-align:center;font-size:10pt;font-weight:700;color:#0047bb}.tst small{font-weight:400;color:#626261}' +
       'p.n{position:fixed;top:2mm;left:0;right:0;text-align:center;font-size:9pt;color:#626261}@media print{p.n{display:none}}' +
       '</style></head><body><p class="n">' + (teste ? 'Folha de teste: imprima em papel comum e compare com a folha de etiquetas contra a luz' : todas.length + ' etiqueta(s) em ' + folhas.length + ' folha(s)') + ' · imprima em 100% (tamanho real), sem ajustar à página</p>' +
@@ -2837,50 +2983,6 @@
     });
   }
   const zt = v => String(v == null ? '' : v).replace(/[\^~]/g, ' ');
-  /** ZPL 203 dpi (8 pontos por mm). */
-  function zplEtiqueta(tipo, l, logo) {
-    const T = ETQ[tipo], ini = '^XA^CI28^PW' + T.zw + '^LL' + T.zh + '^LH0,0', fim = '^PQ' + l.copias + ',0,1,Y^XZ';
-    if (tipo === 'material') {
-      const rod = []; if (l.lote) rod.push('Lote ' + l.lote); if (l.validade) rod.push('Validade ' + fmtD(l.validade)); if (l.entrada) rod.push('Entrada ' + fmtD(l.entrada));
-      const cab = (logo ? '^FO24,16' + logo : '^FO24,22^A0N,32,32^FDTPC^FS') + '^FO300,24^A0N,22,20^FB316,1,0,R^FDIDENTIFICAÇÃO DE MATERIAL^FS^FO24,60^GB592,4,4^FS';
-      const rodZ = rod.length ? '^FO24,322^GB592,2,2^FS^FO24,336^A0N,24,22^FB592,1,0,L^FD' + zt(rod.join('   ')) + '^FS' : '';
-      // produto químico: QR do material à esquerda, texto no meio, QR da FDS à direita
-      if (l.fds) return ini + cab +
-        '^FO20,72^BQN,2,5^FDMA,' + zt(l.cod) + '^FS^FO16,236^A0N,20,20^FB140,1,0,C^FD' + zt(l.cod) + '^FS' +
-        '^FO168,76^A0N,40,34^FB290,1,0,L^FD' + zt(l.cod) + '^FS^FO168,122^A0N,24,21^FB290,2,2,L^FD' + zt(l.desc) + '^FS' +
-        '^FO168,180^A0N,20,19^FB290,1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO168,204^A0N,20,19^FDUnidade: ' + zt(l.un) + '^FS' +
-        (l.ca ? '^FO168,230^GB' + (34 + 15 * (3 + String(l.ca).length)) + ',34,3^FS^FO176,237^A0N,24,22^FDCA ' + zt(l.ca) + '^FS' : '') +
-        '^FO168,' + (l.ca ? 274 : 236) + '^A0N,20,19^FB290,2,0,L^FDPRODUTO QUIMICO - LEIA A FDS^FS' +
-        '^FO478,70^BQN,2,4^FDMA,' + zt(l.fds) + '^FS^FO470,240^GB146,30,30^FS^FO470,245^A0N,22,22^FB146,1,0,C^FR^FDFDS^FS' + rodZ + fim;
-      return ini + cab +
-        '^FO24,76^A0N,52,44^FD' + zt(l.cod) + '^FS^FO24,134^A0N,26,23^FB410,2,2,L^FD' + zt(l.desc) + '^FS' +
-        '^FO24,196^A0N,22,21^FB410,1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO24,222^A0N,22,21^FDUnidade: ' + zt(l.un) + '^FS' +
-        (l.ca ? '^FO24,254^GB' + (40 + 17 * (3 + String(l.ca).length)) + ',40,3^FS^FO34,262^A0N,28,26^FDCA ' + zt(l.ca) + '^FS' : '') +
-        '^FO452,66^BQN,2,7^FDMA,' + zt(l.cod) + '^FS^FO440,252^A0N,22,22^FB176,1,0,C^FD' + zt(l.cod) + '^FS' + rodZ + fim;
-    }
-    if (tipo === 'endereco') {
-      const h = l.cod.length <= 10 ? 44 : l.cod.length <= 13 ? 38 : l.cod.length <= 15 ? 32 : 26;
-      return ini + (logo ? '^FO16,12' + logo : '^FO16,14^A0N,22,22^FDTPC^FS') + '^FO230,16^A0N,18,16^FB90,1,0,R^FDENDEREÇO^FS^FO16,42^GB304,3,3^FS' +
-        '^FO16,' + (110 - Math.round(h / 2)) + '^A0N,' + h + ',' + Math.round(h * .85) + '^FB304,1,0,L^FD' + zt(l.cod) + '^FS' +
-        '^FO16,180^A0N,22,20^FB304,1,0,L^FDÁrea ' + zt(l.area) + '^FS^FO16,206^A0N,22,20^FB304,1,0,L^FDTipo ' + zt(l.tipo) + '^FS' +
-        '^FO336,30^BQN,2,6^FDMA,' + zt(l.cod) + '^FS' + fim;
-    }
-    const ms = [l.modelo, l.serie ? 'série ' + l.serie : ''].filter(Boolean).join(' · ');
-    return ini + '^FO0,0^GB26,134,26^FS^FO4,0^A0B,17,15^FB134,1,0,C^FR^FD' + tarja(l).txt + '^FS' +
-      '^FO0,134^GB400,26,26^FS^FO0,139^A0N,17,15^FB400,1,0,C^FR^FDNÃO REMOVA · DEVOLVER AO ALMOXARIFADO^FS' +
-      '^FO32,10^BQN,2,4^FDMA,' + zt(l.cod) + '^FS' +
-      '^FO150,14^A0N,' + (l.cod.length <= 11 ? 30 : 24) + ',' + (l.cod.length <= 11 ? 22 : 18) + '^FB244,1,0,L^FD' + zt(l.cod) + '^FS^FO150,46^GB240,2,2^FS' +
-      '^FO150,56^A0N,17,15^FB240,2,0,L^FD' + zt(l.desc || '') + '^FS' + (ms ? '^FO150,100^A0N,15,13^FB240,1,0,L^FD' + zt(ms) + '^FS' : '') + fim;
-  }
-  async function baixarZPL(tipo, lista) {
-    const logo = await logoZPL(tipo === 'material' ? 184 : tipo === 'endereco' ? 120 : 80);
-    const txt = lista.map(l => zplEtiqueta(tipo, l, logo)).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([txt], { type: 'application/octet-stream' }));
-    a.download = 'etiquetas-' + tipo + '-' + hojeStr() + '.zpl'; document.body.appendChild(a); a.click(); a.remove();
-    toast(lista.reduce((s, l) => s + l.copias, 0) + ' etiqueta(s) no arquivo ZPL.', 'ok');
-  }
-
   function imprimirEtiquetas(lista) {
     abrirEtiquetas('patrimonio', lista.map(u => ({ cod: u.pat, desc: u.desc, modelo: u.modelo || '', serie: u.serie || '', epc: ehEPC((C.mapa[u.cod] || {}).fam), eq: ehEQ((C.mapa[u.cod] || {}).fam), copias: 1 })), 'Etiquetas de patrimônio');
   }
@@ -4349,7 +4451,7 @@
   }
   function renderAdmin() {
     const el = $('#aba-administracao');
-    const subs = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['importar', 'Importação de lançamentos', 'importacao']]
+    const subs = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['etiquetas', 'Tamanhos de etiqueta', 'config'], ['importar', 'Importação de lançamentos', 'importacao']]
       .filter(x => verMod(x[2]));
     if (!subs.length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs.some(x => x[0] === UI.adm)) UI.adm = subs[0][0];
@@ -4436,6 +4538,9 @@
         '</div><div class="rodape-form"><button class="btn prim" type="button" id="aSalvar">Salvar configurações</button></div></div>';
     }
 
+    let XT = null;
+    if (UI.adm === 'etiquetas') { XT = htmlAdmTamanhos(); corpo = XT.html; t = XT.t; }
+
     if (UI.adm === 'importar') {
       corpo = '<div class="painel"><p>Lance de uma vez as fichas preenchidas à mão na planilha <strong>TPC_Solicitacao_Material.xlsx</strong> (aba Lançamentos). ' +
         'Na coluna <em>Tipo</em> use o código do movimento (E01, E02, E03, E04, S01, S02, D01, D02 ou T01). Nada é gravado antes de você conferir a prévia.</p>' +
@@ -4490,9 +4595,91 @@
       }
       if (r) { UI.edit = null; renderAdmin(); }
     };
+    if (XT) ligarAdmTamanhos(el, XT);
     if (UI.adm === 'perfis') ligarPerfis(el);
     else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
     edicaoEmJanela(el, renderAdmin);
+  }
+  // ---- Admin. → Tamanhos de etiqueta
+  function amostrasEtq(tipo) {
+    if (tipo === 'material') {
+      const q = C.mats.find(m => m.quimico && m.ativo), e = C.mats.find(m => m.caPadrao && m.ativo) || C.mats.find(m => m.ativo);
+      const out = [];
+      if (q) out.push(linhasEtiqueta(q)[0]); else out.push({ cod: 'PLI-001', desc: 'DETERGENTE NEUTRO 5 L', fam: 'Produtos de limpeza', un: 'GL', ca: '', fds: location.origin + '/fds/exemplo', lote: '', validade: '', entrada: '' });
+      if (e) out.push(linhasEtiqueta(e)[0]); else out.push({ cod: 'LVA-001', desc: 'LUVA DE VAQUETA', fam: 'EPI - Luva de vaqueta', un: 'PAR', ca: '25387', fds: '', lote: '', validade: '', entrada: '' });
+      return out;
+    }
+    if (tipo === 'patrimonio') {
+      const pm = u => ({ cod: u.pat, desc: u.desc, modelo: u.modelo || '', serie: u.serie || '', epc: ehEPC((C.mapa[u.cod] || {}).fam), eq: ehEQ((C.mapa[u.cod] || {}).fam) });
+      const f = C.unidades.find(u => !ehEPC((C.mapa[u.cod] || {}).fam) && !ehEQ((C.mapa[u.cod] || {}).fam)), e = C.unidades.find(u => ehEPC((C.mapa[u.cod] || {}).fam));
+      return [f ? pm(f) : { cod: 'FEM-001-P01', desc: 'Chave de impacto pneumática 1/2"', modelo: 'Schulz', serie: '', epc: false, eq: false }, e ? pm(e) : { cod: 'EPC-001-P01', desc: 'Detector multigás 4 gases', modelo: '', serie: '', epc: true, eq: false }];
+    }
+    const l = C.locais.find(x => x.ativo && posicaoTxt(x));
+    return [l ? { cod: l.cod, pos: posicaoTxt(l), area: l.area || '—', tipo: l.tipoLoc || 'Armazenagem' } : { cod: 'ALM-001-001-001', pos: 'Corredor 001 · Coluna 001 · Nível 001', area: 'ALM', tipo: 'Armazenagem' }];
+  }
+  function htmlAdmTamanhos() {
+    const E = UI.edit && UI.edit.tipo === 'adm-etiquetas' ? UI.edit.reg : null;
+    const salvos = (C.tamEtq || []).length;
+    const lista = ['material', 'patrimonio', 'endereco'].reduce((a, tp) => a.concat((C.tamEtq || []).filter(t => t.tipo === tp).length ? (C.tamEtq || []).filter(t => t.tipo === tp) : TAM_PADRAO.filter(t => t.tipo === tp)), []);
+    const NT = { material: 'Material', patrimonio: 'Patrimônio', endereco: 'Endereço' };
+    const t = tabela('admTam', [
+      { t: 'Nome', k: r => r.nome, h: r => '<strong>' + esc(r.nome) + '</strong>' + (r.fabrica ? ' <span class="nota">(de fábrica)</span>' : '') },
+      { t: 'Tipo', k: r => NT[r.tipo], h: r => NT[r.tipo] },
+      { t: 'Tamanho', k: r => r.w * 1000 + r.h, h: r => nmmEtq(r.w) + ' × ' + nmmEtq(r.h) + ' mm' },
+      { t: 'Onde imprimir', k: r => r.midia, h: r => esc(MIDIA_ETQ[r.midia]) + (r.midia === 'zebra' ? ' · ' + (r.dpi || 203) + ' dpi' : '') },
+      { t: 'Padrão', k: r => r.padrao, h: r => r.padrao ? '<span class="selo ok">★ Padrão</span>' : '' },
+      { t: 'Situação', k: r => r.ativo, h: r => r.ativo ? 'Ativo' : seloSit('Inativo') }
+    ], lista, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'adm-etiquetas', reg: r }; renderAdmin(); } });
+    const R = E || { nome: '', tipo: 'material', w: 80, h: 50, midia: 'a4', dpi: 203, campos: [], padrao: false, ativo: true };
+    const novo = !E || E.fabrica;
+    const html = '<p class="nota">Cada tamanho vira uma opção na hora de imprimir etiquetas. O desenho se ajusta à largura × altura; se faltar espaço, sai primeiro o que é menos importante (código e QR ficam sempre). A folha adesiva continua configurada na própria janela da folha.</p>' +
+      (salvos ? '' : '<p class="nota">Ainda não há tamanhos cadastrados: valem os tamanhos de fábrica abaixo. Ao salvar o primeiro de um tipo, os de fábrica desse tipo deixam de aparecer.</p>') +
+      '<div class="painel"><h3>' + (novo ? (E ? 'Novo tamanho a partir de “' + esc(E.nome) + '”' : 'Novo tamanho') : 'Editar ' + esc(E.nome)) + '</h3>' +
+      '<div class="te-grade"><div><div class="form-grade">' +
+      '<div class="campo"><label>Nome <span class="obr">*</span></label><input type="text" id="teNome" maxlength="60" value="' + esc(R.nome) + '" placeholder="ex.: Zebra 100 × 50"></div>' +
+      '<div class="campo"><label>Tipo de etiqueta</label><select id="teTipo">' + Object.keys(NT).map(k => '<option value="' + k + '"' + (R.tipo === k ? ' selected' : '') + '>' + NT[k] + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label>Largura (mm)</label><input type="number" id="teW" min="15" max="200" step="0.1" value="' + R.w + '"></div>' +
+      '<div class="campo"><label>Altura (mm)</label><input type="number" id="teH" min="10" max="150" step="0.1" value="' + R.h + '"></div>' +
+      '<div class="campo"><label>Onde imprimir</label><select id="teM">' + ['a4', 'rolo', 'zebra'].map(k => '<option value="' + k + '"' + (R.midia === k ? ' selected' : '') + '>' + MIDIA_ETQ[k] + '</option>').join('') + '</select></div>' +
+      '<div class="campo" id="teDw"><label>Resolução da Zebra</label><select id="teD"><option value="203"' + (Number(R.dpi) !== 300 ? ' selected' : '') + '>203 dpi</option><option value="300"' + (Number(R.dpi) === 300 ? ' selected' : '') + '>300 dpi</option></select></div>' +
+      '</div><div class="campo"><label>Campos que entram (código e QR sempre entram)</label><div id="teCampos" class="te-campos"></div></div>' +
+      '<label class="check"><input type="checkbox" id="tePad"' + (R.padrao && !novo ? ' checked' : '') + '> Usar como padrão deste tipo</label>' +
+      (novo ? '' : ' <label class="check"><input type="checkbox" id="teAtivo"' + (R.ativo ? ' checked' : '') + '> Ativo</label>') +
+      '</div><div class="te-prev"><div class="nota" style="font-weight:700;color:#3a5dae" id="tePvT">Prévia</div><div id="tePv"></div><div id="teAv"></div></div></div>' +
+      '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="aNovo">Cancelar edição</button>' : '') + '<button class="btn" type="button" id="teTeste">Imprimir 1 de teste</button><button class="btn prim" type="button" id="teSalvar">Salvar tamanho</button></div></div>';
+    return { html, t, R, E, novo };
+  }
+  function ligarAdmTamanhos(el, X) {
+    const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
+    let marcados = null;
+    const T = () => ({ nome: $('#teNome').value.trim(), tipo: $('#teTipo').value, w: num($('#teW').value), h: num($('#teH').value), midia: $('#teM').value, dpi: Number($('#teD').value),
+      campos: ['x'].concat($$('[data-tec]').filter(c => c.checked).map(c => c.dataset.tec)) });
+    const desenharCampos = () => {
+      const tp = $('#teTipo').value, on = marcados || camposOn(X.R);
+      $('#teCampos').innerHTML = CAMPOS_ETQ[tp].map(c => '<label class="check"><input type="checkbox" data-tec="' + c[0] + '"' + (on(c[0]) ? ' checked' : '') + '> ' + c[1] + '</label>').join('');
+      $$('[data-tec]').forEach(c => c.onchange = () => { const s = new Set($$('[data-tec]').filter(x => x.checked).map(x => x.dataset.tec)); marcados = k => s.has(k); prev(); });
+    };
+    const prev = () => {
+      const t = T(); $('#teDw').style.display = t.midia === 'zebra' ? '' : 'none';
+      if (!(t.w >= 15 && t.w <= 200 && t.h >= 10 && t.h <= 150)) { $('#tePv').innerHTML = '<p class="nota">Largura entre 15 e 200 mm e altura entre 10 e 150 mm.</p>'; $('#teAv').innerHTML = ''; return; }
+      const usa = camposOn(t), am = amostrasEtq(t.tipo), esc1 = Math.min(1.8, 420 / (t.w * 3.78), 220 / (t.h * 3.78));
+      $('#tePvT').textContent = 'Prévia ao vivo · ' + nmmEtq(t.w) + ' × ' + nmmEtq(t.h) + ' mm';
+      const om = new Set();
+      $('#tePv').innerHTML = am.map(l => { const L = layoutEtq(t.tipo, l, t.w, t.h, usa); L.om.forEach(x => om.add(x));
+        return '<div style="width:' + (t.w * 3.78 * esc1).toFixed(0) + 'px;height:' + (t.h * 3.78 * esc1).toFixed(0) + 'px;margin:6px auto"><div style="transform:scale(' + esc1.toFixed(3) + ');transform-origin:0 0;width:' + t.w + 'mm">' + htmlLayout(L, t.w, t.h, logo, ' data-prev="1"') + '</div></div>'; }).join('');
+      $('#teAv').innerHTML = om.size ? '<div class="aviso-etq">⚠ Neste tamanho fica de fora: ' + esc([...om].join(', ')) + '.' + (t.tipo === 'material' && om.has('2º QR da FDS') ? ' Para produtos químicos, use 60 mm ou mais de largura.' : '') + '</div>' : '<p class="ok-etq">✓ Tudo coube.</p>';
+    };
+    $('#teTipo').onchange = () => { marcados = null; desenharCampos(); prev(); };
+    ['#teW', '#teH', '#teM', '#teD', '#teNome'].forEach(s => { $(s).oninput = prev; $(s).onchange = prev; });
+    $('#teTeste').onclick = () => { const t = T(); if (!(t.w >= 15 && t.h >= 10)) { toast('Confira largura e altura.', 'erro'); return; } imprimirEtqLivre(t.tipo, [Object.assign({}, amostrasEtq(t.tipo)[0], { copias: 1 })], t); };
+    $('#teSalvar').onclick = async e => {
+      const t = T();
+      if (!t.nome) { toast('Informe o nome do tamanho.', 'erro'); return; }
+      const d = { id: X.novo ? '' : X.E.id, nome: t.nome, tipo: t.tipo, largura: t.w, altura: t.h, midia: t.midia, dpi: t.dpi, campos: t.campos, padrao: $('#tePad').checked, ativo: X.novo ? true : $('#teAtivo').checked };
+      const r = await gravar('salvarTamanhoEtiqueta', d, e.target, 'Tamanho ' + t.nome + ' salvo.');
+      if (r) { UI.edit = null; renderAdmin(); }
+    };
+    desenharCampos(); prev();
   }
   function confirmar(msg) { return window.confirm(msg); }
 

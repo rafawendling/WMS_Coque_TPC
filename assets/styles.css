@@ -419,3 +419,15 @@ table.comp-ed input[type=number] { width: 70px; }
 .ck-v.v-ok { background: #e3f7eb; color: #12643a; } .ck-v.v-nok { background: #fde7e5; color: #b3261e; } .ck-v.v-na { background: #eee; color: #444; }
 tr.ck-piorou td { background: #fff6f5; }
 .painel.quim { margin-bottom: 10px; }
+
+/* gerador único de etiquetas: prévia na tela */
+.ev{position:relative;overflow:hidden;background:#fff;font-family:Arial,Helvetica,sans-serif;color:#111;box-sizing:border-box;box-shadow:0 0 0 1px #9aa8c2}
+.ev svg,.ev img{display:block}
+.etq-prev{background:#eef2f8;margin-top:10px;padding:12px;border-radius:4px;display:flex;flex-direction:column;gap:8px}
+.etq-prev-cab{display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px;font-weight:700;color:#3a5dae}
+.aviso-etq{background:#fff4e0;border-left:4px solid #e8590c;padding:8px 10px;color:#8a4b00;font-size:13px}
+.ok-etq{color:#2f7a4b;font-weight:700;font-size:13px;margin:0;text-align:center}
+.te-grade{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.te-campos{display:flex;flex-wrap:wrap;gap:4px 14px}
+.te-prev{background:#eef2f8;padding:12px;border-radius:4px;display:flex;flex-direction:column;gap:6px}
+@media (max-width:900px){.te-grade{grid-template-columns:1fr}}
