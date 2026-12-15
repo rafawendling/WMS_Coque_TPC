@@ -2584,12 +2584,19 @@
     return p;
   }
   function htmlEtiqueta(tipo, l, logo) {
+    // produto químico: QR do material à esquerda, texto no meio e QR da FDS à direita
+    if (tipo === 'material' && l.fds) return '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m">' +
+      '<div class="q">' + qrSVG(l.cod, '19mm') + '<div>' + esc(l.cod) + '</div></div>' +
+      '<div class="x"><div class="c" style="font-size:' + (l.cod.length <= 8 ? 14 : 12) + 'pt">' + esc(l.cod) + '</div><div class="d" style="max-height:9.4mm">' + esc(l.desc) + '</div>' +
+      '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
+      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '<div style="color:#b3261e;font-weight:800;font-size:6.8pt;margin-top:1mm;line-height:1.2">⚠ PRODUTO QUÍMICO · LEIA A FDS</div></div>' +
+      '<div class="q">' + qrSVG(l.fds, '19mm') + '<div style="background:#e8590c;color:#fff;font-weight:800">FDS</div></div></div>' +
+      (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
     if (tipo === 'material') return '<div class="e"><div class="t"><img src="' + logo + '" alt="TPC"><span>IDENTIFICAÇÃO DE MATERIAL</span></div><div class="m"><div class="x">' +
       '<div class="c">' + esc(l.cod) + '</div><div class="d">' + esc(l.desc) + '</div>' +
       '<div class="g"><b>Família</b><span>' + esc(l.fam || '') + '</span><b>Unidade</b><span>' + esc(l.un || '') + '</span></div>' +
-      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + (l.fds ? '<div style="color:#b3261e;font-weight:800;font-size:7pt;margin-top:1mm">⚠ PRODUTO QUÍMICO · LEIA A FDS</div>' : '') + '</div>' +
-      '<div class="q">' + qrSVG(l.cod, l.fds ? '19mm' : '27mm') + '<div>' + esc(l.cod) + '</div></div>' +
-      (l.fds ? '<div class="q" style="border-left:.3mm dashed #999;padding-left:1.5mm">' + qrSVG(l.fds, '19mm') + '<div style="background:#e8590c;color:#fff;font-weight:800">FDS</div></div>' : '') + '</div>' +
+      (l.ca ? '<span class="ca">CA ' + esc(l.ca) + '</span>' : '') + '</div>' +
+      '<div class="q">' + qrSVG(l.cod, '27mm') + '<div>' + esc(l.cod) + '</div></div></div>' +
       (rodapeEtiqueta(l).length ? '<div class="r">' + rodapeEtiqueta(l).map(x => '<span>' + x + '</span>').join('') + '</div>' : '') + '</div>';
     if (tipo === 'endereco') {
       const fs = l.cod.length <= 10 ? 15 : l.cod.length <= 13 ? 12.5 : l.cod.length <= 15 ? 11 : 9.5;
@@ -2777,7 +2784,7 @@
     const qf = tipo === 'material' && l.fds && g.w >= 45 ? Math.max(8, Math.min(qr * 0.82, g.h - 5)) : 0;
     if (qf) info += '<div style="color:#b3261e;font-weight:800;font-size:calc(5.8pt * var(--k))">⚠ PRODUTO QUÍMICO · LEIA A FDS</div>';
     return '<div class="q">' + qrSVG(l.cod, (qf ? qr * 0.82 : qr).toFixed(1) + 'mm') + '</div><div class="x" style="--k:' + k.toFixed(2) + '"><div class="t"><span class="c" style="font-size:' + (qf ? Math.min(fs, 11 * k).toFixed(1) : fs) + 'pt">' + esc(l.cod) + '</span>' +
-      (semLogo || qf ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>' +
+      (semLogo ? '' : '<span class="r"><img src="' + logo + '" alt="TPC"><em>' + rot + '</em></span>') + '</div>' + info + '</div>' +
       (qf ? '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-left:.3mm dashed #999;padding-left:1.2mm;margin-left:1mm;flex:0 0 auto">' + qrSVG(l.fds, qf.toFixed(1) + 'mm') +
         '<b style="background:#e8590c;color:#fff;font-size:6pt;padding:0 1.2mm;margin-top:.4mm">FDS</b></div>' : '');
   }
@@ -2835,15 +2842,21 @@
     const T = ETQ[tipo], ini = '^XA^CI28^PW' + T.zw + '^LL' + T.zh + '^LH0,0', fim = '^PQ' + l.copias + ',0,1,Y^XZ';
     if (tipo === 'material') {
       const rod = []; if (l.lote) rod.push('Lote ' + l.lote); if (l.validade) rod.push('Validade ' + fmtD(l.validade)); if (l.entrada) rod.push('Entrada ' + fmtD(l.entrada));
-      return ini + (logo ? '^FO24,16' + logo : '^FO24,22^A0N,32,32^FDTPC^FS') +
-        '^FO300,24^A0N,22,20^FB316,1,0,R^FDIDENTIFICAÇÃO DE MATERIAL^FS^FO24,60^GB592,4,4^FS' +
-        '^FO24,76^A0N,52,44^FD' + zt(l.cod) + '^FS^FO24,134^A0N,26,23^FB' + (l.fds ? 290 : 410) + ',2,2,L^FD' + zt(l.desc) + '^FS' +
-        '^FO24,196^A0N,22,21^FB' + (l.fds ? 290 : 410) + ',1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO24,222^A0N,22,21^FDUnidade: ' + zt(l.un) + '^FS' +
+      const cab = (logo ? '^FO24,16' + logo : '^FO24,22^A0N,32,32^FDTPC^FS') + '^FO300,24^A0N,22,20^FB316,1,0,R^FDIDENTIFICAÇÃO DE MATERIAL^FS^FO24,60^GB592,4,4^FS';
+      const rodZ = rod.length ? '^FO24,322^GB592,2,2^FS^FO24,336^A0N,24,22^FB592,1,0,L^FD' + zt(rod.join('   ')) + '^FS' : '';
+      // produto químico: QR do material à esquerda, texto no meio, QR da FDS à direita
+      if (l.fds) return ini + cab +
+        '^FO20,72^BQN,2,5^FDMA,' + zt(l.cod) + '^FS^FO16,236^A0N,20,20^FB140,1,0,C^FD' + zt(l.cod) + '^FS' +
+        '^FO168,76^A0N,40,34^FB290,1,0,L^FD' + zt(l.cod) + '^FS^FO168,122^A0N,24,21^FB290,2,2,L^FD' + zt(l.desc) + '^FS' +
+        '^FO168,180^A0N,20,19^FB290,1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO168,204^A0N,20,19^FDUnidade: ' + zt(l.un) + '^FS' +
+        (l.ca ? '^FO168,230^GB' + (34 + 15 * (3 + String(l.ca).length)) + ',34,3^FS^FO176,237^A0N,24,22^FDCA ' + zt(l.ca) + '^FS' : '') +
+        '^FO168,' + (l.ca ? 274 : 236) + '^A0N,20,19^FB290,2,0,L^FDPRODUTO QUIMICO - LEIA A FDS^FS' +
+        '^FO478,70^BQN,2,4^FDMA,' + zt(l.fds) + '^FS^FO470,240^GB146,30,30^FS^FO470,245^A0N,22,22^FB146,1,0,C^FR^FDFDS^FS' + rodZ + fim;
+      return ini + cab +
+        '^FO24,76^A0N,52,44^FD' + zt(l.cod) + '^FS^FO24,134^A0N,26,23^FB410,2,2,L^FD' + zt(l.desc) + '^FS' +
+        '^FO24,196^A0N,22,21^FB410,1,0,L^FDFamília: ' + zt(l.fam) + '^FS^FO24,222^A0N,22,21^FDUnidade: ' + zt(l.un) + '^FS' +
         (l.ca ? '^FO24,254^GB' + (40 + 17 * (3 + String(l.ca).length)) + ',40,3^FS^FO34,262^A0N,28,26^FDCA ' + zt(l.ca) + '^FS' : '') +
-        (l.fds ? '^FO24,290^A0N,22,20^FDPRODUTO QUIMICO - LEIA A FDS^FS^FO330,70^BQN,2,5^FDMA,' + zt(l.cod) + '^FS^FO318,240^A0N,20,20^FB150,1,0,C^FD' + zt(l.cod) + '^FS' +
-          '^FO478,70^BQN,2,4^FDMA,' + zt(l.fds) + '^FS^FO470,240^GB146,30,30^FS^FO470,245^A0N,22,22^FB146,1,0,C^FR^FDFDS^FS' :
-        '^FO452,66^BQN,2,7^FDMA,' + zt(l.cod) + '^FS^FO440,252^A0N,22,22^FB176,1,0,C^FD' + zt(l.cod) + '^FS') +
-        (rod.length ? '^FO24,322^GB592,2,2^FS^FO24,336^A0N,24,22^FB592,1,0,L^FD' + zt(rod.join('   ')) + '^FS' : '') + fim;
+        '^FO452,66^BQN,2,7^FDMA,' + zt(l.cod) + '^FS^FO440,252^A0N,22,22^FB176,1,0,C^FD' + zt(l.cod) + '^FS' + rodZ + fim;
     }
     if (tipo === 'endereco') {
       const h = l.cod.length <= 10 ? 44 : l.cod.length <= 13 ? 38 : l.cod.length <= 15 ? 32 : 26;
