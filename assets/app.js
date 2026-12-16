@@ -1265,6 +1265,8 @@
     const el = alvo || $('#aba-' + tela);
     UI.lancTela = tela;
     const L = UI.lanc = UI.lancs[tela] = UI.lancs[tela] || { itens: [] };
+    // a data escolhida só vale no dia em que foi escolhida: no dia seguinte o lançamento volta para hoje
+    if (L.data && L.dataEm !== hojeStr()) { L.data = ''; L.dataEm = ''; }
     const codsOk = TELAS[tela].codigos.filter(podeMov);
     if (!codsOk.length) return renderLancLeitura(tela, el);
     if (!codsOk.includes(L.mov)) { L.mov = codsOk[0]; L.itens = []; }
@@ -1295,7 +1297,7 @@
         '<p><span class="selo t-transf">' + esc(rotMov(c)) + '</span></p>') +
       '<p class="nota">' + esc(ajuda) + '</p>' +
       '<div class="painel"><div class="form-grade">' +
-      '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(L.data || C.hoje) + '">' + (C.fimFechado ? '<span class="nota">Fechado até ' + fmtD(C.fimFechado) + '</span>' : '') + '</div>' +
+      '<div class="campo"><label>Data <span class="obr">*</span></label><input type="date" id="lData" max="' + hojeStr() + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(L.data || hojeStr()) + '"><span class="nota" id="lDataAv" style="color:#b3261e;font-weight:700">' + (L.data && L.data !== hojeStr() ? '⚠ Data retroativa: ' + fmtD(L.data) : '') + '</span>' + (C.fimFechado ? '<span class="nota">Fechado até ' + fmtD(C.fimFechado) + '</span>' : '') + '</div>' +
       '<div class="campo"><label>Responsável pela movimentação</label><input type="text" value="' + esc(C.eu.nome) + '" readonly title="Usuário conectado"></div>' +
       (c === 'S03' ? '<div class="campo"><label>Nome do convidado <span class="obr">*</span></label><input type="text" id="lPessoa" value="' + esc(L.pessoa || '') + '" placeholder="Nome completo" style="text-transform:uppercase"></div>' +
         '<div class="campo"><label>Empresa <span class="obr">*</span></label><input type="text" id="lEmpresa" value="' + esc(L.empresa || '') + '" placeholder="Ex.: PETROBRAS" style="text-transform:uppercase"></div>'
@@ -1396,6 +1398,7 @@
     };
     $('#iAdd').onclick = adicionarItem;
     $('#iLimpa').onclick = () => limparLinhaItem();
+    if ($('#lData')) $('#lData').addEventListener('input', () => { const d = $('#lData').value; $('#lDataAv').textContent = d && d !== hojeStr() ? '⚠ Data retroativa: ' + fmtD(d) : ''; });
     if ($('#lPrev')) $('#lData').addEventListener('change', () => { $('#lPrev').min = $('#lData').value; if ($('#lPrev').value < $('#lData').value) $('#lPrev').value = $('#lData').value; });
     $('#iQ').onkeydown = e => { if (e.key === 'Enter') adicionarItem(); };
     if ($('#eAdd')) $('#eAdd').onclick = () => {
@@ -1443,7 +1446,7 @@
 
   function guardaLanc() {
     const L = UI.lanc, v = id => { const x = $('#' + id); return x ? x.value : undefined; };
-    L.data = v('lData'); L.pessoa = v('lPessoa'); L.dest = v('lDest'); L.empresa = v('lEmpresa');
+    if (v('lData') !== undefined && v('lData') !== L.data) { L.data = v('lData'); L.dataEm = hojeStr(); } L.pessoa = v('lPessoa'); L.dest = v('lDest'); L.empresa = v('lEmpresa');
     L.nf = v('lNf'); L.forn = v('lForn'); L.req = v('lReq'); L.just = v('lJust'); L.obs = v('lObs'); L.motivo = v('lMotivo'); L.prev = v('lPrev');
   }
 
@@ -1558,7 +1561,7 @@
     }
     const r = await gravar('movimentar', dados, botao, r => 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
     if (r) {
-      UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data }; if (UI.aba === tela) renderAba(tela);
+      UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data, dataEm: L.dataEm }; if (UI.aba === tela) renderAba(tela);
       if (t === 'Entrada') {
         const linhas = dados.itens.map(i => { const m = C.mapa[i.codigo]; return m ? linhasEtiqueta(m, { lote: i.lote || '', validade: i.validade || '', entrada: dados.data, ca: i.ca || '', copias: Math.min(500, Math.max(1, Math.ceil(i.quantidade))) })[0] : null; }).filter(Boolean);
         if (linhas.length) abrirEtiquetasMaterial(linhas, 'Etiquetas da entrada ' + (r.documento || ''));
