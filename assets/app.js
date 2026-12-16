@@ -1096,7 +1096,7 @@
   }
 
   function abrirKardex(it) {
-    const movs = C.movs.filter(m => m.cod === it.cod).sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
+    const movs = C.movs.filter(m => m.cod === it.cod).sort((a, b) => chaveMov(a).localeCompare(chaveMov(b)));
     let s = it.base || 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
     const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão ' + (CFG.nuvem ? 'arquivadas' : 'na aba MovArquivo da planilha') + ').</p>' : '';
@@ -1118,6 +1118,9 @@
   }
 
   // ------------------------------------------------------------------ MOVIMENTAÇÕES
+  // data e hora do movimento: a data é a do lançamento (pode ser retroativa); a hora é a do registro no sistema
+  const horaMov = r => String(r.reg || '').slice(11, 16);
+  const chaveMov = r => r.data + ' ' + String(r.reg || '').slice(11, 19) + ' ' + String(r.reg || '') + ' ' + String(r.doc || '') + ' ' + String(r.id || '');
   function renderMov() {
     const el = $('#aba-movimentacoes');
     const f = UI.mov;
@@ -1129,7 +1132,8 @@
       (!f.local || m.loc === f.local || m.locDest === f.local) &&
       (!b || norm([m.cod, m.desc, m.resp, m.pessoa, m.dest, m.nf, m.forn, m.req, m.id, m.loc, m.locDest, m.doc, m.docOrig, m.mov, m.pat].join(' ')).includes(b)));
     const cols = [
-      { t: 'Data', k: r => r.data + r.id, h: r => fmtD(r.data), csv: r => fmtD(r.data) },
+      { t: 'Data e hora', k: chaveMov, h: r => fmtD(r.data) + ' <span class="nota">' + horaMov(r) + '</span>' + (r.reg && dataStr(r.reg) !== r.data ? '<br><span class="nota" data-dica="' + esc('Lançado em ' + fmtD(dataStr(r.reg)) + ' ' + horaMov(r) + ' com data de ' + fmtD(r.data)) + '">lançado ' + fmtD(dataStr(r.reg)) + '</span>' : ''),
+        csv: r => fmtD(r.data) + ' ' + horaMov(r) },
       { t: 'ID', k: r => r.id, h: r => '<span class="nota" data-dica="' + esc('Registrado em ' + fmtD(r.reg) + ' ' + String(r.reg || '').slice(11, 16)) + '">' + esc(r.id) + '</span>' },
       { t: 'Doc.', k: r => r.doc, h: r => '<strong>' + esc(r.doc) + '</strong>' + (r.docOrig ? '<br><span class="nota">ref. ' + esc(r.docOrig) + '</span>' : ''), csv: r => r.doc },
       { t: 'Movimento', k: r => r.mov, h: r => '<span class="selo ' + tipoClasse(r.tipo) + '" data-dica="' + esc(r.movNome) + '">' + esc(r.mov || r.tipo) + '</span> <span class="nota">' + esc(r.movNome) + '</span>', csv: r => r.mov },
