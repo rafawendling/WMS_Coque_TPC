@@ -925,7 +925,7 @@
       const a = ass[m.aceite];
       const aceite = a ? '<img class="assin-img" src="' + a.imagem + '" alt="assinatura"><span class="nota">' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + '</span>'
         : m.aceite ? esc(m.aceite) : (m.tipo.startsWith('Devolução') ? '<span class="nota">—</span>' : '<span class="nota">sem aceite</span>');
-      return '<tr><td>' + fmtD(m.data) + '</td><td>' + esc(m.tipo === 'Entrega histórica' ? 'Entrega' : m.tipo) + '</td><td>' + esc(m.desc) + '</td><td>' + esc(m.ca || '—') + '</td><td class="num">' + qtd(m.q) + ' ' + esc(m.un) + '</td><td>' + esc(m.motivo || '') + '</td><td>' + aceite + '</td></tr>';
+      return '<tr><td>' + fmtD(m.data) + '</td><td>' + esc(({ H01: 'Entrega (histórico)', S02: 'Entrega', S03: 'Entrega a convidado', S01: 'Requisição' })[m.mov] || (m.tipo === 'Entrega histórica' ? 'Entrega (histórico)' : m.tipo)) + '</td><td>' + esc(m.desc) + '</td><td>' + esc(m.ca || '—') + '</td><td class="num">' + qtd(m.q) + ' ' + esc(m.un) + '</td><td>' + esc(m.motivo || '') + '</td><td>' + aceite + '</td></tr>';
     }).join('');
     const html = '<div class="ficha-epi">' +
       '<div style="background:#fff;color:#0047bb;padding:12px 4px;display:flex;align-items:center;gap:16px;border-bottom:3px solid #80e0a7"><img src="assets/tpc-logo-azul.png" style="height:34px" alt="TPC"><div><div style="font-weight:700;letter-spacing:.04em">FICHA DE CONTROLE DE ENTREGA DE EPI</div><div style="font-size:12px;color:#1d1d1b">Pronto Express Logística S.A. · ' + esc(C.cfg['Nome da operação'] || '') + '</div></div></div>' +
