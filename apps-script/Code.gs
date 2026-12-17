@@ -64,12 +64,12 @@ const DESTINO_EPI = 'Uso individual (EPI)';
 const LOCAL_HIGIENIZACAO = 'HIGIENIZACAO';
 // Tipo da família (coluna Tipo em Famílias): decide a tela, o patrimônio e o empréstimo.
 // Famílias sem tipo preenchido seguem a regra antiga, pelo nome.
-const TIPOS_FAMILIA = ['Consumo', 'EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
+const TIPOS_FAMILIA = ['Consumo', 'EPI', 'Acessório de EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
 const TIPOS_EMPRESTIMO = { 'Ferramenta': 'emprestar', 'EPC': 'emprestarEPC', 'Equipamento de apoio': 'emprestarEQ' };
 let FAM_CACHE_ = null;
 function tipoPeloNome_(n) {
   n = String(n || '').trim();
-  return /^EPI\b/i.test(n) ? 'EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo';
+  return /^EPI\b/i.test(n) ? 'EPI' : /^acess[óo]rios? de EPI\b/i.test(n) ? 'Acessório de EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo';
 }
 function tipoFamilia_(familia) {
   if (!FAM_CACHE_) { FAM_CACHE_ = {}; ler_(ABA.FAMILIAS).forEach(function (f) { FAM_CACHE_[String(f['Família']).trim().toLowerCase()] = String(f['Tipo'] || '').trim(); }); }
@@ -78,6 +78,10 @@ function tipoFamilia_(familia) {
 }
 /** Família de EPI (tipo EPI). Exige CA e, na entrega, assinatura do funcionário. */
 function ehEPI_(familia) { return tipoFamilia_(familia) === 'EPI'; }
+/** Acessório de EPI (jugular, suspensão, trava-quedas...): sai junto com o EPI na Entrega de EPI, sem CA. */
+function ehAcessorioEPI_(familia) { return tipoFamilia_(familia) === 'Acessório de EPI'; }
+/** Material que se entrega pela tela Entrega de EPI (S02/S03): EPI ou acessório de EPI. */
+function ehEntregaEPI_(familia) { var t = tipoFamilia_(familia); return t === 'EPI' || t === 'Acessório de EPI'; }
 /** permissão de empréstimo (F01–F03, patrimônio, inspeção) conforme o tipo da família */
 function permEmprestimo_(familia) { return TIPOS_EMPRESTIMO[tipoFamilia_(familia)] || 'emprestar'; }
 function exigirPermEmp_(eu, familia) {
@@ -198,7 +202,7 @@ function codMov_(m) {
     if (/saldo inicial|carga inicial/i.test(String(m['Fornecedor'] || '') + ' ' + String(m['Justificativa'] || ''))) return 'E05';
     return String(m['NF'] || '').trim() ? 'E01' : 'E02';
   }
-  if (t === 'Saída') return ehEPI_(m['Família']) ? 'S02' : 'S01';
+  if (t === 'Saída') return ehEntregaEPI_(m['Família']) ? 'S02' : 'S01';
   if (t === 'Devolução') return localMov_(m) === LOCAL_HIGIENIZACAO ? 'E04' : 'E03';
   return { 'Ajuste +': 'A01', 'Ajuste -': 'A02', 'Transferência': 'T01', 'Descarte': 'D01', 'Devolução p/ descarte': 'D02',
     'Entrega histórica': 'H01', 'Estorno': 'X01', 'Empréstimo': 'F01', 'Retorno de empréstimo': 'F02', 'Baixa de empréstimo': 'F03' }[t] || '';
@@ -208,7 +212,7 @@ function resolverMov_(g, ctx) {
   let c = String(g.mov || '').trim().toUpperCase().slice(0, 3);
   if (!MOV[c] && g.tipo) {
     const itens = g.itens || [];
-    const epi = itens.length && itens.every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
+    const epi = itens.length && itens.every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEntregaEPI_(m['Família']); });
     c = codMov_({ 'Tipo': g.tipo, 'NF': g.nf, 'Fornecedor': g.fornecedor, 'Justificativa': g.justificativa, 'Família': epi ? 'EPI' : '',
       'Local': itens[0] && itens[0].local });
   }
@@ -1148,8 +1152,9 @@ function validarGrupos_(grupos, eu, ctx) {
     const dt = parseData_(g.data);
     const mats = function () { return (g.itens || []).map(function (it) { return ctx.mats[it.codigo]; }).filter(Boolean); };
     if (c === 'E01' && (!String(g.nf || '').trim() || !String(g.fornecedor || '').trim())) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
-    if (c === 'S01' && mats().some(function (m) { return ehEPI_(m['Família']); })) err('EPI se entrega pela tela Entrega de EPI (S02), com CA e assinatura.');
-    if ((c === 'S02' || c === 'S03' || c === 'E04') && mats().some(function (m) { return !ehEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI.');
+    if (c === 'S01' && mats().some(function (m) { return ehEntregaEPI_(m['Família']); })) err('EPI e acessório de EPI se entregam pela tela Entrega de EPI (S02), com assinatura.');
+    if ((c === 'S02' || c === 'S03') && mats().some(function (m) { return !ehEntregaEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI ou acessório de EPI.');
+    if (c === 'E04' && mats().some(function (m) { return !ehEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI.');
     // S03: convidado/visitante, sem cadastro em Pessoas; vai para o centro de custo de visitantes e não entra na ficha nem na durabilidade
     if (c === 'S03') {
       g.pessoa = String(g.pessoa || '').trim().toUpperCase();
@@ -1260,8 +1265,8 @@ function validarGrupos_(grupos, eu, ctx) {
     if (c === 'F01' || c === 'F02') validarChecklists_(g, c, ctx, err);
     if (!dt) err('Informe a data da movimentação.'); else if (dt > fimHoje) err('A data não pode ser futura.');
     else if (ctx.fimFechado && fmtData_(dt) <= ctx.fimFechado) err('Período fechado até ' + dataBR_(ctx.fimFechado) + '. Lance com data posterior ou peça ao administrador para reabrir o período.');
-    const temEPI = (g.itens || []).some(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
-    const soEPI = (g.itens || []).length && (g.itens || []).every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEPI_(m['Família']); });
+    const temEPI = (g.itens || []).some(function (it) { const m = ctx.mats[it.codigo]; return m && ehEntregaEPI_(m['Família']); });
+    const soEPI = (g.itens || []).length && (g.itens || []).every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEntregaEPI_(m['Família']); });
     if (soEPI && c !== 'S03' && (g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.destino || '').trim()) g.destino = DESTINO_EPI;
     if ((g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.pessoa || '').trim()) err('Informe para quem o material foi entregue.');
     if (g.tipo === 'Saída' && !String(g.destino || '').trim()) err('Informe o centro de custo.');
@@ -1665,7 +1670,7 @@ function solicitar_(d, eu) {
     const m = mats[it.codigo];
     if (!m) erro_('Material não encontrado: ' + it.codigo);
     if (!sim_(m['Ativo'])) erro_('Material inativo: ' + it.codigo);
-    if (ehEPI_(m['Família'])) erro_('EPI não entra na requisição: é entregue na tela Entrega de EPI (S02).');
+    if (ehEntregaEPI_(m['Família'])) erro_('EPI e acessório de EPI não entram na requisição: são entregues na tela Entrega de EPI (S02).');
     const q = num_(it.quantidade);
     if (!(q > 0)) erro_('Quantidade inválida para ' + it.codigo);
     return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], q: q, aprovada: null };

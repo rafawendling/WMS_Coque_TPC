@@ -116,9 +116,9 @@
   const podeLancar = () => Object.keys(TELAS).some(podeTela);
   const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
   // tipo da família (Cadastros → Famílias): Consumo, EPI, EPC, Ferramenta ou Equipamento de apoio. Sem tipo: pelo nome (regra antiga).
-  const TIPOS_FAM = ['Consumo', 'EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
+  const TIPOS_FAM = ['Consumo', 'EPI', 'Acessório de EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
   let MAPA_FAM = {};
-  const tipoPeloNome = n => { n = String(n || '').trim(); return /^EPI\b/i.test(n) ? 'EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo'; };
+  const tipoPeloNome = n => { n = String(n || '').trim(); return /^EPI\b/i.test(n) ? 'EPI' : /^acess[óo]rios? de EPI\b/i.test(n) ? 'Acessório de EPI' : /^EPC\b/i.test(n) ? 'EPC' : /^ferrament/i.test(n) ? 'Ferramenta' : /^equipamentos? de apoio/i.test(n) ? 'Equipamento de apoio' : 'Consumo'; };
   const tipoFam = fam => { const t = MAPA_FAM[String(fam || '').trim().toLowerCase()]; return TIPOS_FAM.includes(t) ? t : tipoPeloNome(fam); };
   const ehFerramenta = fam => ['Ferramenta', 'EPC', 'Equipamento de apoio'].includes(tipoFam(fam));
   const ehEPC = fam => tipoFam(fam) === 'EPC';
@@ -147,7 +147,7 @@
     if (MOVS[c]) return c;
     const tp = m['Tipo'];
     if (tp === 'Entrada') return /saldo inicial|carga inicial/i.test(String(m['Fornecedor'] || '') + ' ' + String(m['Justificativa'] || '')) ? 'E05' : (String(m['NF'] || '').trim() ? 'E01' : 'E02');
-    if (tp === 'Saída') return ehEPI(m['Família']) ? 'S02' : 'S01';
+    if (tp === 'Saída') return ehEntregaEPI(m['Família']) ? 'S02' : 'S01';
     if (tp === 'Devolução') return String(m['Local'] || '').trim().toUpperCase() === 'HIGIENIZACAO' ? 'E04' : 'E03';
     return { 'Ajuste +': 'A01', 'Ajuste -': 'A02', 'Transferência': 'T01', 'Descarte': 'D01', 'Devolução p/ descarte': 'D02', 'Entrega histórica': 'H01',
       'Estorno': 'X01', 'Empréstimo': 'F01', 'Retorno de empréstimo': 'F02', 'Baixa de empréstimo': 'F03' }[tp] || '';
@@ -155,6 +155,8 @@
   const MOTIVOS_EPI = ['Kit de admissão', 'Troca por desgaste', 'Perda', 'Dano', 'Outro'];
   const DESTINO_EPI = 'Uso individual (EPI)';
   function ehEPI(fam) { return tipoFam(fam) === 'EPI'; }
+  /** EPI ou acessório de EPI: os dois saem pela tela Entrega de EPI (acessório sem CA) */
+  function ehEntregaEPI(fam) { const t = tipoFam(fam); return t === 'EPI' || t === 'Acessório de EPI'; }
   // tipos de EPI com kit de rodízio no início (não contam como durabilidade nos 30 primeiros dias)
   const RODIZIO = /macac|jaqueta/i;
 
@@ -326,7 +328,7 @@
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
-      caPadrao: String(m['CA padrão'] || '').trim(), epi: ehEPI(m['Família']),
+      caPadrao: String(m['CA padrão'] || '').trim(), epi: ehEPI(m['Família']), ent: ehEntregaEPI(m['Família']), acess: tipoFam(m['Família']) === 'Acessório de EPI',
       uc: num(m['Último custo']), ucData: dataStr(m['Data do último custo']), ucOrigem: m['Origem do custo'] || '',
       ctl: ['Calibração', 'Inspeção', 'Teste'].includes(m['Controle periódico']) ? m['Controle periódico'] : '', per: num(m['Periodicidade (dias)']),
       quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
@@ -900,7 +902,7 @@
   // Ficha de EPI por pessoa: escolhe a pessoa e abre a ficha para imprimir
   function renderPainelFicha() {
     const el = $('#aba-painel');
-    const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEPI(m.fam) && m.mov !== 'S03' && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
+    const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEntregaEPI(m.fam) && m.mov !== 'S03' && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
     const lista = C.pessoas.filter(p => p.ativo || ent[p.nome]);
     el.innerHTML = modoPainel() + '<div class="painel" style="margin-top:16px"><h3>Ficha de EPI</h3><div class="form-grade">' +
       '<div class="campo largo"><label>Pessoa</label><select id="fiPessoa"><option value="">Selecione…</option>' + lista.map(p => '<option value="' + esc(p.nome) + '">' + esc(p.nome + (p.funcao ? ' · ' + p.funcao : '') + (ent[p.nome] ? ' · ' + ent[p.nome].n + ' entrega(s)' : ' · sem entregas')) + '</option>').join('') + '</select></div>' +
@@ -916,7 +918,7 @@
 
   async function abrirFichaEPI(pessoa) {
     const p = C.pessoas.find(x => x.nome === pessoa) || { nome: pessoa };
-    const movs = C.movs.filter(m => m.ativo && m.pessoa === pessoa && ehEPI(m.fam) && ['Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte'].includes(m.tipo))
+    const movs = C.movs.filter(m => m.ativo && m.pessoa === pessoa && ehEntregaEPI(m.fam) && ['Saída', 'Entrega histórica', 'Devolução', 'Devolução p/ descarte'].includes(m.tipo))
       .sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
     const ids = Array.from(new Set(movs.map(m => m.aceite).filter(a => /^A\d+$/.test(a))));
     let ass = {};
@@ -1043,7 +1045,7 @@
   function colsEstoque() {
     return [
       { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
-      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : '') },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) + (r.val ? ' <span class="nota">· validade</span>' : '') + (r.epi ? ' <span class="nota">· EPI' + (r.caPadrao ? ' CA ' + esc(r.caPadrao) : '') + '</span>' : r.acess ? ' <span class="nota">· acessório de EPI</span>' : '') },
       { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
       { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join('<br>') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Saldo total', num: 1, k: r => r.saldo,
@@ -1386,7 +1388,7 @@
     const info = () => {
       const m = matDoTexto(iMat.value); if (!m) return;
       const loc = semLocal ? '' : $('#iLoc').value;
-      $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
+      $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
         (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
     };
@@ -1424,8 +1426,9 @@
   }
   /** quais materiais cada código aceita */
   function filtroMat(c) {
-    if (c === 'S02' || c === 'S03' || c === 'E04') return m => m.epi;
-    if (c === 'S01') return m => !m.epi && !(C.unidades || []).some(u => u.cod === m.cod);
+    if (c === 'S02' || c === 'S03') return m => m.ent;
+    if (c === 'E04') return m => m.epi;
+    if (c === 'S01') return m => !m.ent && !(C.unidades || []).some(u => u.cod === m.cod);
     if (c === 'F01') return m => ehFerramenta(m.fam);
     return null;
   }
@@ -1455,7 +1458,7 @@
     const m = matDoTexto($('#iMat').value);
     if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
     const f = filtroMat(L.mov);
-    if (f && !f(m)) { toast(L.mov === 'S01' ? 'EPI se entrega na tela Entrega de EPI (S02).' : L.mov === 'F01' ? 'Empréstimo só de materiais de famílias de ferramentas.' : 'Este lançamento aceita só EPI.', 'erro'); return; }
+    if (f && !f(m)) { toast(L.mov === 'S01' ? 'EPI e acessório de EPI se entregam na tela Entrega de EPI (S02).' : L.mov === 'F01' ? 'Empréstimo só de materiais de famílias de ferramentas.' : (L.mov === 'S02' || L.mov === 'S03' ? 'Este lançamento aceita só EPI e acessório de EPI.' : 'Este lançamento aceita só EPI.'), 'erro'); return; }
     const loc = $('#iLoc').value;
     if (!loc) { toast(SIN_T[t] > 0 ? 'Escolha o local.' : 'Este material não tem saldo no local escolhido.', 'erro'); return; }
     const q = num($('#iQ').value);
@@ -1601,7 +1604,7 @@
         '<div class="campo"><label>Retirar por <span class="obr">*</span></label>' + selPessoas('sPessoa', Q.pessoa) + '</div>' +
         '<div class="campo"><label>Centro de custo <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="sObs" value="' + esc(Q.obs || '') + '"></div></div>' +
-        dlMateriais(m => !m.epi) + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="sMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
+        dlMateriais(m => !m.ent) + '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="sMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
         '<div class="campo"><label>Quantidade</label><input type="number" id="sQ" min="0" step="any"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div>' +
         '<div class="info-saldo" id="sInfo"></div><div id="sItens" style="margin-top:10px">' + (Q.itens.length ? '<div class="tab-wrap"><table><tbody>' + Q.itens.map((i, k) => {
           const m = C.mapa[i.codigo];
@@ -1620,7 +1623,7 @@
       const add = () => {
         const m = matDoTexto($('#sMat').value), q = num($('#sQ').value);
         if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
-        if (m.epi) { toast('EPI é entregue na tela Entrega de EPI.', 'erro'); return; }
+        if (m.ent) { toast('EPI e acessório de EPI são entregues na tela Entrega de EPI.', 'erro'); return; }
         if (!(q > 0)) { toast('Informe a quantidade.', 'erro'); return; }
         guarda(); Q.itens.push({ codigo: m.cod, quantidade: q }); renderRequisicao(); $('#sMat').focus();
       };
@@ -3159,14 +3162,15 @@
       if (it.mat && !it.mov) it.mov = codMovDe({ 'Tipo': it.tipo, 'NF': it.nf, 'Fornecedor': it.forn, 'Justificativa': it.just, 'Família': it.mat.fam, 'Local': it.loc });
       if (!IMPORTAVEIS.includes(it.mov)) e.push('tipo inválido (use E01, E02, E03, E04, S01, S02, D01, D02 ou T01)'); else if (!podeMov(it.mov)) e.push('seu perfil não lança ' + it.mov);
       if (it.mov === 'E01' && (!it.nf || !it.forn)) e.push('E01 exige NF e fornecedor');
-      if (it.mov === 'S01' && it.mat && it.mat.epi) e.push('EPI é S02');
-      if ((it.mov === 'S02' || it.mov === 'E04') && it.mat && !it.mat.epi) e.push(it.mov + ' só para EPI');
+      if (it.mov === 'S01' && it.mat && it.mat.ent) e.push('EPI e acessório de EPI são S02');
+      if (it.mov === 'S02' && it.mat && !it.mat.ent) e.push('S02 só para EPI e acessório de EPI');
+      if (it.mov === 'E04' && it.mat && !it.mat.epi) e.push('E04 só para EPI');
       if (it.mov === 'E04') it.loc = 'HIGIENIZACAO';
       if (!it.mat) e.push(txt(ix.cod) ? 'código ' + txt(ix.cod) + ' não existe' : 'material não encontrado: "' + txt(ix.desc) + '"');
       else if (!it.mat.ativo && it.tipo !== 'Ajuste -') e.push('material inativo');
       if (!(it.q > 0)) e.push('quantidade inválida');
       if (it.tipo === 'Saída' && !it.pessoa) e.push('falta "Entregue a"');
-      if (it.tipo === 'Saída' && !it.dest && !(it.mat && it.mat.epi)) e.push('falta centro de custo');
+      if (it.tipo === 'Saída' && !it.dest && !(it.mat && it.mat.ent)) e.push('falta centro de custo');
       if (it.tipo === 'Devolução' && !it.pessoa) e.push('falta "Devolvido por"');
       if (it.pessoa && !pessoas.has(norm(it.pessoa))) e.push('pessoa "' + it.pessoa + '" não cadastrada');
       if (it.dest && !destinos.has(norm(it.dest)) && !(it.tipo === 'Entrega histórica' && C.ccDe(it.dest))) e.push('centro de custo "' + it.dest + '" não cadastrado ou inativo');
@@ -3181,7 +3185,7 @@
         else if (it.tipo === 'Saída' && C.mapaCA[it.ca].validade && C.mapaCA[it.ca].validade < it.data) e.push('CA ' + it.ca + ' vencido');
         if (it.tipo === 'Saída' && it.motivo && !MOTIVOS_EPI.includes(it.motivo)) e.push('motivo inválido (use: ' + MOTIVOS_EPI.join(', ') + ')');
       }
-      if (it.tipo === 'Saída' && it.mat && it.mat.epi && !it.dest) it.dest = DESTINO_EPI;
+      if (it.tipo === 'Saída' && it.mat && it.mat.ent && !it.dest) it.dest = DESTINO_EPI;
       if (it.tipo === 'Descarte' && !it.just) e.push('descarte sem motivo (coluna Justificativa)');
       if (it.tipo === 'Devolução p/ descarte' && !it.pessoa) e.push('falta "Devolvido por"');
       if (it.tipo === 'Transferência') {
@@ -3260,8 +3264,8 @@
         const grupos = P.grupos.map(g => ({
           mov: g.mov, tipo: g.tipo, data: g.data, pessoa: g.pessoa, destino: g.dest, nf: g.nf, fornecedor: g.forn, requisicao: 'Ficha ' + g.ficha,
           justificativa: g.just, observacao: ['Lançamento manual', g.atend && 'atendido por ' + g.atend, g.obs].filter(Boolean).join(' · '),
-          motivo: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? (g.motivo || 'Troca por desgaste') : '',
-          aceite: g.tipo === 'Saída' && g.itens.some(it => it.mat.epi) ? 'Ficha física nº ' + g.ficha : '',
+          motivo: g.tipo === 'Saída' && g.itens.some(it => it.mat.ent) ? (g.motivo || 'Troca por desgaste') : '',
+          aceite: g.tipo === 'Saída' && g.itens.some(it => it.mat.ent) ? 'Ficha física nº ' + g.ficha : '',
           itens: g.itens.map(it => ({ codigo: it.mat.cod, quantidade: it.q, valorUnitario: it.vu, lote: it.lote, validade: it.validade === 'inválida' ? '' : it.validade, local: it.loc, localDestino: it.locDest, ca: it.ca || '' }))
         }));
         const r = await gravar('importarLancamentos', { grupos }, ev.target, r => 'Importação concluída: ' + r.ids.length + ' lançamento(s) de ' + nFichas + ' ficha(s).');
@@ -3960,7 +3964,7 @@
         '<div class="campo"><label>Tipo <span class="obr">*</span></label><select id="fTipo">' + TIPOS_FAM.map(x => '<option' + ((E ? E.tipo : 'Consumo') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         '<div class="campo"><label>Checklist padrão <span class="nota">(itens de empréstimo)</span></label><select id="fChk"><option value="">Nenhum</option>' + C.chkModelos.filter(x => x.ativo || (E && E.chkPadrao === x.nome)).map(x => '<option' + (E && E.chkPadrao === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
         '<label class="check"><input type="checkbox" id="fAtivo"' + (!E || E.ativo ? ' checked' : '') + '> Ativa</label>' +
-        '</div><p class="nota">O tipo decide onde o material aparece: <strong>EPI</strong> (Entrega de EPI, com CA e ficha), <strong>EPC</strong> (Segurança → Empréstimo EPC), <strong>Ferramenta</strong> (Lançar → Ferramentas), <strong>Equipamento de apoio</strong> (Lançar → Equip. de apoio) ou <strong>Consumo</strong> (requisição comum). EPC, ferramenta e equipamento de apoio têm patrimônio e empréstimo.' +
+        '</div><p class="nota">O tipo decide onde o material aparece: <strong>EPI</strong> (Entrega de EPI, com CA e ficha), <strong>Acessório de EPI</strong> (sai junto com o EPI na Entrega de EPI, sem CA), <strong>EPC</strong> (Segurança → Empréstimo EPC), <strong>Ferramenta</strong> (Lançar → Ferramentas), <strong>Equipamento de apoio</strong> (Lançar → Equip. de apoio) ou <strong>Consumo</strong> (requisição comum). EPC, ferramenta e equipamento de apoio têm patrimônio e empréstimo.' +
         (E && cont[E.nome] ? ' Esta família já tem ' + cont[E.nome] + ' material(is): mudar o tipo muda a tela e as regras deles.' : '') + '</p><div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
 
