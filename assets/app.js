@@ -3704,6 +3704,34 @@
     (v === undefined ? '<option value="">Vários · manter como está</option>' : '') + '<option value="1"' + (v === true ? ' selected' : '') + '>' + sim + '</option><option value="0"' + (v === false ? ' selected' : '') + '>' + nao + '</option></select></div>';
   /** campos que mudaram: { id: valor } */
   const mudados = ids => { const o = {}; ids.forEach(id => { const x = $('#' + id); if (x && x.value !== x.dataset.orig && !(x.value === '' && x.dataset.orig === '' )) o[id] = x.value; }); return o; };
+  /** "O CA não confere": devolve true em "Salvar mesmo assim" */
+  const confirmarAvisoCA = (avisos, nota) => new Promise(res => {
+    const caixa = document.createElement('div'); caixa.className = 'modal-fundo'; caixa.id = 'caAviso'; caixa.style.zIndex = '300';
+    caixa.innerHTML = '<div class="modal peq"><header><h3>O CA não confere com o item</h3><button class="fechar" type="button" aria-label="Fechar">×</button></header><div class="corpo">' +
+      avisos + '<p class="nota">' + esc(nota) + '</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" data-r="0">Voltar e corrigir</button><button class="btn prim" type="button" data-r="1">Salvar mesmo assim</button></div></div></div>';
+    document.body.appendChild(caixa);
+    const fim = v => { caixa.remove(); res(v); };
+    caixa.querySelector('.fechar').onclick = () => fim(false);
+    caixa.querySelectorAll('[data-r]').forEach(b => b.onclick = () => fim(b.dataset.r === '1'));
+  });
+  /** antes do lote: confere o CA de cada EPI e junta, por motivo, o que dá para confirmar. CA bloqueado fica para o servidor recusar */
+  async function conferirCALote(dados, aviso) {
+    const porMsg = new Map(), cods = new Set(), feitos = {};
+    for (let i = 0; i < dados.length; i++) {
+      const d = dados[i], ca = String(d.ca || '').replace(/\D/g, '');
+      if (!ca || !ehEPI(d.familia)) continue;
+      aviso('Conferindo CA ' + (i + 1) + ' de ' + dados.length + '…');
+      const chave = [ca, d.familia, d.descricao].join('|');
+      const r = feitos[chave] || (feitos[chave] = await enviar('consultarCA', { ca, familia: d.familia, descricao: d.descricao }));
+      if (!r.ok) continue;
+      const erros = (r.problemas || []).filter(p => p.nivel === 'erro');
+      if (!erros.length || erros.some(p => !p.confirmavel)) continue;
+      cods.add(d.codigo);
+      erros.forEach(p => { const msg = 'CA ' + ca + ': ' + p.msg; porMsg.set(msg, (porMsg.get(msg) || []).concat(d.codigo)); });
+    }
+    return { porMsg, cods };
+  }
   async function gravarLote(titulo, lista, acao, montar, set) {
     const erros = []; let ok = 0;
     abrirModal(titulo, '<p id="loteProg">Gravando 0 de ' + lista.length + '…</p>', 'peq', true);
@@ -3754,18 +3782,32 @@
       (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
     $('#lmCanc').onclick = fecharModal;
-    $('#lmOk').onclick = () => {
+    $('#lmOk').onclick = async () => {
       const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
       if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
-      gravarLote('Editar materiais', lista, 'salvarMaterial', it => {
+      const montar = it => {
         const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un, local: 'lmLocal' in m ? m.lmLocal : (it.local || ''),
           minimo: 'lmMin' in m ? num(m.lmMin) : it.min, maximo: 'lmMax' in m ? num(m.lmMax) : it.max, ca: it.caPadrao || '', prazo: 'lmPrazo' in m ? m.lmPrazo : (it.prazoProprio == null ? '' : it.prazoProprio),
           ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
           observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
         if (d.maximo && d.minimo > d.maximo) return 'mínimo maior que o máximo';
         return d;
-      }, set);
+      };
+      const dados = lista.map(montar), bt = $('#lmOk'), rotulo = bt.textContent;
+      if (CFG.nuvem) {
+        bt.disabled = true;
+        const conf = await conferirCALote(dados.filter(d => typeof d !== 'string'), t => { bt.textContent = t; });
+        if (!bt.isConnected) return; // fechou a janela durante a conferência: não grava
+        bt.disabled = false; bt.textContent = rotulo;
+        if (conf.cods.size) {
+          const avisos = Array.from(conf.porMsg, ([msg, cods]) => '<div class="msg aviso" style="box-shadow:none;max-width:none">' + esc(msg) + '<br><strong>' + esc(cods.join(', ')) + '</strong></div>').join('');
+          if (!await confirmarAvisoCA(avisos, 'Se você conferiu e o CA está certo para estes itens, pode salvar mesmo assim.')) return;
+          dados.forEach(d => { if (conf.cods.has(d.codigo)) d.confirmarCA = true; });
+        }
+        if (!bt.isConnected) return;
+      }
+      gravarLote('Editar materiais', lista, 'salvarMaterial', it => dados[lista.indexOf(it)], set);
     };
   }
 
@@ -4112,17 +4154,8 @@
           if (conf.erros && (conf.bloqueios == null || conf.bloqueios)) { toast('O CA não pode ser usado neste item. Veja o motivo abaixo do formulário.', 'erro'); $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
           if (conf.erros) {
             // só divergências que dá para confirmar (tipo de EPI / fabricante): avisa e deixa salvar mesmo assim
-            const ok = await new Promise(res => {
-              const caixa = document.createElement('div'); caixa.className = 'modal-fundo'; caixa.id = 'caAviso'; caixa.style.zIndex = '300';
-              caixa.innerHTML = '<div class="modal peq"><header><h3>O CA não confere com o item</h3><button class="fechar" type="button" aria-label="Fechar">×</button></header><div class="corpo">' +
-                conf.msgs.map(m => '<p class="msg aviso" style="box-shadow:none;max-width:none">' + esc(m) + '</p>').join('') +
-                '<p class="nota">Se você conferiu e o CA está certo para este item (ex.: material reaproveitado ou de vários tamanhos), pode salvar mesmo assim.</p>' +
-                '<div class="rodape-form"><button class="btn" type="button" data-r="0">Voltar e corrigir</button><button class="btn prim" type="button" data-r="1">Salvar mesmo assim</button></div></div></div>';
-              document.body.appendChild(caixa);
-              const fim = v => { caixa.remove(); res(v); };
-              caixa.querySelector('.fechar').onclick = () => fim(false);
-              caixa.querySelectorAll('[data-r]').forEach(b => b.onclick = () => fim(b.dataset.r === '1'));
-            });
+            const ok = await confirmarAvisoCA(conf.msgs.map(m => '<p class="msg aviso" style="box-shadow:none;max-width:none">' + esc(m) + '</p>').join(''),
+              'Se você conferiu e o CA está certo para este item (ex.: material reaproveitado ou de vários tamanhos), pode salvar mesmo assim.');
             if (!ok) { $('#caRes').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
             dados.confirmarCA = true;
           }
