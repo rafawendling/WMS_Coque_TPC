@@ -3848,7 +3848,7 @@
         '<div class="cod-quadro"><span class="rot">Código' + (E ? '' : ' (prévia)') + '</span><strong id="cPrev">' + esc(E ? E.cod : '—') + '</strong>' + (E ? '' : '<span class="nota-prev">Escolha a família</span>') + '</div></div><div class="form-grade form-mat">' +
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
-        (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span></div>' +
+        (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span><div id="cModAviso" class="aviso-leitura oculto"></div></div>' +
           '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, JG, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
@@ -4047,6 +4047,17 @@
       };
       $('#cFam').addEventListener('change', () => setTimeout(prevCodigo, 0)); $('#cVar').addEventListener('input', prevCodigo); $('#cModelo').addEventListener('change', prevCodigo);
       $('#cFam').addEventListener('change', encheModelos); encheModelos(); prevCodigo();
+      const avisoModelo = () => {
+        const box = $('#cModAviso'), lista = $('#cModelo').value ? [] : modelosParecidos().slice(0, 3);
+        box.classList.toggle('oculto', !lista.length);
+        // só redesenha se mudou: sair de um campo para clicar no botão não pode trocar o botão no meio do clique
+        const chave = lista.map(x => x.mod + x.motivo).join('|');
+        if (box.dataset.chave === chave) return;
+        box.dataset.chave = chave;
+        box.innerHTML = lista.map(x => '<p style="margin:0 0 6px">⚠ Já existe o modelo <strong>' + esc(x.mod) + '</strong> ' + esc(x.motivo) + '<br>' + esc(x.desc) + '</p><button type="button" class="btn peq" data-usarmod="' + esc(x.mod) + '">Usar ' + esc(x.mod) + '</button>').join('');
+        $$('[data-usarmod]', box).forEach(b => b.onclick = () => { $('#cModelo').value = b.dataset.usarmod; $('#cModelo').dispatchEvent(new Event('change')); });
+      };
+      ['cFam', 'cModelo', 'cCA', 'cDesc', 'cVar'].forEach(id => ['input', 'change'].forEach(ev => $('#' + id).addEventListener(ev, avisoModelo)));
       $('#cModelo').onchange = () => {
         const mod = $('#cModelo').value; if (!mod) return;
         const irmao = C.mats.find(m => String(m.cod).split('-').slice(0, 2).join('-') === mod);
@@ -4148,6 +4159,10 @@
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         if (!E && ehEmprestimo(dados.familia) && !(UI.cf && UI.cf.mini)) { toast('Inclua a foto da ferramenta: é obrigatória para ferramentas.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
+        if (!E && !dados.modelo) {
+          const par = modelosParecidos();
+          if (par.length && !confirmar('Já existe o modelo ' + par[0].mod + ' ' + par[0].motivo + ':\n' + par[0].desc + '\n\nCriar um modelo novo mesmo assim?')) return;
+        }
         if (CFG.nuvem && dados.ca && ehEPI(dados.familia)) {
           dados.ca = String(dados.ca).replace(/\D/g, '');
           const conf = UI.caConf && UI.caConf.chave === caChave() ? UI.caConf : await consultarCA();
@@ -4727,6 +4742,24 @@
     desenharCampos(); prev();
   }
   function confirmar(msg) { return window.confirm(msg); }
+  // Modelos ativos da família com o mesmo CA ou a mesma descrição (sem o tamanho) do cadastro novo.
+  function modelosParecidos() {
+    const fam = $('#cFam').value, ca = String($('#cCA').value).replace(/\D/g, ''), achados = {};
+    const semTam = (desc, vari) => {
+      let d = String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\b(TAMANHO|TAM\b\.?|NUMERO|N[º°o]\.?)\s*\S*/gi, ' ').trim().replace(/\s+/g, ' ');
+      const fim = ' ' + String(vari || '').toUpperCase();
+      return vari && d.endsWith(fim) ? d.slice(0, -fim.length) : d;
+    };
+    const desc = semTam($('#cDesc').value, $('#cVar').value.trim());
+    if (!fam) return [];
+    C.mats.forEach(m => {
+      if (m.fam !== fam || !m.ativo) return;
+      const p = String(m.cod).split('-'), mod = p.slice(0, 2).join('-');
+      const porCA = !!ca && String(m.caPadrao || '').replace(/\D/g, '') === ca;
+      if ((porCA || (desc && semTam(m.desc, p[2]) === desc)) && !achados[mod]) achados[mod] = { mod: mod, desc: m.desc, motivo: porCA ? 'com o CA ' + ca : 'com essa descrição' };
+    });
+    return Object.keys(achados).sort().map(k => achados[k]);
+  }
 
   // ------------------------------------------------------------------ estrutura geral
   function abrirModal(titulo, html, cls, travado) {
