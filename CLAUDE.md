@@ -38,11 +38,23 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs` |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
 | `.github/workflows/copiar-teste-para-producao.yml` | **Apaga a produção** e copia a base de testes. Só com pedido explícito |
+
+## Armazenagem (estilo SAP WM/EWM)
+- "Área" na tabela `Areas` é o **tipo de depósito** (AL1, EPI…); na tela aparece assim, e o "Tipo" dela aparece como **Finalidade**.
+- `AreasArmazenamento`: subdivisão de um tipo de depósito (ROL, MEC…). `TiposPosicao`: gaveta, prateleira… com A×L×P e peso máximo (iguais para todos os endereços do tipo).
+- `Locais` ganhou área de armazenamento, tipo de posição e bloqueio de entrada/saída (com motivo; o bloqueio já vale nos lançamentos, menos nos ajustes de inventário).
+- `Materiais` ganhou A×L×P, volume, peso (por unidade de estoque), tipo de depósito, área de armazenamento e controle de saída (FIFO/FEFO/LIFO).
+- Medidas gravadas sempre em m, kg e m³; a tela converte de cm, mm e g. Funções no Code.gs: seção "Armazenagem"; no app.js: seção ARMAZENAGEM.
+- Chaves `Armazenagem: …` em `CONFIG_PADRAO`. Só ligam as que estão em `ARMZ_PRONTO` (próximas etapas: capacidade, área permitida, saldo por lote, saída FIFO/FEFO/LIFO, estratégia de entrada).
+- Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
+- Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
+  e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,
+  Pessoas, Equipes, Checklists, Centros de custo e Famílias.
 
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
@@ -58,10 +70,14 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
 2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs` (Node 22+).
-3. Tela: modo demonstração (servir a pasta com `config.js` de `apiUrl` vazio; login `admin` / `tpc123`) e conferir com
-   navegador automático. O servidor local usado nas conversas ficava em `/tmp`, fora do repositório.
+3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
+   (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
+   O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.
 
 ## Publicar e conferir
+- Só no ambiente de testes (sem passar pela produção): enviar para outro ramo e rodar
+  `gh workflow run cloudflare.yml --ref <ramo> -f ambiente=teste`. Depois, para a produção, juntar no `main`.
+- No teste, o workflow troca o ícone e o nome do app instalado pela versão vermelha "TESTE" (`assets/*-teste.png`).
 1. `git push` no `main` (caminhos `cloudflare/**`, `index.html`, `manifest.webmanifest`, `assets/**`, `apps-script/Code.gs`).
 2. Esperar ~2 min e conferir: `gh api repos/rafawendling/WMS_Coque_TPC/actions/workflows/cloudflare.yml/runs --jq '.workflow_runs[0] | .head_sha[0:7]+" "+.status+" "+(.conclusion//"")'`.
 3. Pedir ao Rafael para recarregar a página.

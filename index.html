@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/styles.css?v=20261221c">
+  <link rel="stylesheet" href="assets/styles.css?v=20261221d">
 </head>
 <body>
   <div id="avisoTeste" class="aviso-teste oculto">AMBIENTE DE TESTES</div>
@@ -48,13 +48,18 @@
       <button data-aba="estoque" data-grupo="c">Estoque</button>
       <button data-aba="movimentacoes" data-grupo="c">Movimentações</button>
       <span class="grupo-nav" data-grupo="l">Lançar</span>
-      <button data-aba="entradas" data-grupo="l">Entradas</button>
       <button data-aba="requisicao" data-grupo="l">Requisição</button>
       <button data-aba="descarte" data-grupo="l">Descarte</button>
-      <button data-aba="transferencia" data-grupo="l">Transferência</button>
       <button data-aba="ferramentas" data-grupo="l">Ferramentas</button>
       <button data-aba="equipamentos" data-grupo="l">Equip. de apoio</button>
-      <button data-aba="inventario" data-grupo="l">Inventário</button>
+      <span class="grupo-nav" data-grupo="w">WMS</span>
+      <button data-aba="entradas" data-grupo="w">Entradas</button>
+      <button data-aba="transferencia" data-grupo="w">Transferência</button>
+      <button data-aba="inventario" data-grupo="w">Inventário</button>
+      <button data-aba="estoque" data-grupo="w">Estoque</button>
+      <button data-aba="wmsMateriais" data-grupo="w">Materiais</button>
+      <button data-aba="wmsEnderecos" data-grupo="w">Endereços</button>
+      <button data-aba="wmsEstrategia" data-grupo="w">Estratégia</button>
       <span class="grupo-nav" data-grupo="s">Segurança</span>
       <button data-aba="epi" data-grupo="s">Entrega EPI</button>
       <button data-aba="epc" data-grupo="s">Empréstimo EPC</button>
@@ -83,6 +88,9 @@
     <section class="aba" id="aba-quimicos"></section>
     <section class="aba" id="aba-inventario"></section>
     <section class="aba" id="aba-cadastros"></section>
+    <section class="aba" id="aba-wmsMateriais"></section>
+    <section class="aba" id="aba-wmsEnderecos"></section>
+    <section class="aba" id="aba-wmsEstrategia"></section>
     <section class="aba" id="aba-fechamento"></section>
     <section class="aba" id="aba-administracao"></section>
   </main>
@@ -94,13 +102,13 @@
   <div id="dica"></div>
   <div id="modal"></div>
 
-  <script src="config.js?v=20261221c"></script>
-  <script src="assets/demo.js?v=20261221c"></script>
-  <script src="assets/qr.js?v=20261221c"></script>
-  <script src="assets/caepi-csv.js?v=20261221c"></script>
-  <script src="assets/app.js?v=20261221c"></script>
-  <script src="assets/colunas.js?v=20261221c"></script>
-  <script src="assets/autocompletar.js?v=20261221c"></script>
-  <script src="assets/scanner.js?v=20261221c"></script>
+  <script src="config.js?v=20261221d"></script>
+  <script src="assets/demo.js?v=20261221d"></script>
+  <script src="assets/qr.js?v=20261221d"></script>
+  <script src="assets/caepi-csv.js?v=20261221d"></script>
+  <script src="assets/app.js?v=20261221d"></script>
+  <script src="assets/colunas.js?v=20261221d"></script>
+  <script src="assets/autocompletar.js?v=20261221d"></script>
+  <script src="assets/scanner.js?v=20261221d"></script>
 </body>
 </html>

@@ -444,3 +444,10 @@ tr.ck-piorou td { background: #fff6f5; }
 .te-campos{display:flex;flex-wrap:wrap;gap:4px 14px}
 .te-prev{background:#eef2f8;padding:12px;border-radius:4px;display:flex;flex-direction:column;gap:6px}
 @media (max-width:900px){.te-grade{grid-template-columns:1fr}}
+
+/* Armazenagem: campo de medida com unidade, títulos de bloco dentro da grade */
+.campo-med { display: flex; gap: 6px; } .campo-med input { flex: 1; min-width: 0; } .campo-med select { width: auto; flex: 0 0 auto; }
+.campo-titulo { grid-column: 1 / -1; font-weight: 700; color: var(--blue-2728); border-top: 1px solid var(--gray-100); padding-top: 10px; margin-top: 4px; }
+.campo-titulo .nota { font-weight: 400; margin-left: 6px; }
+table.tab-simples th { cursor: default; position: static; }
+.ocup { display: inline-flex; gap: 4px; white-space: nowrap; }

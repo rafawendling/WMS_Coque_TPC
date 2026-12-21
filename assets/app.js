@@ -332,13 +332,17 @@
       uc: num(m['Último custo']), ucData: dataStr(m['Data do último custo']), ucOrigem: m['Origem do custo'] || '',
       ctl: ['Calibração', 'Inspeção', 'Teste'].includes(m['Controle periódico']) ? m['Controle periódico'] : '', per: num(m['Periodicidade (dias)']),
       quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
+      alt: num(m['Altura (m)']), larg: num(m['Largura (m)']), prof: num(m['Profundidade (m)']), vol: num(m['Volume (m³)']), peso: num(m['Peso (kg)']),
+      dep: String(m['Tipo de depósito'] || '').trim().toUpperCase(), aArm: String(m['Área de armazenamento'] || '').trim().toUpperCase(), ctlSaida: String(m['Controle de saída'] || '').trim().toUpperCase(),
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
     const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Empréstimo': -1, 'Retorno de empréstimo': 1 };
     const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: String(l['Área'] || '').trim().toUpperCase(), ativo: sim(l['Ativo']),
       prat: l['Prateleira'] === '' || l['Prateleira'] == null ? '' : num(l['Prateleira']), nivel: l['Nível'] === '' || l['Nível'] == null ? '' : num(l['Nível']), tipoLoc: l['Tipo'] || 'Armazenagem',
-      partes: [1, 2, 3, 4].map(i => String(l['Posição ' + i] == null ? '' : l['Posição ' + i]).trim()).filter(Boolean) }))
+      partes: [1, 2, 3, 4].map(i => String(l['Posição ' + i] == null ? '' : l['Posição ' + i]).trim()).filter(Boolean),
+      aArm: String(l['Área de armazenamento'] || '').trim().toUpperCase(), tipoPos: String(l['Tipo de posição'] || '').trim().toUpperCase(),
+      blEnt: sim(l['Bloqueio de entrada']), blSai: sim(l['Bloqueio de saída']), motBloq: String(l['Motivo do bloqueio'] || '').trim() }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
     const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
 
@@ -472,6 +476,13 @@
       .sort((a, b) => a.cod.localeCompare(b.cod));
     // o tipo do endereço é sempre o da área
     locais.forEach(l => { const ar = areas.find(x => x.cod === l.area); if (ar) l.tipoLoc = ar.tipo; });
+    // armazenagem: tipos de posição (medidas e peso máximo) e áreas de armazenamento (subdivisão do tipo de depósito)
+    const tiposPos = (DB.tiposPosicao || []).map(t => ({ cod: String(t['Tipo'] || '').trim().toUpperCase(), desc: t['Descrição'] || '', alt: num(t['Altura (m)']), larg: num(t['Largura (m)']), prof: num(t['Profundidade (m)']),
+      vol: num(t['Volume (m³)']), pesoMax: num(t['Peso máximo (kg)']), ativo: sim(t['Ativo']), em: t['Alterado em'] || '', por: t['Alterado por'] || '' })).filter(t => t.cod).sort((a, b) => ordTxt(a.cod, b.cod));
+    const mapaTP = {}; tiposPos.forEach(t => { mapaTP[t.cod] = t; });
+    const areasArm = (DB.areasArm || []).map(a => ({ cod: String(a['Área'] || '').trim().toUpperCase(), desc: a['Descrição'] || '', dep: String(a['Tipo de depósito'] || '').trim().toUpperCase(), ativo: sim(a['Ativo']),
+      em: a['Alterado em'] || '', por: a['Alterado por'] || '' })).filter(a => a.cod).sort((a, b) => ordTxt(a.cod, b.cod));
+    const mapaAA = {}; areasArm.forEach(a => { mapaAA[a.cod] = a; });
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
       ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
@@ -538,7 +549,7 @@
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
       return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
-    C = { tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -1294,7 +1305,7 @@
     const ent = t === 'Entrada', transf = t === 'Transferência';
     el.innerHTML = '<h2 class="secao">' + esc(TELAS[tela].titulo) + '</h2>' +
       (semPessoas ? '<p class="msg erro" style="box-shadow:none">Cadastre as pessoas que recebem material (aba Cadastros → Pessoas) antes de lançar saídas.</p>' : '') +
-      (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em Cadastros → Locais.</p>' : '') +
+      (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em WMS → Endereços.</p>' : '') +
       (codsOk.length > 1 ? '<div class="tipos">' + codsOk.map(x => '<button type="button" data-mov="' + x + '" class="' + (x === c ? 'ativa' : '') + '"><strong>' + x + '</strong> · ' + esc(MOVS[x][0]) + '</button>').join('') + '</div>' :
         '<p><span class="selo t-transf">' + esc(rotMov(c)) + '</span></p>') +
       '<p class="nota">' + esc(ajuda) + '</p>' +
@@ -1350,7 +1361,7 @@
       if (m.caPadrao) {
         const c = C.mapaCA[m.caPadrao] || { fab: '' };
         $('#iCaBox').innerHTML = '<select id="iCa"><option value="' + esc(m.caPadrao) + '" selected>' + esc(m.caPadrao + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option></select>' +
-          '<span class="nota">CA do material. Outro CA ou fabricante = outro material (Cadastros → Materiais).</span>';
+          '<span class="nota">CA do material. Outro CA ou fabricante = outro material (WMS → Materiais).</span>';
         return;
       }
       const usados = new Set(C.mats.filter(x => x.caPadrao).map(x => x.caPadrao));
@@ -1829,7 +1840,7 @@
       (ab.length ? '<span class="selo repor">Incompleto</span>' : comp.length ? '<span class="selo ok">Completo</span>' : '') + '</div></div>' +
       (comp.length ? '<h4>Composição</h4><table class="comp-ed"><thead><tr><th>Peça</th><th class="num">Qtd</th><th class="num">Faltando</th></tr></thead><tbody>' +
         comp.map(c => '<tr><td>' + esc(c.peca) + '</td><td class="num">' + qtd(c.qtd) + '</td><td class="num">' + (falt[c.peca] ? '<strong style="color:var(--red)">' + qtd(falt[c.peca]) + '</strong>' : '—') + '</td></tr>').join('') + '</tbody></table>'
-        : '<p class="nota">Este material não tem composição cadastrada (Cadastros → Materiais → editar ' + esc(u.cod) + ').</p>') +
+        : '<p class="nota">Este material não tem composição cadastrada (WMS → Materiais → editar ' + esc(u.cod) + ').</p>') +
       (ab.length ? '<h4>Peças faltando</h4><table class="comp-ed"><tbody>' + ab.map(f => '<tr><td>' + (ed ? '<input type="checkbox" data-rp="' + f.id + '"> ' : '') + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">' +
         esc([fmtD(f.data), f.doc, f.pessoa && 'com ' + f.pessoa].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table>' : '') +
       '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:10px"><button class="btn" type="button" id="cjChk">Imprimir checklist</button>' + (ed ? '<button class="btn" type="button" id="cjFalta">Registrar falta</button>' +
@@ -2045,11 +2056,11 @@
         { t: '', h: r => (ed ? '<button class="btn peq prim" type="button" data-insp="' + esc(r.pat) + '">Registrar ' + esc(r.ctl.toLowerCase()) + '</button> ' : '') + (C.inspecoes.some(i => i.pat === r.pat) ? '<button class="btn peq" type="button" data-hinsp="' + esc(r.pat) + '">Histórico</button>' : '') }
       ], lista, { ordem: { c: 0, d: 1 } });
       F._t = t;
-      corpo = '<p class="nota">Calibração, inspeção ou teste periódico das ferramentas e EPC. O controle e a periodicidade ficam no cadastro do material (Cadastros → Materiais). ' +
+      corpo = '<p class="nota">Calibração, inspeção ou teste periódico das ferramentas e EPC. O controle e a periodicidade ficam no cadastro do material (WMS → Materiais). ' +
         'Unidade vencida ou sem registro fica bloqueada para empréstimo; aviso ' + C.alertaInsp + ' dias antes de vencer (Administração → Configurações).</p>' +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="inBusca" placeholder="Patrimônio, item, equipe, local…" value="' + esc(F.buscaIn || '') + '"></div>' +
         '<div class="campo"><label>Mostrar</label><select id="inSit">' + [['pend', 'Vencidas, a vencer e sem registro'], ['vencida', 'Vencidas'], ['vence', 'A vencer'], ['sem', 'Sem registro'], ['ok', 'Em dia'], ['todas', 'Todas']].map(x => '<option value="' + x[0] + '"' + (x[0] === fi ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div></div>' +
-        (comCtl.length ? '<div id="tInsp">' + t.html + '</div>' : '<div class="vazio">Nenhum material com controle periódico. Configure em Cadastros → Materiais → editar a ferramenta ou o EPC → Controle periódico.</div>');
+        (comCtl.length ? '<div id="tInsp">' + t.html + '</div>' : '<div class="vazio">Nenhum material com controle periódico. Configure em WMS → Materiais → editar a ferramenta ou o EPC → Controle periódico.</div>');
     } else if (F.vista === 'faltas') {
       const fl = F.fltSit || 'abertas', b = norm(F.buscaFl);
       const lista = faltasT.filter(f => (fl === 'todas' || (fl === 'abertas' ? !f.reposta_em : f.reposta_em)) && (!b || norm([f.pat, f.peca, f.pessoa, f.doc, (C.mapaUn[f.pat] || {}).desc].join(' ')).includes(b)));
@@ -2097,7 +2108,7 @@
           '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O patrimônio é o código do material + P + número: FEM-001-P01, FEM-001-P02…</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="uGerar">Gerar patrimônios</button></div></details>' : '') +
         (ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length ? '<p class="msg aviso" style="box-shadow:none;max-width:none">Sem foto (' + ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length + '): ' +
-          esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em Cadastros → Materiais → editar o item.</p>' : '') +
+          esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em WMS → Materiais → editar o item.</p>' : '') +
         (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ' + A.item + ', modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
         '<div class="campo"><label>Situação</label><select id="uSit"><option value="">Ativas</option>' + ['Disponível', 'Emprestada', 'Atrasada', 'Em manutenção', 'Baixada'].map(s => '<option' + (s === fs ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
@@ -2445,7 +2456,7 @@
         '<div class="rodape-form"><button class="btn" type="button" id="edCanc">Cancelar</button><button class="btn prim" type="button" id="edOk">Salvar</button></div>', 'peq');
       const fotoUn = () => {
         $('#edFt').innerHTML = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">' + (FU.mini ? '<img src="' + FU.mini + '" alt="" style="width:72px;height:72px;object-fit:cover">' : thumb(u.cod, '', 72)) +
-          '<div><p class="nota" style="margin:0 0 4px">' + (FU.mini ? 'Foto própria desta unidade.' : CONJ.fotos['M:' + u.cod] ? 'Usando a foto do material. Foto própria é opcional (ex.: estado da maleta).' : 'Sem foto: cadastre a do material em Cadastros → Materiais.') + '</p>' +
+          '<div><p class="nota" style="margin:0 0 4px">' + (FU.mini ? 'Foto própria desta unidade.' : CONJ.fotos['M:' + u.cod] ? 'Usando a foto do material. Foto própria é opcional (ex.: estado da maleta).' : 'Sem foto: cadastre a do material em WMS → Materiais.') + '</p>' +
           '<button class="btn peq" type="button" id="edFtB">' + (FU.mini ? 'Trocar foto da unidade' : 'Foto própria da unidade') + '</button>' + (FU.mini ? ' <button class="btn peq" type="button" id="edFtX">Usar a do material</button>' : '') + '</div></div>';
         $('#edFtB').onclick = async () => { const f = await escolherFoto(); if (!f) return; Object.assign(FU, f, { mudou: true }); fotoUn(); };
         if ($('#edFtX')) $('#edFtX').onclick = () => { Object.assign(FU, { mini: '', foto: null, mudou: true }); fotoUn(); };
@@ -2646,7 +2657,7 @@
   const CAMPOS_ETQ = {
     material: [['fds2', '2º QR da FDS (químicos)'], ['ca', 'CA (EPI)'], ['desc', 'Descrição'], ['famun', 'Família e unidade'], ['logo', 'Logo TPC'], ['lote', 'Lote e validade']],
     patrimonio: [['desc', 'Descrição'], ['ms', 'Modelo e série'], ['logo', 'Logo TPC'], ['rod', 'Faixa “Não remova”']],
-    endereco: [['desc', 'Posição'], ['famun', 'Área e tipo'], ['logo', 'Logo TPC']]
+    endereco: [['desc', 'Posição'], ['famun', 'Depósito e finalidade'], ['logo', 'Logo TPC']]
   };
   const MIDIA_ETQ = { a4: 'A4 para recortar (PDF)', rolo: 'Rolo (PDF)', zebra: 'Zebra (arquivo ZPL)', folha: 'Folha adesiva' };
   // tamanhos de fábrica: valem enquanto ninguém cadastrar os da operação (Admin. → Tamanhos de etiqueta)
@@ -2670,11 +2681,11 @@
     const om = [], pad = Math.max(1.2, Math.min(2.5, Math.min(w, h) * 0.06));
     if (tipo === 'patrimonio') return layoutPat(l, w, h, usa, om, pad);
     const end = tipo === 'endereco';
-    const o = end ? { cod: l.cod, desc: l.pos || '', linha3: 'Área ' + (l.area || '—') + ' · Tipo ' + (l.tipo || ''), rot: 'ENDEREÇO', curto: 'ENDEREÇO' }
+    const o = end ? { cod: l.cod, desc: l.pos || '', linha3: 'Depósito ' + (l.area || '—') + ' · ' + (l.tipo || ''), rot: 'ENDEREÇO', curto: 'ENDEREÇO' }
       : { cod: l.cod, desc: l.desc || '', linha3: [l.fam ? 'Família ' + l.fam : '', l.un ? 'Unidade ' + l.un : ''].filter(Boolean).join(' · '), rot: 'IDENTIFICAÇÃO DE MATERIAL', curto: 'MATERIAL',
         ca: l.ca || '', aviso: !!l.fds, fds: l.fds || '', lote: [l.lote ? 'Lote ' + l.lote : '', l.validade ? 'Validade ' + fmtD(l.validade) : '', l.entrada ? 'Entrada ' + fmtD(l.entrada) : ''].filter(Boolean).join(' · ') };
     const E = [], r = w / h, logoOk = usa('logo');
-    const nomes = { desc: end ? 'posição' : 'descrição', linha3: end ? 'área e tipo' : 'família e unidade', ca: 'CA', aviso: 'aviso de químico', lote: 'lote e validade' };
+    const nomes = { desc: end ? 'posição' : 'descrição', linha3: end ? 'depósito e finalidade' : 'família e unidade', ca: 'CA', aviso: 'aviso de químico', lote: 'lote e validade' };
     // itens de texto em ordem de exibição; pri = ordem em que saem quando falta espaço (maior sai primeiro)
     const itens = (tw, fsD) => {
       const it = [];
@@ -3442,8 +3453,8 @@
       const locsArea = C.locais.filter(l => l.ativo && (!I.area || l.area === I.area));
       if (I.aba === 'geral') {
         abrir = '<div class="form-grade">' +
-          '<div class="campo"><label>Área</label><select id="vArea"><option value="">Todas</option>' + areasLoc.map(a => '<option' + (a.cod === I.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select></div>' +
-          '<div class="campo"><label>Endereço</label><select id="vLocal"><option value="">' + (I.area ? 'Todos da área ' + esc(I.area) : 'Todos os endereços') + '</option>' + locsArea.map(l => '<option' + (l.cod === I.local ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Tipo de depósito</label><select id="vArea"><option value="">Todos</option>' + areasLoc.map(a => '<option' + (a.cod === I.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Endereço</label><select id="vLocal"><option value="">' + (I.area ? 'Todos do tipo de depósito ' + esc(I.area) : 'Todos os endereços') + '</option>' + locsArea.map(l => '<option' + (l.cod === I.local ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Família</label><select id="vFam"><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>';
@@ -3702,6 +3713,9 @@
     ' data-orig="' + esc(v === undefined || v === null ? '' : v) + '" value="' + esc(v === undefined || v === null ? '' : v) + '"' + (v === undefined ? ' placeholder="Vários · manter como está"' : '') + '></div>';
   const simNaoLote = (id, rot, v, sim, nao) => '<div class="campo"><label>' + rot + '</label><select id="' + id + '" data-orig="' + (v === undefined ? '' : v ? '1' : '0') + '">' +
     (v === undefined ? '<option value="">Vários · manter como está</option>' : '') + '<option value="1"' + (v === true ? ' selected' : '') + '>' + sim + '</option><option value="0"' + (v === false ? ' selected' : '') + '>' + nao + '</option></select></div>';
+  /** lista de opções no lote: com "Vários · manter como está" quando os valores são diferentes */
+  const selLoteOpc = (id, rot, v, opts) => '<div class="campo"><label for="' + id + '">' + rot + '</label><select id="' + id + '" data-orig="' + esc(v === undefined ? '' : v) + '">' +
+    (v === undefined ? '<option value="" selected>Vários · manter como está</option>' + opts('').replace(' selected', '') : opts(v)) + '</select></div>';
   /** campos que mudaram: { id: valor } */
   const mudados = ids => { const o = {}; ids.forEach(id => { const x = $('#' + id); if (x && x.value !== x.dataset.orig && !(x.value === '' && x.dataset.orig === '' )) o[id] = x.value; }); return o; };
   /** "O CA não confere": devolve true em "Salvar mesmo assim" */
@@ -3753,14 +3767,28 @@
     if (!lista.length) { set.clear(); renderCadastros(); return; }
     const areas = Array.from(new Set(lista.map(l => l.area)));
     abrirModal('Editar ' + lista.length + ' endereço(s)', '<p class="nota">' + esc(lista.slice(0, 12).map(l => l.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
-      '<div class="form-grade">' + campoLote('loDesc', 'Descrição', 'text', comum(lista, l => l.desc || '')) + simNaoLote('loAtivo', 'Situação', comum(lista, l => !!l.ativo), 'Ativo', 'Inativo') + '</div>' +
-      '<p class="nota">Só aparecem os campos que podem ser iguais para todos. ' + (areas.length > 1 ? 'Área e tipo não mudam (são ' + areas.length + ' áreas diferentes). ' : 'Área e tipo não mudam. ') + 'Campos que você não alterar ficam como estão em cada endereço.</p>' +
+      '<div class="form-grade">' + campoLote('loDesc', 'Descrição', 'text', comum(lista, l => l.desc || '')) + simNaoLote('loAtivo', 'Situação', comum(lista, l => !!l.ativo), 'Ativo', 'Inativo') +
+      selLoteOpc('loTP', 'Tipo de posição', comum(lista, l => l.tipoPos), optsTP) +
+      (areas.length === 1 ? selLoteOpc('loAArm', 'Área de armazenamento', comum(lista, l => l.aArm), v => optsAArm(areas[0], v)) : '') +
+      simNaoLote('loBlE', 'Bloqueio de entrada', comum(lista, l => !!l.blEnt), 'Bloqueado', 'Livre') + simNaoLote('loBlS', 'Bloqueio de saída', comum(lista, l => !!l.blSai), 'Bloqueado', 'Livre') +
+      campoLote('loMot', 'Motivo do bloqueio', 'text', comum(lista, l => l.motBloq || '')) + '</div>' +
+      (areas.length > 1 ? '<p class="nota">A área de armazenamento só aparece quando todos os endereços são do mesmo tipo de depósito.</p>' : '') +
+      '<p class="nota">Só aparecem os campos que podem ser iguais para todos. ' + (areas.length > 1 ? 'Tipo de depósito e finalidade não mudam (são ' + areas.length + ' tipos de depósito diferentes). ' : 'Tipo de depósito e finalidade não mudam. ') + 'Campos que você não alterar ficam como estão em cada endereço.</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="loCanc">Cancelar</button><button class="btn prim" type="button" id="loOk">Salvar em ' + lista.length + ' endereço(s)</button></div>');
     $('#loCanc').onclick = fecharModal;
     $('#loOk').onclick = () => {
-      const m = mudados(['loDesc', 'loAtivo']);
+      const m = mudados(['loDesc', 'loAtivo', 'loTP', 'loAArm', 'loBlE', 'loBlS', 'loMot']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
-      gravarLote('Editar endereços', lista, 'salvarLocal', l => ({ codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo }), set);
+      gravarLote('Editar endereços', lista, 'salvarLocal', l => {
+        const d = { codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo };
+        if ('loTP' in m) d.tipoPos = m.loTP;
+        if ('loAArm' in m) d.areaArm = m.loAArm;
+        if ('loBlE' in m || 'loBlS' in m || 'loMot' in m) {
+          d.bloqEnt = 'loBlE' in m ? m.loBlE === '1' : l.blEnt; d.bloqSai = 'loBlS' in m ? m.loBlS === '1' : l.blSai; d.motivoBloq = 'loMot' in m ? m.loMot.trim() : l.motBloq;
+          if ((d.bloqEnt || d.bloqSai) && !d.motivoBloq) return 'informe o motivo do bloqueio';
+        }
+        return d;
+      }, set);
     };
   }
   function editarLoteMateriais(set) {
@@ -3777,13 +3805,16 @@
       simNaoLote('lmVal', 'Validade / lote', comum(lista, m => !!m.val), 'Controla', 'Não controla') +
       simNaoLote('lmAtivo', 'Situação', comum(lista, m => !!m.ativo), 'Ativo', 'Inativo') +
       campoLote('lmObs', 'Observação', 'text', comum(lista, m => m.obs || '')) +
+      selLoteOpc('lmDep', 'Tipo de depósito', comum(lista, m => m.dep), optsDep) +
+      selLoteOpc('lmAArm', 'Área de armazenamento', comum(lista, m => m.aArm), v => optsAArm('', v)) +
+      selLoteOpc('lmCtlS', 'Controle de saída', comum(lista, m => m.ctlSaida), optsCtl) +
       '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
       '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
       (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
     $('#lmCanc').onclick = fecharModal;
     $('#lmOk').onclick = async () => {
-      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs']);
+      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmDep', 'lmAArm', 'lmCtlS']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
       if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
       const montar = it => {
@@ -3792,6 +3823,10 @@
           ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
           observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
         if (d.maximo && d.minimo > d.maximo) return 'mínimo maior que o máximo';
+        if ('lmDep' in m || 'lmAArm' in m || 'lmCtlS' in m) {
+          const aa = 'lmAArm' in m ? m.lmAArm : it.aArm, dep = 'lmDep' in m ? m.lmDep : 'lmAArm' in m ? '' : it.dep;
+          d.armaz = { altura: it.alt || '', largura: it.larg || '', profundidade: it.prof || '', peso: it.peso || '', tipoDeposito: dep, areaArm: aa, controleSaida: 'lmCtlS' in m ? m.lmCtlS : it.ctlSaida };
+        }
         return d;
       };
       const dados = lista.map(montar), bt = $('#lmOk'), rotulo = bt.textContent;
@@ -3811,10 +3846,14 @@
     };
   }
 
+  /** Materiais e Endereços ficam no menu WMS; o resto em Gestão → Cadastros (mesma função de desenho) */
+  function cadWms() { return UI.aba === 'wmsMateriais' ? 'materiais' : UI.aba === 'wmsEnderecos' ? 'locais' : ''; }
   function renderCadastros() {
-    const el = $('#aba-cadastros');
+    const wms = cadWms();
+    const el = $('#aba-' + (wms ? UI.aba : 'cadastros'));
     const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
-    Object.keys(todas).forEach(k => { if (verMod(CAD_MOD[k])) subs[k] = todas[k]; });
+    Object.keys(todas).forEach(k => { if ((wms ? k === wms : k !== 'materiais' && k !== 'locais') && (verMod(CAD_MOD[k]) || (k === 'locais' && wms && verMod('cad_armazenagem')))) subs[k] = todas[k]; });
+    if (wms) UI.cad = wms;
     if (!Object.keys(subs).length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
     renderCadastrosCore(el, subs);
@@ -3866,6 +3905,7 @@
         '<div class="campo obs"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '<div class="marcas"><label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
+        blocoArmzMaterial(E) +
         (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
         '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
@@ -3960,7 +4000,7 @@
         '<label class="check"><input type="checkbox" id="ckObr"' + (!E || E.obrig ? ' checked' : '') + '> Obrigatório</label>' +
         (E ? '<label class="check"><input type="checkbox" id="ckAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
         '<div id="ckPerg"></div>' +
-        '<p class="nota">Ligue o modelo a cada material (Cadastros → Materiais → Checklist digital) ou como padrão da família (Cadastros → Famílias). Alterar o modelo não muda checklists já respondidos. ' +
+        '<p class="nota">Ligue o modelo a cada material (WMS → Materiais → Checklist digital) ou como padrão da família (Cadastros → Famílias). Alterar o modelo não muda checklists já respondidos. ' +
         (chkLigado() ? '' : '<strong>O checklist digital está desligado em Admin. → Configurações.</strong>') + '</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
@@ -4013,8 +4053,7 @@
     const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', frentes: 'pessoas', checklists: 'materiais', destinos: 'destinos', familias: 'familias' }[sub];
     const editavel = pode(permSub);
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
-    el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
-      '<div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === sub ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>' +
+    el.innerHTML = subAbasCad(subs) +
       corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + (editavel ? barraSel(t) : '') + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar' + (t.opc.sel ? ', ou marque várias para editar de uma vez' : '') + '.</p>' : '');
     ligarBarraSel(el, t); ligarBuscaCad(el);
 
@@ -4139,7 +4178,7 @@
       };
     }
     if (sub === 'materiais' && $('#cSalvar')) {
-      montarFerrCad(E);
+      montarFerrCad(E); ligarArmzMaterial();
       const ctlVis = () => $$('[data-ctl]').forEach(x => x.classList.toggle('oculto', !ehFerramenta(E ? E.fam : $('#cFam').value)));
       if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); });
     }
@@ -4157,6 +4196,9 @@
           if (dados.controle && !(dados.periodicidade >= 1)) { toast('Informe a periodicidade da ' + dados.controle.toLowerCase() + ' em dias.', 'erro'); return; }
         }
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
+        const armz = lerArmzMaterial(dados.validade);
+        if (typeof armz === 'string') { toast(armz, 'erro'); return; }
+        dados.armaz = armz;
         if (!E && ehEmprestimo(dados.familia) && !(UI.cf && UI.cf.mini)) { toast('Inclua a foto da ferramenta: é obrigatória para ferramentas.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         if (!E && !dados.modelo) {
@@ -4229,6 +4271,8 @@
   }
 
   function subAbasCad(subs) {
+    const wms = cadWms();
+    if (wms) return '<h2 class="secao">WMS · ' + (wms === 'materiais' ? 'Materiais' : 'Endereços') + '</h2>';
     return '<h2 class="secao">Cadastros</h2><div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === UI.cad ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>';
   }
   function ligarSubAbasCad(el) { $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); }); }
@@ -4282,41 +4326,47 @@
   function renderCadLocais(el, subs) {
     const V = UI.locV = UI.locV || { vista: 'enderecos', area: '' };
     const ed = pode('locais');
-    let corpo = '', t;
-    if (V.vista === 'areas') {
+    let corpo = '', t, XA = null;
+    if (['areasArm', 'tiposPos', 'pend'].includes(V.vista)) { XA = htmlArmz(V.vista); corpo = XA.corpo; t = XA.t; }
+    else if (V.vista === 'areas') {
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
       const nEnd = {}; C.locais.forEach(l => { if (l.area) nEnd[l.area] = (nEnd[l.area] || 0) + 1; });
       t = tabela('cadArea', [
-        { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Tipo de depósito', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
-        { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Finalidade', k: r => r.tipo, h: r => esc(r.tipo) },
         { t: 'Estrutura', k: r => r.est.map(e => e.nome).join(' · '), h: r => r.est.length ? esc(r.est.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '<br><span class="nota">ex.: ' + esc(codEnd(r.cod, r.est, r.est.map(() => 1))) + '</span>' : '<span class="nota">local especial (só a área)</span>' },
         { t: 'Endereços', num: 1, k: r => nEnd[r.cod] || 0, h: r => qtd(nEnd[r.cod] || 0) },
         { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.areas, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areas', reg: r }; renderCadastros(); } : null });
-      corpo = ed ? '<div class="painel"><h3>' + (E ? 'Editar área ' + esc(E.cod) : 'Nova área') + '</h3><div class="form-grade">' +
-        '<div class="campo"><label>Código da área <span class="obr">*</span></label><input type="text" id="arCod" maxlength="12" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ALM, EPI, PATIO"></div>' +
+      corpo = ed ? '<div class="painel"><h3>' + (E ? 'Editar tipo de depósito ' + esc(E.cod) : 'Novo tipo de depósito') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label>Código do tipo de depósito <span class="obr">*</span></label><input type="text" id="arCod" maxlength="12" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ALM, EPI, PATIO"></div>' +
         '<div class="campo largo"><label>Descrição</label><input type="text" id="arDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Almoxarifado principal"></div>' +
-        '<div class="campo"><label>Tipo</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Finalidade</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         (E ? '<label class="check"><input type="checkbox" id="arAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
-        '</div><h3 style="margin-top:14px">Estrutura do endereço depois da área</h3><div class="form-grade">' +
+        '</div><h3 style="margin-top:14px">Estrutura do endereço depois do tipo de depósito</h3><div class="form-grade">' +
         [0, 1, 2, 3].map(i => { const e = (E ? E.est : EST_PADRAO)[i] || { nome: '', dig: 3 };
           return '<div class="campo"><label>Parte ' + (i + 1) + '</label><input type="text" data-estnome="' + i + '" value="' + esc(e.nome) + '" placeholder="' + (i ? '(não usar)' : 'Ex.: Corredor') + '" maxlength="20"></div>' +
             '<div class="campo"><label>Dígitos</label><select data-estdig="' + i + '">' + [1, 2, 3, 4].map(d => '<option' + (d === e.dig ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>'; }).join('') +
-        '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só a área (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
+        '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só o tipo de depósito (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
         'Mudar a estrutura não muda os endereços já criados: vale para os novos.</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar área</button></div></div>' : '';
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar tipo de depósito</button></div></div>' : '';
     } else {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const nMat = {}; C.mats.forEach(m => { if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1; });
       const nSaldo = {}, valor = {};
       C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } }));
       const lista = C.locais.filter(l => !V.area || l.area === V.area);
+      const occ = ocupacao();
       t = tabela('cadLoc', [
         { t: 'Endereço', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
-        { t: 'Área', k: r => r.area, h: r => esc(r.area) },
+        { t: 'Tipo de depósito', k: r => r.area, h: r => esc(r.area) },
         { t: 'Posição', k: r => posicaoTxt(r), h: r => esc(posicaoTxt(r) || '—') },
-        { t: 'Tipo', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
+        { t: 'Área de armazenamento', k: r => r.aArm, h: r => r.aArm ? esc(r.aArm) : '<span class="nota">—</span>' },
+        { t: 'Tipo de posição', k: r => r.tipoPos, h: r => r.tipoPos ? esc(r.tipoPos) : '<span class="nota">—</span>' },
+        { t: 'Ocupação (peso · vol.)', k: r => { const x = occ[r.cod]; return x ? Math.max(x.pPeso || 0, x.pVol || 0) : -1; }, h: r => seloOcup(occ[r.cod]) },
+        { t: 'Bloqueio', k: r => (r.blEnt ? 'E' : '') + (r.blSai ? 'S' : ''), h: r => r.blEnt || r.blSai ? '<span class="selo zerado" title="' + esc(r.motBloq) + '">' + [r.blEnt ? 'entrada' : '', r.blSai ? 'saída' : ''].filter(Boolean).join(' e ') + '</span>' : '' },
+        { t: 'Finalidade', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
         { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
@@ -4325,43 +4375,47 @@
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
       ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); } : null, sel: ed ? selCad('cadLoc') : null });
       const areasAt = C.areas.filter(a => a.ativo);
+      const selArmz = (pre, dep) => '<div class="campo"><label for="' + pre + 'AArm">Área de armazenamento</label><select id="' + pre + 'AArm">' + optsAArm(dep, '') + '</select></div>' +
+        '<div class="campo"><label for="' + pre + 'TP">Tipo de posição</label><select id="' + pre + 'TP">' + optsTP('') + '</select></div>';
       const selArea = (id, v) => '<select id="' + id + '"><option value="">Selecione…</option>' + areasAt.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select>';
-      const tipoDa = a => '<div class="campo"><label>Tipo <span class="nota">(vem da área)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
-      corpo = '<div class="linha-acoes"><span class="nota">Filtrar área: <select id="locArea"><option value="">Todas</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
+      const tipoDa = a => '<div class="campo"><label>Finalidade <span class="nota">(vem do tipo de depósito)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
+      corpo = '<div class="linha-acoes"><span class="nota">Filtrar tipo de depósito: <select id="locArea"><option value="">Todos</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
         '<button class="btn" type="button" id="locEtq">Imprimir etiquetas (' + lista.filter(l => l.ativo).length + ')</button></div>';
       if (ed && E) {
         corpo += '<div class="painel"><h3>Editar endereço ' + esc(E.cod) + '</h3><div class="form-grade">' +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E.desc) + '"></div>' +
           tipoDa(areaDe(E.area)) +
           '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
+          blocoArmzEndereco(E, occ) +
           '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e depois inative este.</p>' +
           '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
       } else if (ed) {
         const aN = areaDe(V.novaArea || V.area || ''), estN = aN ? aN.est : [];
         corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
+          '<div class="campo"><label>Tipo de depósito <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
           estN.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' <span class="nota">(' + e.dig + ' díg.)</span></label><input type="text" data-parte="' + i + '" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + '0'.repeat(e.dig - 1) + '1"></div>').join('') +
-          tipoDa(aN) +
+          tipoDa(aN) + selArmz('lcN', aN ? aN.cod : '') +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc"></div>' +
           '<div class="campo"><label>Código</label><input type="text" id="lcPrev" readonly></div>' +
-          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura da área ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : '<b>A área ' + esc(aN.cod) + ' não tem estrutura de endereço</b>: o local será a própria área (local especial). Para criar endereços com partes (ex.: Rua e Box), defina a estrutura em Áreas → editar ' + esc(aN.cod) + '.') : 'Escolha a área: os campos seguem a estrutura dela.') + '</p>' +
+          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura do tipo de depósito ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : '<b>O tipo de depósito ' + esc(aN.cod) + ' não tem estrutura de endereço</b>: o local será o próprio tipo de depósito (local especial). Para criar endereços com partes (ex.: Rua e Box), defina a estrutura em Tipos de depósito → editar ' + esc(aN.cod) + '.') : 'Escolha o tipo de depósito: os campos seguem a estrutura dele.') + '</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>';
         const aG = areaDe(V.gerArea || V.area || ''), estG = aG ? aG.est : [];
         corpo += '<details class="painel" style="margin-top:12px"' + (V.gerAberto ? ' open' : '') + ' id="gDet"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
+          '<div class="campo"><label>Tipo de depósito <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
           estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="1 ou A" data-gde="' + i + '" value="1"></div>' +
             '<div class="campo"><label>até</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + (Math.pow(10, e.dig) - 1) + ' ou Z" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
-          tipoDa(aG) +
+          tipoDa(aG) + selArmz('g', aG ? aG.cod : '') +
           '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
-          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>A área ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Áreas → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
+          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>O tipo de depósito ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Tipos de depósito → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
       }
     }
     el.innerHTML = subAbasCad(subs) +
-      '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Áreas']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Tipos de depósito'], ['areasArm', 'Áreas de armazenamento'], ['tiposPos', 'Tipos de posição'], ['pend', 'Pendências e importação']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
       corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + barraSel(t) + t.html + '</div>';
     ligarBarraSel(el, t); ligarBuscaCad(el);
     ligarSubAbasCad(el);
     ligarTabela($('#tCad'), t);
+    if (XA) XA.ligar(el);
     $$('[data-locv]', el).forEach(b => b.onclick = () => { V.vista = b.dataset.locv; UI.edit = null; renderCadastros(); });
     $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
@@ -4369,14 +4423,14 @@
     if ($('#locEtq')) $('#locEtq').onclick = () => imprimirEtiquetasEnd(C.locais.filter(l => l.ativo && (!V.area || l.area === V.area)));
     const lerEst = () => [0, 1, 2, 3].map(i => ({ nome: $('[data-estnome="' + i + '"]').value.trim(), digitos: num($('[data-estdig="' + i + '"]').value) })).filter(x => x.nome);
     const prevEst = () => { if (!$('#arPrev')) return; const est = lerEst(), a = ($('#arCod').value || 'ÁREA').trim().toUpperCase();
-      $('#arPrev').textContent = est.length ? 'Exemplo: ' + codEnd(a, est.map(x => ({ dig: x.digitos })), est.map(() => 1)) : 'Sem partes: o local é a própria área ' + a + '.'; };
+      $('#arPrev').textContent = est.length ? 'Exemplo: ' + codEnd(a, est.map(x => ({ dig: x.digitos })), est.map(() => 1)) : 'Sem partes: o local é o próprio tipo de depósito ' + a + '.'; };
     $$('[data-estnome],[data-estdig],#arCod', el).forEach(x => { x.oninput = prevEst; x.onchange = prevEst; });
     prevEst();
     if ($('#arSalvar')) $('#arSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
       const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true, estrutura: lerEst() };
-      if (!dados.area) { toast('Informe o código da área.', 'erro'); return; }
-      if (await gravar('salvarArea', dados, e.target, r => 'Área ' + dados.area + ' salva.' + (r.enderecosAtualizados ? ' ' + r.enderecosAtualizados + ' endereço(s) passaram para o tipo ' + dados.tipo + '.' : ''))) { UI.edit = null; renderCadastros(); }
+      if (!dados.area) { toast('Informe o código do tipo de depósito.', 'erro'); return; }
+      if (await gravar('salvarArea', dados, e.target, r => 'Tipo de depósito ' + dados.area + ' salvo.' + (r.enderecosAtualizados ? ' ' + r.enderecosAtualizados + ' endereço(s) passaram para a finalidade ' + dados.tipo + '.' : ''))) { UI.edit = null; renderCadastros(); }
     };
     const aN = $('#lcArea') ? areaDe($('#lcArea').value) : null;
     const prev = () => { if (!$('#lcPrev')) return; const a = areaDe($('#lcArea').value); if (!a) { $('#lcPrev').value = ''; return; }
@@ -4407,7 +4461,7 @@
     prevG();
     if ($('#gGerar')) $('#gGerar').onclick = async e => {
       const a = areaDe($('#gArea').value);
-      if (!a) { toast('Escolha a área.', 'erro'); return; }
+      if (!a) { toast('Escolha o tipo de depósito.', 'erro'); return; }
       const l = listaGer();
       if (typeof l === 'string') { toast(l, 'erro'); return; }
       if (l === null) { toast('No máximo 500 endereços por vez.', 'erro'); return; }
@@ -4415,16 +4469,18 @@
       const ja = l.filter(c => C.mapaLoc[c]), novos = l.filter(c => !C.mapaLoc[c]);
       if (!novos.length) { toast('Todos esses endereços já existem.', 'erro'); return; }
       if (!confirmar('Serão criados ' + novos.length + ' endereços:\n' + novos.join(', ') + (ja.length ? '\n\nJá existem (não mudam): ' + ja.join(', ') : '') + '\n\nConfirma?')) return;
-      const dados = { area: a.cod, faixas: faixas(), descricao: $('#gDesc').value.trim() };
+      const dados = { area: a.cod, faixas: faixas(), descricao: $('#gDesc').value.trim(), areaArm: $('#gAArm').value, tipoPos: $('#gTP').value };
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
       if (r) { V.area = a.cod; V.gerAberto = false; renderCadastros(); }
     };
     if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const a = E ? null : areaDe($('#lcArea').value);
-      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), ativo: $('#lcAtivo').checked }
-        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim() };
-      if (!E && !a) { toast('Escolha a área.', 'erro'); return; }
+      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), ativo: $('#lcAtivo').checked, areaArm: $('#lcAArm').value, tipoPos: $('#lcTP').value,
+          bloqEnt: $('#lcBlE').checked, bloqSai: $('#lcBlS').checked, motivoBloq: $('#lcMot').value.trim() }
+        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim(), areaArm: $('#lcNAArm').value, tipoPos: $('#lcNTP').value };
+      if (!E && !a) { toast('Escolha o tipo de depósito.', 'erro'); return; }
+      if (E && (dados.bloqEnt || dados.bloqSai) && !dados.motivoBloq) { toast('Informe o motivo do bloqueio.', 'erro'); return; }
       if (!E && dados.partes.some(x => !x)) { toast('Preencha ' + a.est.map(x => x.nome).join(', ') + '.', 'erro'); return; }
       if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
     };
@@ -4434,6 +4490,351 @@
       return { cod: l.cod, pos: pos || 'Local especial', area: l.area || '—', tipo: l.tipoLoc || 'Armazenagem', copias: 1 }; }), 'Etiquetas de endereço');
   }
 
+
+  // ------------------------------------------------------------------ ARMAZENAGEM (tipos de posição, áreas de armazenamento, medidas, pendências e configuração)
+  // Medidas gravadas sempre em metros, quilos e m³; na tela, cada campo tem a sua unidade (m, cm, mm / kg, g).
+  const UN_MED = { len: [['m', 1], ['cm', 0.01], ['mm', 0.001]], peso: [['kg', 1], ['g', 0.001]] };
+  const fatorUn = (tipo, u) => (UN_MED[tipo].find(x => x[0] === String(u || '').trim().toLowerCase()) || [])[1];
+  const fmtMed = (v, un) => v > 0 ? Number(v).toLocaleString('pt-BR', { maximumSignificantDigits: 6 }) + (un ? ' ' + un : '') : '—';
+  const fmtDim = x => x && x.alt > 0 ? [x.alt, x.larg, x.prof].map(v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 4 })).join(' × ') + ' m' : '—';
+  function campoMedida(id, rot, valor, tipo, extra) {
+    UI.unMed = UI.unMed || {};
+    const u = UI.unMed[tipo] || UN_MED[tipo][0][0], f = fatorUn(tipo, u);
+    const v = valor > 0 ? +(valor / f).toFixed(6) : '';
+    return '<div class="campo"><label for="' + id + '">' + rot + '</label><div class="campo-med"><input type="number" min="0" step="any" id="' + id + '" value="' + v + '" data-med="' + tipo + '"' + (extra || '') + '>' +
+      '<select data-medun="' + id + '" aria-label="Unidade">' + UN_MED[tipo].map(x => '<option' + (x[0] === u ? ' selected' : '') + '>' + x[0] + '</option>').join('') + '</select></div></div>';
+  }
+  /** valor do campo em m ou kg ('' quando vazio) */
+  function lerMedida(id) {
+    const i = $('#' + id); if (!i || i.value === '') return '';
+    return num(i.value) * fatorUn(i.dataset.med, $('[data-medun="' + id + '"]').value);
+  }
+  /** troca de unidade: vale para todos os campos do mesmo tipo (A, L e P juntos), converte os números mostrados e fica lembrada */
+  function ligarMedidas(aoMudar) {
+    const sels = $$('[data-medun]');
+    sels.forEach(s => { s.dataset.ant = s.value; s.onchange = () => {
+      const tipo = $('#' + s.dataset.medun).dataset.med, nova = s.value;
+      sels.filter(x => $('#' + x.dataset.medun).dataset.med === tipo).forEach(x => {
+        const i = $('#' + x.dataset.medun);
+        if (i.value !== '') i.value = +(num(i.value) * fatorUn(tipo, x.dataset.ant) / fatorUn(tipo, nova)).toFixed(6);
+        x.value = nova; x.dataset.ant = nova;
+      });
+      UI.unMed = UI.unMed || {}; UI.unMed[tipo] = nova;
+      if (aoMudar) aoMudar();
+    }; });
+    if (aoMudar) $$('[data-med]').forEach(i => i.addEventListener('input', aoMudar));
+  }
+  /** volume em m³ das três medidas (ou '') */
+  const volDe = (a, l, p) => a > 0 && l > 0 && p > 0 ? a * l * p : '';
+  /** peso e volume ocupados em cada endereço (saldo × peso e volume unitários) */
+  function ocupacao() {
+    const o = {};
+    C.mats.forEach(m => Object.keys(m.locs).forEach(k => {
+      const q = m.locs[k]; if (!(q > 1e-9)) return;
+      const x = o[k] = o[k] || { peso: 0, vol: 0, sem: 0, itens: 0, naoPassa: [] };
+      x.itens++;
+      if (m.peso > 0) x.peso += q * m.peso;
+      if (m.vol > 0) x.vol += q * m.vol;
+      if (!(m.peso > 0) || !(m.vol > 0)) x.sem++;
+      const l = C.mapaLoc[k], tp = l && C.mapaTP[l.tipoPos];
+      if (tp && m.alt > 0 && !cabeMedidas(m, tp)) x.naoPassa.push(m.cod);
+    }));
+    Object.keys(o).forEach(k => { const l = C.mapaLoc[k], tp = l && C.mapaTP[l.tipoPos]; const x = o[k];
+      x.pPeso = tp && tp.pesoMax > 0 ? x.peso / tp.pesoMax * 100 : null; x.pVol = tp && tp.vol > 0 ? x.vol / tp.vol * 100 : null; });
+    return o;
+  }
+  /** o item passa na posição? compara as medidas em ordem (pode girar o item) */
+  function cabeMedidas(m, tp) {
+    const a = [m.alt, m.larg, m.prof].sort((x, y) => x - y), b = [tp.alt, tp.larg, tp.prof].sort((x, y) => x - y);
+    return a.every((v, i) => v <= b[i] + 1e-9);
+  }
+  const seloPct = p => p == null ? '<span class="nota">—</span>' : '<span class="selo ' + (p > 100 ? 'zerado' : p > 85 ? 'repor' : 'ok') + '">' + qtd(Math.round(p)) + '%</span>';
+  const seloOcup = x => !x ? '<span class="nota">vazio</span>' : x.pPeso == null && x.pVol == null ? '<span class="nota">sem tipo de posição</span>'
+    : '<span class="ocup">' + seloPct(x.pPeso) + seloPct(x.pVol) + '</span>' + (x.sem ? '<br><span class="nota" title="Itens sem peso ou medidas não entram na conta">' + x.sem + ' item(ns) sem medida</span>' : '');
+  /** endereço de armazenagem de verdade (com partes); locais especiais ficam fora das regras */
+  const endArmz = l => l.ativo && l.partes.length > 0 && l.tipoLoc === 'Armazenagem';
+  const optsAArm = (dep, v) => '<option value="">— nenhuma —</option>' + C.areasArm.filter(a => (a.ativo || a.cod === v) && (!dep || a.dep === dep)).map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('');
+  const optsTP = v => '<option value="">— nenhum —</option>' + C.tiposPos.filter(t => t.ativo || t.cod === v).map(t => '<option value="' + esc(t.cod) + '"' + (t.cod === v ? ' selected' : '') + '>' + esc(t.cod + ' · ' + t.desc) + '</option>').join('');
+  const optsDep = v => '<option value="">— nenhum —</option>' + C.areas.filter(a => a.ativo || a.cod === v).map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('');
+  const CTL_SAIDA = [['', '— não definido —'], ['FIFO', 'FIFO · ordem de entrada'], ['FEFO', 'FEFO · ordem de validade'], ['LIFO', 'LIFO · último que entrou']];
+  const optsCtl = v => CTL_SAIDA.map(x => '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + x[1] + '</option>').join('');
+
+  /** bloco Armazenagem do cadastro de material */
+  function blocoArmzMaterial(E) {
+    return '<div class="campo-titulo">Armazenagem <span class="nota">medidas e peso de 1 unidade de estoque (UN, PAR, CX…), como fica guardada</span></div>' +
+      campoMedida('cAlt', 'Altura', E ? E.alt : 0, 'len') + campoMedida('cLarg', 'Largura', E ? E.larg : 0, 'len') + campoMedida('cProf', 'Profundidade', E ? E.prof : 0, 'len') +
+      campoMedida('cPeso', 'Peso unitário', E ? E.peso : 0, 'peso') +
+      '<div class="campo"><label>Volume unitário</label><input type="text" id="cVolPrev" readonly value="' + esc(E && E.vol > 0 ? fmtMed(E.vol, 'm³') : '') + '" placeholder="calculado"></div>' +
+      '<div class="campo"><label for="cDep">Tipo de depósito <span class="nota">(ctrl. entrada)</span></label><select id="cDep">' + optsDep(E ? E.dep : '') + '</select></div>' +
+      '<div class="campo"><label for="cAArm">Área de armazenamento</label><select id="cAArm">' + optsAArm(E ? E.dep : '', E ? E.aArm : '') + '</select></div>' +
+      '<div class="campo"><label for="cCtlS">Controle de saída</label><select id="cCtlS">' + optsCtl(E ? E.ctlSaida : '') + '</select></div>';
+  }
+  function ligarArmzMaterial() {
+    if (!$('#cAlt')) return;
+    const vol = () => { const v = volDe(lerMedida('cAlt'), lerMedida('cLarg'), lerMedida('cProf')); $('#cVolPrev').value = v ? fmtMed(v, 'm³') : ''; };
+    ligarMedidas(vol); vol();
+    $('#cDep').onchange = () => { const v = $('#cAArm').value; $('#cAArm').innerHTML = optsAArm($('#cDep').value, v); };
+    $('#cAArm').onchange = () => { const a = C.mapaAA[$('#cAArm').value]; if (a && $('#cDep').value !== a.dep) { $('#cDep').value = a.dep; $('#cAArm').innerHTML = optsAArm(a.dep, a.cod); } };
+  }
+  /** lê o bloco; devolve texto de erro ou o objeto armaz */
+  function lerArmzMaterial(validade) {
+    const a = { altura: lerMedida('cAlt'), largura: lerMedida('cLarg'), profundidade: lerMedida('cProf'), peso: lerMedida('cPeso'), tipoDeposito: $('#cDep').value, areaArm: $('#cAArm').value, controleSaida: $('#cCtlS').value };
+    const n = [a.altura, a.largura, a.profundidade].filter(v => v !== '' && v > 0).length;
+    if (n && n < 3) return 'Informe as três medidas (altura, largura e profundidade) ou nenhuma.';
+    if (a.controleSaida === 'FEFO' && !validade) return 'FEFO usa a validade: marque "Controla validade / lote" ou escolha FIFO.';
+    return a;
+  }
+
+  /** campos de armazenagem na janela do endereço */
+  function blocoArmzEndereco(E, occ) {
+    const tp = C.mapaTP[E.tipoPos], x = occ[E.cod];
+    return '<div class="campo"><label for="lcAArm">Área de armazenamento</label><select id="lcAArm">' + optsAArm(E.area, E.aArm) + '</select></div>' +
+      '<div class="campo"><label for="lcTP">Tipo de posição</label><select id="lcTP">' + optsTP(E.tipoPos) + '</select></div>' +
+      '<div class="campo-titulo">Capacidade <span class="nota">(vem do tipo de posição)</span></div>' +
+      '<div class="campo"><label>A × L × P</label><input type="text" readonly id="lcDim" value="' + esc(tp ? fmtDim(tp) : '—') + '"></div>' +
+      '<div class="campo"><label>Volume máx. / ocupado</label><input type="text" readonly value="' + esc(tp ? fmtMed(tp.vol, 'm³') + ' / ' + fmtMed(x ? x.vol : 0, 'm³') + (x && x.pVol != null ? ' · ' + Math.round(x.pVol) + '%' : '') : '—') + '"></div>' +
+      '<div class="campo"><label>Peso máx. / ocupado</label><input type="text" readonly value="' + esc(tp ? fmtMed(tp.pesoMax, 'kg') + ' / ' + fmtMed(x ? x.peso : 0, 'kg') + (x && x.pPeso != null ? ' · ' + Math.round(x.pPeso) + '%' : '') : '—') + '"></div>' +
+      '<div class="campo"><label>Itens sem medida</label><input type="text" readonly value="' + (x ? x.sem : 0) + (x && x.naoPassa.length ? ' · não passam: ' + esc(x.naoPassa.join(', ')) : '') + '"></div>' +
+      '<div class="campo-titulo">Bloqueios</div>' +
+      '<label class="check"><input type="checkbox" id="lcBlE"' + (E.blEnt ? ' checked' : '') + '> Bloqueio de entrada</label>' +
+      '<label class="check"><input type="checkbox" id="lcBlS"' + (E.blSai ? ' checked' : '') + '> Bloqueio de saída</label>' +
+      '<div class="campo largo"><label for="lcMot">Motivo do bloqueio</label><input type="text" id="lcMot" value="' + esc(E.motBloq) + '" placeholder="Ex.: estante em manutenção"></div>';
+  }
+
+  /** Tipos de posição, áreas de armazenamento e pendências (WMS → Endereços) */
+  function htmlArmz(vista) {
+    const ed = pode('armazenagem'), occ = ocupacao();
+    let corpo = '', t;
+    const nTP = {}, nAA = {}, mAA = {};
+    C.locais.forEach(l => { if (l.ativo && l.tipoPos) nTP[l.tipoPos] = (nTP[l.tipoPos] || 0) + 1; if (l.ativo && l.aArm) nAA[l.aArm] = (nAA[l.aArm] || 0) + 1; });
+    C.mats.forEach(m => { if (m.ativo && m.aArm) mAA[m.aArm] = (mAA[m.aArm] || 0) + 1; });
+    const aviso = ed ? '' : '<p class="aviso-leitura">Tipos de posição, áreas de armazenamento e estratégia só são alterados com a permissão "Configurar armazenagem".</p>';
+    if (vista === 'tiposPos') {
+      const E = UI.edit && UI.edit.tipo === 'tiposPos' ? UI.edit.reg : null;
+      t = tabela('cadTP', [
+        { t: 'Tipo', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'A × L × P', k: r => r.vol, h: r => esc(fmtDim(r)) },
+        { t: 'Volume', num: 1, k: r => r.vol, h: r => fmtMed(r.vol, 'm³') },
+        { t: 'Peso máx.', num: 1, k: r => r.pesoMax, h: r => fmtMed(r.pesoMax, 'kg') },
+        { t: 'Endereços', num: 1, k: r => nTP[r.cod] || 0, h: r => qtd(nTP[r.cod] || 0) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.tiposPos, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'tiposPos', reg: r }; renderCadastros(); } : null });
+      corpo = aviso + (ed ? '<div class="painel"><h3>' + (E ? 'Editar tipo de posição ' + esc(E.cod) : 'Novo tipo de posição') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label for="tpCod">Código <span class="obr">*</span></label><input type="text" id="tpCod" maxlength="4" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: GA, PR, PP"></div>' +
+        '<div class="campo largo"><label for="tpDesc">Descrição <span class="obr">*</span></label><input type="text" id="tpDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: GAVETA, PRATELEIRA, PORTA-PALETE"></div>' +
+        campoMedida('tpAlt', 'Altura *', E ? E.alt : 0, 'len') + campoMedida('tpLarg', 'Largura *', E ? E.larg : 0, 'len') + campoMedida('tpProf', 'Profundidade *', E ? E.prof : 0, 'len') +
+        campoMedida('tpPeso', 'Peso máximo *', E ? E.pesoMax : 0, 'peso') +
+        '<div class="campo"><label>Volume</label><input type="text" id="tpVol" readonly placeholder="calculado"></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="tpAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
+        '</div><p class="nota">Medidas internas úteis da posição. Todos os endereços desse tipo têm a mesma capacidade; o volume é calculado.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="tpSalvar">Salvar tipo de posição</button></div></div>' : '');
+    } else if (vista === 'areasArm') {
+      const E = UI.edit && UI.edit.tipo === 'areasArm' ? UI.edit.reg : null;
+      t = tabela('cadAA', [
+        { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Tipo de depósito', k: r => r.dep, h: r => esc(r.dep) },
+        { t: 'Endereços', num: 1, k: r => nAA[r.cod] || 0, h: r => qtd(nAA[r.cod] || 0) },
+        { t: 'Materiais', num: 1, k: r => mAA[r.cod] || 0, h: r => qtd(mAA[r.cod] || 0) },
+        { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.areasArm, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areasArm', reg: r }; renderCadastros(); } : null });
+      corpo = aviso + (ed ? '<div class="painel"><h3>' + (E ? 'Editar área de armazenamento ' + esc(E.cod) : 'Nova área de armazenamento') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label for="aaCod">Código <span class="obr">*</span></label><input type="text" id="aaCod" maxlength="6" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ROL, MEC"></div>' +
+        '<div class="campo largo"><label for="aaDesc">Descrição <span class="obr">*</span></label><input type="text" id="aaDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: ROLAMENTOS"></div>' +
+        '<div class="campo"><label for="aaDep">Tipo de depósito <span class="obr">*</span></label><select id="aaDep">' + optsDep(E ? E.dep : '').replace('— nenhum —', 'Selecione…') + '</select></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="aaAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
+        '</div><p class="nota">A área de armazenamento divide o tipo de depósito pelo tipo de material (ex.: AL1 → MEC mecânica, ROL rolamentos). O endereço recebe uma área e o material aponta para a área onde deve ser guardado.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="aaSalvar">Salvar área de armazenamento</button></div></div>' : '');
+    } else {
+      const pend = [];
+      C.mats.filter(m => m.ativo).forEach(m => {
+        const f = [];
+        if (!(m.vol > 0)) f.push('medidas'); if (!(m.peso > 0)) f.push('peso'); if (!m.aArm) f.push('área de armazenamento'); if (!m.ctlSaida) f.push('controle de saída');
+        if (f.length) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Sem ' + f.join(', ') });
+      });
+      C.locais.filter(endArmz).forEach(l => {
+        const f = []; if (!l.tipoPos) f.push('tipo de posição'); if (!l.aArm) f.push('área de armazenamento');
+        if (f.length) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Sem ' + f.join(', ') });
+        const x = occ[l.cod];
+        if (x && ((x.pPeso || 0) > 100 || (x.pVol || 0) > 100)) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Acima da capacidade: peso ' + Math.round(x.pPeso || 0) + '%, volume ' + Math.round(x.pVol || 0) + '%' });
+        if (x && x.naoPassa.length) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Itens maiores que a posição: ' + x.naoPassa.join(', ') });
+      });
+      const nM = C.mats.filter(m => m.ativo).length, nMok = nM - new Set(pend.filter(p => p.tipo === 'Material').map(p => p.cod)).size;
+      const nE = C.locais.filter(endArmz).length, nEok = C.locais.filter(l => endArmz(l) && l.tipoPos && l.aArm).length;
+      t = tabela('cadPend', [
+        { t: 'Cadastro', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'O que falta', k: r => r.falta, h: r => esc(r.falta) }
+      ], pend, { ordem: { c: 0, d: -1 }, limite: 2000, clique: r => {
+        if (r.tipo === 'Material') { irPara('wmsMateriais'); UI.edit = { tipo: 'materiais', reg: C.mapa[r.cod] }; } else { UI.locV.vista = 'enderecos'; UI.edit = { tipo: 'locais', reg: C.mapaLoc[r.cod] }; }
+        renderCadastros(); } });
+      const kp = (r, v) => '<div class="kpi"><div class="rot">' + r + '</div><div class="val">' + v + '</div></div>';
+      corpo = '<div class="kpis">' + kp('Materiais completos', nMok + ' de ' + nM) + kp('Endereços completos', nEok + ' de ' + nE) +
+        kp('Tipos de posição', C.tiposPos.filter(x => x.ativo).length) + kp('Áreas de armazenamento', C.areasArm.filter(x => x.ativo).length) + '</div>' +
+        '<div class="painel"><h3>Planilha de coleta</h3><p class="nota">Baixe a planilha, preencha em campo (medidas e peso de 1 unidade de estoque) e importe aqui. Célula vazia mantém o que já está cadastrado. ' +
+        'As colunas de unidade aceitam m, cm ou mm e kg ou g. Se alguma linha tiver erro, nada é gravado e o sistema mostra o que corrigir.</p>' +
+        '<div class="rodape-form" style="justify-content:flex-start">' +
+        (pode('materiais') ? '<button class="btn" type="button" id="armBaixM">Baixar planilha de materiais</button>' : '') +
+        (pode('locais') ? '<button class="btn" type="button" id="armBaixE">Baixar planilha de endereços</button>' : '') +
+        (pode('materiais') || pode('locais') ? '<button class="btn prim" type="button" id="armImp">Importar planilha</button>' : '') + '</div></div>' +
+        '<p class="nota" style="margin-top:12px">Pendências (clique para abrir o cadastro). Locais especiais (HIGIENIZACAO, SUCATA, TRANSITORIO…) ficam fora.</p>';
+    }
+    return { corpo, t, ligar: el => ligarArmz(vista, el) };
+  }
+  function ligarArmz(vista, el) {
+    if (vista === 'tiposPos' && $('#tpSalvar')) {
+      const vol = () => { const v = volDe(lerMedida('tpAlt'), lerMedida('tpLarg'), lerMedida('tpProf')); $('#tpVol').value = v ? fmtMed(v, 'm³') : ''; };
+      ligarMedidas(vol); vol();
+      $('#tpSalvar').onclick = async e => {
+        const E = UI.edit && UI.edit.tipo === 'tiposPos' ? UI.edit.reg : null;
+        const d = { tipo: $('#tpCod').value.trim().toUpperCase(), descricao: $('#tpDesc').value.trim().toUpperCase(), altura: lerMedida('tpAlt'), largura: lerMedida('tpLarg'), profundidade: lerMedida('tpProf'),
+          pesoMax: lerMedida('tpPeso'), ativo: E ? $('#tpAtivo').checked : true, novo: !E };
+        if (!d.tipo || !d.descricao) { toast('Informe código e descrição.', 'erro'); return; }
+        if (!(d.altura > 0 && d.largura > 0 && d.profundidade > 0 && d.pesoMax > 0)) { toast('Informe altura, largura, profundidade e peso máximo.', 'erro'); return; }
+        if (await gravar('salvarTipoPosicao', d, e.target, 'Tipo de posição ' + d.tipo + ' salvo.')) { UI.edit = null; renderCadastros(); }
+      };
+    }
+    if (vista === 'areasArm' && $('#aaSalvar')) $('#aaSalvar').onclick = async e => {
+      const E = UI.edit && UI.edit.tipo === 'areasArm' ? UI.edit.reg : null;
+      const d = { area: $('#aaCod').value.trim().toUpperCase(), descricao: $('#aaDesc').value.trim().toUpperCase(), tipoDeposito: $('#aaDep').value, ativo: E ? $('#aaAtivo').checked : true, novo: !E };
+      if (!d.area || !d.descricao || !d.tipoDeposito) { toast('Informe código, descrição e tipo de depósito.', 'erro'); return; }
+      if (await gravar('salvarAreaArm', d, e.target, 'Área de armazenamento ' + d.area + ' salva.')) { UI.edit = null; renderCadastros(); }
+    };
+    if ($('#armBaixM')) $('#armBaixM').onclick = () => csv('coleta_materiais', [
+      { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Unidade de estoque', csv: r => r.un },
+      { t: 'Altura', csv: r => r.alt > 0 ? +(r.alt * 100).toFixed(4) : '' }, { t: 'Largura', csv: r => r.larg > 0 ? +(r.larg * 100).toFixed(4) : '' }, { t: 'Profundidade', csv: r => r.prof > 0 ? +(r.prof * 100).toFixed(4) : '' },
+      { t: 'Unidade das medidas (m, cm, mm)', csv: () => 'cm' }, { t: 'Peso', csv: r => r.peso > 0 ? +r.peso.toFixed(6) : '' }, { t: 'Unidade do peso (kg, g)', csv: () => 'kg' },
+      { t: 'Tipo de depósito', csv: r => r.dep }, { t: 'Área de armazenamento', csv: r => r.aArm }, { t: 'Controle de saída (FIFO, FEFO, LIFO)', csv: r => r.ctlSaida },
+      { t: 'Controla validade', csv: r => r.val ? 'Sim' : 'Não' }
+    ], C.mats.filter(m => m.ativo));
+    if ($('#armBaixE')) $('#armBaixE').onclick = () => csv('coleta_enderecos', [
+      { t: 'Endereço', csv: r => r.cod }, { t: 'Tipo de depósito', csv: r => r.area }, { t: 'Descrição', csv: r => r.desc },
+      { t: 'Tipo de posição', csv: r => r.tipoPos }, { t: 'Área de armazenamento', csv: r => r.aArm }
+    ], C.locais.filter(endArmz));
+    if ($('#armImp')) $('#armImp').onclick = abrirImportArmz;
+  }
+  /** lê a planilha de coleta (materiais e/ou endereços), mostra a prévia e grava tudo de uma vez */
+  function abrirImportArmz() {
+    abrirModal('Importar dados de armazenagem', '<p class="nota">Use as planilhas baixadas em Pendências e importação (.csv ou .xlsx). Nada é gravado antes de você conferir.</p>' +
+      '<div class="campo"><label for="iaArq">Arquivo (.xlsx ou .csv)</label><input type="file" id="iaArq" accept=".xlsx,.csv"></div><div id="iaPrev" style="margin-top:14px"></div>');
+    $('#iaArq').onchange = async e => {
+      const f = e.target.files[0], box = $('#iaPrev'); if (!f) return;
+      box.innerHTML = '<p class="nota">Lendo o arquivo…</p>';
+      let planilhas;
+      try { planilhas = /\.csv$/i.test(f.name) ? lerCsv(await f.text()) : await lerXlsx(await f.arrayBuffer()); }
+      catch (err) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc(err.message) + '</p>'; return; }
+      const P = prepararImportArmz(planilhas);
+      if (!P.materiais.length && !P.enderecos.length && !P.erros.length) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">Não encontrei a planilha de materiais (coluna "Código" e "Altura") nem a de endereços (coluna "Endereço" e "Tipo de posição").</p>'; return; }
+      box.innerHTML = (P.erros.length ? '<p class="msg erro" style="box-shadow:none">' + P.erros.length + ' linha(s) com problema. Corrija e escolha o arquivo de novo.</p><ul class="lista-erros">' + P.erros.slice(0, 50).map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'
+        : '<p class="msg ok" style="box-shadow:none">' + P.materiais.length + ' material(is) e ' + P.enderecos.length + ' endereço(s) para atualizar. As regras (tipo de depósito, área e controle de saída) são conferidas ao gravar.</p>') +
+        '<div class="rodape-form"><button class="btn" type="button" id="iaCanc">Cancelar</button><button class="btn prim" type="button" id="iaOk"' + (P.erros.length ? ' disabled' : '') + '>Gravar</button></div>';
+      $('#iaCanc').onclick = fecharModal;
+      $('#iaOk').onclick = async ev => {
+        ev.target.disabled = true; ev.target.textContent = 'Gravando…';
+        const r = await enviar('importarArmazenagem', { materiais: P.materiais, enderecos: P.enderecos });
+        if (r && r.ok) { await recarregar(); fecharModal(); toast(r.materiais + ' material(is) e ' + r.enderecos + ' endereço(s) atualizados.', 'ok'); return; }
+        box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc((r && r.erro) || 'Erro ao gravar.') + '</p>' + (r && r.erros ? '<ul class="lista-erros">' + r.erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+          '<div class="rodape-form"><button class="btn prim" type="button" id="iaFim">OK</button></div>';
+        $('#iaFim').onclick = fecharModal;
+      };
+    };
+  }
+  function prepararImportArmz(planilhas) {
+    const out = { materiais: [], enderecos: [], erros: [] };
+    const vazio = v => v === '' || v == null || String(v).trim() === '';
+    Object.keys(planilhas).forEach(nome => {
+      const ls = planilhas[nome] || [];
+      const h = ls.findIndex(l => l && l.some(c => norm(c) === 'codigo') && l.some(c => norm(c) === 'altura'));
+      const he = ls.findIndex(l => l && l.some(c => norm(c) === 'endereco') && l.some(c => norm(c) === 'tipo de posicao'));
+      if (h >= 0) {
+        const cab = ls[h].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('codigo'), alt: ix('altura'), larg: ix('largura'), prof: ix('profundidade'), unM: ix('unidade das medidas'), peso: ix('peso'), unP: ix('unidade do peso'), dep: ix('tipo de deposito'), aa: ix('area de armazenamento'), ctl: ix('controle de saida') };
+        ls.slice(h + 1).forEach((l, i) => {
+          const linha = h + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod'))) return;
+          const r = { linha, codigo: String(g('cod')).trim().toUpperCase() };
+          const fM = vazio(g('unM')) ? 1 : fatorUn('len', g('unM')), fP = vazio(g('unP')) ? 1 : fatorUn('peso', g('unP'));
+          if (!fM) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): unidade das medidas deve ser m, cm ou mm.'); return; }
+          if (!fP) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): unidade do peso deve ser kg ou g.'); return; }
+          let ruim = '';
+          [['alt', 'altura', fM], ['larg', 'largura', fM], ['prof', 'profundidade', fM], ['peso', 'peso', fP]].forEach(([k, n, fat]) => {
+            const v = g(k); if (vazio(v)) return;
+            const x = num(v); if (!(x >= 0) || isNaN(Number(String(v).replace(',', '.')))) ruim = n; else r[n] = x * fat;
+          });
+          if (ruim) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): ' + ruim + ' não é um número.'); return; }
+          if (!vazio(g('dep'))) r.tipoDeposito = String(g('dep')).trim().toUpperCase();
+          if (!vazio(g('aa'))) r.areaArm = String(g('aa')).trim().toUpperCase();
+          if (!vazio(g('ctl'))) r.controleSaida = String(g('ctl')).trim().toUpperCase();
+          out.materiais.push(r);
+        });
+      }
+      if (he >= 0) {
+        const cab = ls[he].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('endereco'), tp: ix('tipo de posicao'), aa: ix('area de armazenamento') };
+        ls.slice(he + 1).forEach((l, i) => {
+          const g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod'))) return;
+          const r = { linha: he + i + 2, codigo: String(g('cod')).trim().toUpperCase() };
+          if (!vazio(g('tp'))) r.tipoPos = String(g('tp')).trim().toUpperCase();
+          if (!vazio(g('aa'))) r.areaArm = String(g('aa')).trim().toUpperCase();
+          if (r.tipoPos || r.areaArm) out.enderecos.push(r);
+        });
+      }
+    });
+    return out;
+  }
+
+  /** WMS → Estratégia: interruptores (ligam conforme as etapas ficam prontas), níveis da estratégia e desempate */
+  const ARMZ_NIVEIS_TXT = { FIXA: 'Posição fixa do material (local padrão)', AREA_ESTOQUE: 'Mesma área de armazenamento, junto ao estoque do item', AREA_VAZIA: 'Mesma área de armazenamento, posição vazia',
+    DEPOSITO: 'Outra área do mesmo tipo de depósito', QUALQUER: 'Qualquer tipo de depósito com espaço', TRANSITORIO: 'TRANSITORIO (endereçar depois)' };
+  const ARMZ_CHAVES = [
+    ['Armazenagem: checagem de capacidade', 'Desligado', 'Confere peso, volume e medidas (A×L×P) do endereço na entrada e na transferência'],
+    ['Armazenagem: material fora do tipo de depósito ou da área', 'Desligado', 'Confere se o endereço é do tipo de depósito e da área de armazenamento do material'],
+    ['Armazenagem: saldo por lote e validade', 'Não', 'Saldo por material, endereço, lote, validade e data de entrada'],
+    ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
+    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pelos níveis abaixo']
+  ];
+  function lerNiveis() {
+    const v = String(C.cfg['Armazenagem: níveis da estratégia de entrada'] || 'FIXA:Sim|AREA_ESTOQUE:Sim|AREA_VAZIA:Sim|DEPOSITO:Sim|QUALQUER:Não|TRANSITORIO:Sim');
+    const l = v.split('|').map(x => { const p = x.split(':'); return { cod: p[0], on: p[1] === 'Sim' }; }).filter(x => ARMZ_NIVEIS_TXT[x.cod]);
+    Object.keys(ARMZ_NIVEIS_TXT).forEach(k => { if (!l.some(x => x.cod === k)) l.push({ cod: k, on: false }); });
+    return l;
+  }
+  function htmlAdmArmz() {
+    UI.armzNiv = UI.armzNiv || lerNiveis();
+    const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
+    return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
+      ARMZ_CHAVES.map(c => '<tr><td>' + esc(c[0].replace('Armazenagem: c', 'C').replace('Armazenagem: m', 'M').replace('Armazenagem: s', 'S').replace('Armazenagem: e', 'E')) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td><span class="selo">' + esc(C.cfg[c[0]] || c[1]) + '</span></td><td class="nota">chega numa próxima etapa</td></tr>').join('') +
+      '</tbody></table><p class="nota">Nesta etapa ficam prontos os cadastros (tipos de posição, áreas de armazenamento, medidas dos materiais e bloqueios dos endereços). Os controles acima são liberados um a um nas próximas etapas, todos começando desligados.</p></div>' +
+      '<div class="painel" style="margin-top:16px"><h3>Estratégia de entrada</h3><p class="nota">O sistema testa os níveis na ordem e só passa ao seguinte quando não acha endereço com espaço. Sempre dentro do tipo de depósito e da área de armazenamento do material, exceto nos níveis mais genéricos.</p>' +
+      '<table class="tab-simples"><thead><tr><th>#</th><th>Nível</th><th>Ligado</th><th>Ordem</th></tr></thead><tbody>' +
+      UI.armzNiv.map((n, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(ARMZ_NIVEIS_TXT[n.cod]) + '</td><td><select data-nivon="' + i + '"><option' + (n.on ? ' selected' : '') + '>Sim</option><option' + (n.on ? '' : ' selected') + '>Não</option></select></td>' +
+        '<td><button class="btn peq" type="button" data-nivsob="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button> <button class="btn peq" type="button" data-nivdes="' + i + '"' + (i < UI.armzNiv.length - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button></td></tr>').join('') +
+      '</tbody></table><div class="form-grade" style="margin-top:12px;max-width:420px"><div class="campo"><label for="azDes">Desempate no mesmo nível</label><select id="azDes">' + ['Mais cheia', 'Mais vazia', 'Ordem do endereço'].map(x => '<option' + (x === des ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
+      '<span class="nota">Mais cheia: enche um endereço antes de começar outro (aproveita espaço). Mais vazia: espalha. Ordem do endereço: o primeiro da lista.</span></div></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="azDesf">Desfazer</button><button class="btn prim" type="button" id="azSalvar">Salvar estratégia</button></div></div>';
+  }
+  function ligarAdmArmz(el) {
+    $$('[data-nivon]', el).forEach(s => s.onchange = () => { UI.armzNiv[+s.dataset.nivon].on = s.value === 'Sim'; });
+    const troca = (i, j) => { const l = UI.armzNiv; [l[i], l[j]] = [l[j], l[i]]; renderEstrategia(); };
+    $$('[data-nivsob]', el).forEach(b => b.onclick = () => troca(+b.dataset.nivsob, +b.dataset.nivsob - 1));
+    $$('[data-nivdes]', el).forEach(b => b.onclick = () => troca(+b.dataset.nivdes, +b.dataset.nivdes + 1));
+    if ($('#azDesf')) $('#azDesf').onclick = () => { UI.armzNiv = null; renderEstrategia(); };
+    if ($('#azSalvar')) $('#azSalvar').onclick = async e => {
+      if (!UI.armzNiv.some(n => n.on)) { toast('Deixe pelo menos um nível ligado.', 'erro'); return; }
+      const parametros = { 'Armazenagem: níveis da estratégia de entrada': UI.armzNiv.map(n => n.cod + ':' + (n.on ? 'Sim' : 'Não')).join('|'), 'Armazenagem: desempate da estratégia': $('#azDes').value };
+      if (await gravar('salvarConfigArmazenagem', { parametros }, e.target, 'Estratégia salva.')) { UI.armzNiv = null; renderEstrategia(); }
+    };
+  }
+  /** WMS → Estratégia */
+  function renderEstrategia() {
+    const el = $('#aba-wmsEstrategia');
+    el.innerHTML = '<h2 class="secao">WMS · Estratégia de armazenagem</h2>' + htmlAdmArmz();
+    ligarAdmArmz(el);
+    if (!gravaMod('cad_armazenagem')) somenteLeitura(el);
+  }
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
 
@@ -4601,6 +5002,7 @@
     let XT = null;
     if (UI.adm === 'etiquetas') { XT = htmlAdmTamanhos(); corpo = XT.html; t = XT.t; }
 
+
     if (UI.adm === 'importar') {
       corpo = '<div class="painel"><p>Lance de uma vez as fichas preenchidas à mão na planilha <strong>TPC_Solicitacao_Material.xlsx</strong> (aba Lançamentos). ' +
         'Na coluna <em>Tipo</em> use o código do movimento (E01, E02, E03, E04, S01, S02, D01, D02 ou T01). Nada é gravado antes de você conferir a prévia.</p>' +
@@ -4656,6 +5058,7 @@
       if (r) { UI.edit = null; renderAdmin(); }
     };
     if (XT) ligarAdmTamanhos(el, XT);
+
     if (UI.adm === 'perfis') ligarPerfis(el);
     else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
     edicaoEmJanela(el, renderAdmin);
@@ -4792,7 +5195,8 @@
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos,
-    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
+    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
+    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
@@ -4801,7 +5205,8 @@
     requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
     ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
-    cadastros: () => Object.values(CAD_MOD).some(verMod),
+    cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
+    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'),
     fechamento: () => verMod('fechamento') || pode('fechar'),
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };
