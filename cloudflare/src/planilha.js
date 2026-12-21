@@ -21,7 +21,9 @@ const NOVAS_TABELAS = {
   TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por'],
   // armazenagem: tipos de posição (medidas e peso máximo) e áreas de armazenamento (subdivisão do tipo de depósito)
   TiposPosicao: ['Tipo', 'Descrição', 'Altura (m)', 'Largura (m)', 'Profundidade (m)', 'Volume (m³)', 'Peso máximo (kg)', 'Ativo', 'Alterado em', 'Alterado por'],
-  AreasArmazenamento: ['Área', 'Descrição', 'Tipo de depósito', 'Ativo', 'Alterado em', 'Alterado por']
+  AreasArmazenamento: ['Área', 'Descrição', 'Tipo de depósito', 'Ativo', 'Alterado em', 'Alterado por'],
+  EstrategiaMaterial: ['Código', 'Seq.', 'Tipo de depósito', 'Área de armazenamento', 'Área fixa', 'Tipo de posição', 'Tipo fixo',
+    'Nº máx. de endereços', 'Nº máx. fixo', 'Quantidade máxima', 'Limite ao juntar (%)', 'Sempre posição vazia', 'Ignorar na entrada', 'Alterado em', 'Alterado por']
 };
 let novasOk = false;
 export async function esquema(db, recarregar) {

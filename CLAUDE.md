@@ -48,9 +48,13 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - "Área" na tabela `Areas` é o **tipo de depósito** (AL1, EPI…); na tela aparece assim, e o "Tipo" dela aparece como **Finalidade**.
 - `AreasArmazenamento`: subdivisão de um tipo de depósito (ROL, MEC…). `TiposPosicao`: gaveta, prateleira… com A×L×P e peso máximo (iguais para todos os endereços do tipo).
 - `Locais` ganhou área de armazenamento, tipo de posição e bloqueio de entrada/saída (com motivo; o bloqueio já vale nos lançamentos, menos nos ajustes de inventário).
-- `Materiais` ganhou A×L×P, volume, peso (por unidade de estoque), tipo de depósito, área de armazenamento e controle de saída (FIFO/FEFO/LIFO).
+- `Materiais` ganhou A×L×P, volume, peso (por unidade de estoque) e controle de saída (FIFO/FEFO/LIFO).
+- `EstrategiaMaterial`: estratégia de armazenagem por material (como o "Dados do tipo de depósito" do SAP), uma linha por tipo de depósito
+  em sequência: área e tipo de posição (com "fixo"), nº máx. de endereços, quantidade máxima, limite ao juntar (%), sempre posição vazia,
+  ignorar. Sem linha ativa → SEM_ESTRATEGIA; nenhuma linha com espaço → TRANSITORIO (os dois locais especiais são criados por `garantirLocaisArmz_`).
 - Medidas gravadas sempre em m, kg e m³; a tela converte de cm, mm e g. Funções no Code.gs: seção "Armazenagem"; no app.js: seção ARMAZENAGEM.
 - Chaves `Armazenagem: …` em `CONFIG_PADRAO`. Só ligam as que estão em `ARMZ_PRONTO` (próximas etapas: capacidade, área permitida, saldo por lote, saída FIFO/FEFO/LIFO, estratégia de entrada).
+  Tudo isso está só no ambiente de testes (ramo `armazenagem-etapa1`) até o ok final do Rafael.
 - Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
 - Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,

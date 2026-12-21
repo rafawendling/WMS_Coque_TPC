@@ -451,3 +451,11 @@ tr.ck-piorou td { background: #fff6f5; }
 .campo-titulo .nota { font-weight: 400; margin-left: 6px; }
 table.tab-simples th { cursor: default; position: static; }
 .ocup { display: inline-flex; gap: 4px; white-space: nowrap; }
+/* estratégia de armazenagem: lista de linhas à esquerda e formulário à direita */
+.est-box { grid-column: 1 / -1; }
+.est-duas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .est-duas { grid-template-columns: 1fr; } }
+.est-form { border: 1px solid var(--gray-100); padding: 10px 12px; background: var(--white); }
+.est-grade { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.est-box tr.selecionada td { background: var(--wave); }
+.est-box tr.ignorada td { color: var(--gray-500); }

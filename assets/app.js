@@ -333,7 +333,7 @@
       ctl: ['Calibração', 'Inspeção', 'Teste'].includes(m['Controle periódico']) ? m['Controle periódico'] : '', per: num(m['Periodicidade (dias)']),
       quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
       alt: num(m['Altura (m)']), larg: num(m['Largura (m)']), prof: num(m['Profundidade (m)']), vol: num(m['Volume (m³)']), peso: num(m['Peso (kg)']),
-      dep: String(m['Tipo de depósito'] || '').trim().toUpperCase(), aArm: String(m['Área de armazenamento'] || '').trim().toUpperCase(), ctlSaida: String(m['Controle de saída'] || '').trim().toUpperCase(),
+      ctlSaida: String(m['Controle de saída'] || '').trim().toUpperCase(),
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
@@ -483,6 +483,14 @@
     const areasArm = (DB.areasArm || []).map(a => ({ cod: String(a['Área'] || '').trim().toUpperCase(), desc: a['Descrição'] || '', dep: String(a['Tipo de depósito'] || '').trim().toUpperCase(), ativo: sim(a['Ativo']),
       em: a['Alterado em'] || '', por: a['Alterado por'] || '' })).filter(a => a.cod).sort((a, b) => ordTxt(a.cod, b.cod));
     const mapaAA = {}; areasArm.forEach(a => { mapaAA[a.cod] = a; });
+    // estratégia de armazenagem por material (linhas em sequência)
+    const estrat = {};
+    (DB.estrategias || []).map(x => ({ cod: String(x['Código'] || '').trim().toUpperCase(), seq: num(x['Seq.']), tipoDeposito: String(x['Tipo de depósito'] || '').trim().toUpperCase(),
+      areaArm: String(x['Área de armazenamento'] || '').trim().toUpperCase(), areaFixa: sim(x['Área fixa']), tipoPos: String(x['Tipo de posição'] || '').trim().toUpperCase(), tipoFixo: sim(x['Tipo fixo']),
+      nMax: x['Nº máx. de endereços'] === '' || x['Nº máx. de endereços'] == null ? '' : num(x['Nº máx. de endereços']), nMaxFixo: sim(x['Nº máx. fixo']),
+      qtdMax: x['Quantidade máxima'] === '' || x['Quantidade máxima'] == null ? '' : num(x['Quantidade máxima']), limite: x['Limite ao juntar (%)'] === '' || x['Limite ao juntar (%)'] == null ? '' : num(x['Limite ao juntar (%)']),
+      vazia: sim(x['Sempre posição vazia']), ignorar: sim(x['Ignorar na entrada']) }))
+      .sort((a, b) => a.seq - b.seq).forEach(x => { (estrat[x.cod] = estrat[x.cod] || []).push(x); });
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
       ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
@@ -549,7 +557,7 @@
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
       return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
-    C = { tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -3696,12 +3704,13 @@
   function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
   function barraSel(t) {
     const S = t && t.opc.sel; if (!S || !S.set.size) return '';
-    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button><button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
+    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button>' + (S.id === 'cadMat' ? '<button class="btn peq" type="button" id="selEst">Aplicar estratégia</button>' : '') + '<button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
   }
   function ligarBarraSel(el, t) {
     const S = t && t.opc.sel; if (!S) return;
     if ($('#selLimpar', el)) $('#selLimpar', el).onclick = () => { S.set.clear(); renderCadastros(); };
     if ($('#selEditar', el)) $('#selEditar', el).onclick = () => S.id === 'cadLoc' ? editarLoteLocais(S.set) : editarLoteMateriais(S.set);
+    if ($('#selEst', el)) $('#selEst', el).onclick = () => aplicarEstLote(S.set);
     if ($('#selEtq', el)) $('#selEtq', el).onclick = () => {
       if (S.id === 'cadLoc') imprimirEtiquetasEnd(C.locais.filter(l => S.set.has(l.cod)));
       else { const ms = C.mats.filter(m => S.set.has(m.cod)).map(m => C.mapa[m.cod] || m); if (ms.length > 300) { toast('Selecione até 300 itens para gerar etiquetas.', 'erro'); return; } abrirEtiquetasMaterial([].concat.apply([], ms.map(m => linhasEtiqueta(m))), 'Etiquetas · ' + ms.length + ' material(is) selecionado(s)'); }
@@ -3805,8 +3814,7 @@
       simNaoLote('lmVal', 'Validade / lote', comum(lista, m => !!m.val), 'Controla', 'Não controla') +
       simNaoLote('lmAtivo', 'Situação', comum(lista, m => !!m.ativo), 'Ativo', 'Inativo') +
       campoLote('lmObs', 'Observação', 'text', comum(lista, m => m.obs || '')) +
-      selLoteOpc('lmDep', 'Tipo de depósito', comum(lista, m => m.dep), optsDep) +
-      selLoteOpc('lmAArm', 'Área de armazenamento', comum(lista, m => m.aArm), v => optsAArm('', v)) +
+
       selLoteOpc('lmCtlS', 'Controle de saída', comum(lista, m => m.ctlSaida), optsCtl) +
       '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
       '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
@@ -3814,7 +3822,7 @@
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
     $('#lmCanc').onclick = fecharModal;
     $('#lmOk').onclick = async () => {
-      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmDep', 'lmAArm', 'lmCtlS']);
+      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmCtlS']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
       if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
       const montar = it => {
@@ -3823,10 +3831,7 @@
           ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
           observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
         if (d.maximo && d.minimo > d.maximo) return 'mínimo maior que o máximo';
-        if ('lmDep' in m || 'lmAArm' in m || 'lmCtlS' in m) {
-          const aa = 'lmAArm' in m ? m.lmAArm : it.aArm, dep = 'lmDep' in m ? m.lmDep : 'lmAArm' in m ? '' : it.dep;
-          d.armaz = { altura: it.alt || '', largura: it.larg || '', profundidade: it.prof || '', peso: it.peso || '', tipoDeposito: dep, areaArm: aa, controleSaida: 'lmCtlS' in m ? m.lmCtlS : it.ctlSaida };
-        }
+        if ('lmCtlS' in m) d.armaz = { altura: it.alt || '', largura: it.larg || '', profundidade: it.prof || '', peso: it.peso || '', controleSaida: m.lmCtlS };
         return d;
       };
       const dados = lista.map(montar), bt = $('#lmOk'), rotulo = bt.textContent;
@@ -4244,7 +4249,9 @@
       if (sub === 'frentes') { acao = 'salvarFrente'; dados = { frente: $('#frNome').value.trim(), descricao: $('#frDesc').value.trim(), ativo: E ? $('#frAtivo').checked : true, novo: !E }; if (!dados.frente) { toast('Informe o nome da equipe / frente.', 'erro'); return; } msg = 'Equipe / frente salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
       if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked, tipo: $('#fTipo').value, checklistPadrao: $('#fChk').value }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
+      const estS = sub === 'materiais' ? UI.estEd : null; // a recarga redesenha o formulário: guarda as linhas antes
       const r = await gravar(acao, dados, e.target, msg);
+      if (r && estS) await salvarEstMaterial(r.codigo || dados.codigo, estS);
       if (r && sub === 'materiais' && ehFerramenta(dados.familia)) await posSalvarFerr(r.codigo || dados.codigo);
       if (r) { UI.edit = null; UI.chkEd = null; renderCadastros(); }
     };
@@ -4565,20 +4572,104 @@
       campoMedida('cAlt', 'Altura', E ? E.alt : 0, 'len') + campoMedida('cLarg', 'Largura', E ? E.larg : 0, 'len') + campoMedida('cProf', 'Profundidade', E ? E.prof : 0, 'len') +
       campoMedida('cPeso', 'Peso unitário', E ? E.peso : 0, 'peso') +
       '<div class="campo"><label>Volume unitário</label><input type="text" id="cVolPrev" readonly value="' + esc(E && E.vol > 0 ? fmtMed(E.vol, 'm³') : '') + '" placeholder="calculado"></div>' +
-      '<div class="campo"><label for="cDep">Tipo de depósito <span class="nota">(ctrl. entrada)</span></label><select id="cDep">' + optsDep(E ? E.dep : '') + '</select></div>' +
-      '<div class="campo"><label for="cAArm">Área de armazenamento</label><select id="cAArm">' + optsAArm(E ? E.dep : '', E ? E.aArm : '') + '</select></div>' +
-      '<div class="campo"><label for="cCtlS">Controle de saída</label><select id="cCtlS">' + optsCtl(E ? E.ctlSaida : '') + '</select></div>';
+      '<div class="campo"><label for="cCtlS">Controle de saída</label><select id="cCtlS">' + optsCtl(E ? E.ctlSaida : '') + '</select></div>' +
+      '<div class="campo-titulo">Estratégia de armazenagem <span class="nota">onde guardar, em ordem: a 1ª linha que tiver espaço recebe o material. Sem linha ativa, a entrada vai para SEM_ESTRATEGIA.</span></div>' +
+      '<div class="est-box" id="estBox"></div>';
   }
   function ligarArmzMaterial() {
     if (!$('#cAlt')) return;
     const vol = () => { const v = volDe(lerMedida('cAlt'), lerMedida('cLarg'), lerMedida('cProf')); $('#cVolPrev').value = v ? fmtMed(v, 'm³') : ''; };
     ligarMedidas(vol); vol();
-    $('#cDep').onchange = () => { const v = $('#cAArm').value; $('#cAArm').innerHTML = optsAArm($('#cDep').value, v); };
-    $('#cAArm').onchange = () => { const a = C.mapaAA[$('#cAArm').value]; if (a && $('#cDep').value !== a.dep) { $('#cDep').value = a.dep; $('#cAArm').innerHTML = optsAArm(a.dep, a.cod); } };
+    const E = UI.edit && UI.edit.tipo === 'materiais' ? UI.edit.reg : null;
+    const linhas = JSON.parse(JSON.stringify((E && C.estrat[E.cod]) || []));
+    UI.estEd = { linhas, sel: -1, orig: JSON.stringify(linhas), local: () => $('#cLocal') ? $('#cLocal').value : (E ? E.local : '') };
+    desenharEst();
+  }
+  /** linhas da estratégia como o servidor recebe */
+  const estParaEnviar = ls => ls.map(l => ({ tipoDeposito: l.tipoDeposito, areaArm: l.areaArm, areaFixa: !!l.areaFixa, tipoPos: l.tipoPos, tipoFixo: !!l.tipoFixo, nMax: l.nMax, nMaxFixo: !!l.nMaxFixo,
+    qtdMax: l.qtdMax, limite: l.limite, vazia: !!l.vazia, ignorar: !!l.ignorar }));
+  /** grava a estratégia do material depois do cadastro, se mudou */
+  async function salvarEstMaterial(cod, S) {
+    if (!S || JSON.stringify(S.linhas) === S.orig) return;
+    const r = await enviar('salvarEstrategia', { codigos: [cod], linhas: estParaEnviar(S.linhas) });
+    if (!r.ok) { toast('Material salvo, mas a estratégia não: ' + (r.erro || 'erro'), 'erro'); return; }
+    S.orig = JSON.stringify(S.linhas); await recarregar();
+  }
+  const depsEst = () => C.areas.filter(a => a.ativo && !['SEM_ESTRATEGIA', 'TRANSITORIO', 'HIGIENIZACAO', 'SUCATA'].includes(a.cod));
+  /** editor da estratégia (material e edição em lote): lista à esquerda, formulário à direita */
+  function desenharEst() {
+    const box = $('#estBox'), S = UI.estEd; if (!box || !S) return;
+    const L = S.sel >= 0 ? S.linhas[S.sel] : (S.novo || {});
+    const ck = (id, v, rot) => '<label class="check"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '> ' + rot + '</label>';
+    const txt = l => [l.areaArm ? l.areaArm + (l.areaFixa ? ' fixa' : '') : '', l.tipoPos ? l.tipoPos + (l.tipoFixo ? ' fixo' : '') : '', l.nMax ? 'máx. ' + l.nMax + ' end.' + (l.nMaxFixo ? ' fixo' : '') : '',
+      l.qtdMax ? 'até ' + qtd(l.qtdMax) : '', l.limite ? l.limite + '%' : '', l.vazia ? 'pos. vazia' : ''].filter(Boolean).join(' · ');
+    box.innerHTML = '<div class="est-duas"><div><table class="tab-simples"><thead><tr><th>Seq.</th><th>Depósito</th><th>Regras</th><th></th></tr></thead><tbody>' +
+      (S.linhas.length ? S.linhas.map((l, i) => '<tr class="clicavel' + (i === S.sel ? ' selecionada' : '') + (l.ignorar ? ' ignorada' : '') + '" data-esl="' + i + '"><td>' + (i + 1) + '</td><td><strong>' + esc(l.tipoDeposito) + '</strong></td><td>' +
+        esc(txt(l) || 'qualquer endereço do depósito') + (l.ignorar ? ' <span class="selo">ignorada</span>' : '') + '</td><td style="white-space:nowrap"><button class="btn peq" type="button" data-essob="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button> ' +
+        '<button class="btn peq" type="button" data-esdes="' + i + '"' + (i < S.linhas.length - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button> <button class="btn peq" type="button" data-esdel="' + i + '" aria-label="Excluir linha">✕</button></td></tr>').join('')
+        : '<tr><td colspan="4" class="vazio">Sem estratégia: as entradas vão para SEM_ESTRATEGIA.</td></tr>') + '</tbody></table></div>' +
+      '<div class="est-form"><p class="nota" style="margin:0 0 6px">' + (S.sel >= 0 ? 'Editando a linha ' + (S.sel + 1) : 'Nova linha') + '</p><div class="form-grade est-grade">' +
+      '<div class="campo"><label for="esDep">Tipo de depósito <span class="obr">*</span></label><select id="esDep"><option value="">Selecione…</option>' + depsEst().map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === L.tipoDeposito ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label for="esAArm">Área de armazenamento</label><select id="esAArm">' + optsAArm(L.tipoDeposito || '-', L.areaArm || '') + '</select>' + ck('esAFix', L.areaFixa, 'fixa (só essa área)') + '</div>' +
+      '<div class="campo"><label for="esTP">Tipo de posição</label><select id="esTP">' + optsTP(L.tipoPos || '') + '</select>' + ck('esTFix', L.tipoFixo, 'fixo (só esse tipo)') + '</div>' +
+      '<div class="campo"><label for="esNMax">Nº máx. de endereços</label><input type="number" id="esNMax" min="0" step="1" value="' + esc(L.nMax || '') + '" placeholder="sem limite">' + ck('esNFix', L.nMaxFixo, 'fixo (não passa)') + '</div>' +
+      '<div class="campo"><label for="esQMax">Quantidade máxima no depósito</label><input type="number" id="esQMax" min="0" step="any" value="' + esc(L.qtdMax || '') + '" placeholder="sem limite"></div>' +
+      '<div class="campo"><label for="esLim">Limite ao juntar c/ estoque existente (%)</label><input type="number" id="esLim" min="0" max="100" step="1" value="' + esc(L.limite || '') + '" placeholder="100"></div>' +
+      '<div class="campo">' + ck('esVazia', L.vazia, 'Sempre posição vazia') + ck('esIgn', L.ignorar, 'Ignorar na entrada') + '</div>' +
+      '</div><div class="rodape-form" style="justify-content:flex-start"><button class="btn prim" type="button" id="esTransf">← ' + (S.sel >= 0 ? 'Atualizar linha' : 'Transferir') + '</button><button class="btn" type="button" id="esNova">Nova linha</button></div></div></div>';
+    $$('[data-esl]', box).forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; S.sel = +tr.dataset.esl; S.novo = null; desenharEst(); });
+    const mover = (i, j) => { const l = S.linhas; [l[i], l[j]] = [l[j], l[i]]; S.sel = -1; desenharEst(); };
+    $$('[data-essob]', box).forEach(b => b.onclick = () => mover(+b.dataset.essob, +b.dataset.essob - 1));
+    $$('[data-esdes]', box).forEach(b => b.onclick = () => mover(+b.dataset.esdes, +b.dataset.esdes + 1));
+    $$('[data-esdel]', box).forEach(b => b.onclick = () => { S.linhas.splice(+b.dataset.esdel, 1); S.sel = -1; desenharEst(); });
+    $('#esDep').onchange = () => { const v = $('#esAArm').value; $('#esAArm').innerHTML = optsAArm($('#esDep').value || '-', C.mapaAA[v] && C.mapaAA[v].dep === $('#esDep').value ? v : ''); };
+    $('#esNova').onclick = () => { S.sel = -1; S.novo = sugestaoEst(); desenharEst(); };
+    $('#esTransf').onclick = () => {
+      const l = { tipoDeposito: $('#esDep').value, areaArm: $('#esAArm').value, areaFixa: $('#esAFix').checked, tipoPos: $('#esTP').value, tipoFixo: $('#esTFix').checked,
+        nMax: $('#esNMax').value === '' ? '' : num($('#esNMax').value), nMaxFixo: $('#esNFix').checked, qtdMax: $('#esQMax').value === '' ? '' : num($('#esQMax').value),
+        limite: $('#esLim').value === '' ? '' : num($('#esLim').value), vazia: $('#esVazia').checked, ignorar: $('#esIgn').checked };
+      if (!l.tipoDeposito) { toast('Escolha o tipo de depósito da linha.', 'erro'); return; }
+      if (l.areaFixa && !l.areaArm) { toast('Para "área fixa", escolha a área de armazenamento.', 'erro'); return; }
+      if (l.tipoFixo && !l.tipoPos) { toast('Para "tipo fixo", escolha o tipo de posição.', 'erro'); return; }
+      if (l.nMaxFixo && !l.nMax) { toast('Para "nº máx. fixo", informe o número máximo de endereços.', 'erro'); return; }
+      if (l.limite !== '' && !(l.limite >= 0 && l.limite <= 100)) { toast('O limite ao juntar vai de 0 a 100%.', 'erro'); return; }
+      if (S.sel >= 0) S.linhas[S.sel] = l; else S.linhas.push(l);
+      if (S.linhas.length > 20) { S.linhas.pop(); toast('No máximo 20 linhas.', 'erro'); return; }
+      S.sel = -1; S.novo = sugestaoEst(); desenharEst();
+    };
+  }
+  /** nova linha já preenchida com o que está cadastrado no local padrão do material (tipo de depósito, área e tipo de posição) */
+  function sugestaoEst() {
+    const S = UI.estEd, l = C.mapaLoc[(S && S.local && S.local()) || ''];
+    if (!l || !l.partes.length) return {};
+    const usados = new Set((S.linhas || []).map(x => x.tipoDeposito));
+    return usados.has(l.area) ? {} : { tipoDeposito: l.area, areaArm: l.aArm, tipoPos: l.tipoPos };
+  }
+  /** WMS → Materiais: aplicar a mesma estratégia em vários materiais selecionados */
+  function aplicarEstLote(set) {
+    const cods = Array.from(set); if (!cods.length) return;
+    UI.estEd = { linhas: [], sel: -1, orig: '', local: () => '' };
+    abrirModal('Aplicar estratégia em ' + cods.length + ' material(is)', '<p class="nota">' + esc(cods.slice(0, 15).join(', ') + (cods.length > 15 ? ' e mais ' + (cods.length - 15) : '')) + '</p>' +
+      '<div class="form-grade"><div class="campo"><label for="elModo">O que fazer</label><select id="elModo"><option value="substituir">Substituir as linhas de cada material</option><option value="acrescentar">Acrescentar no fim das linhas de cada material</option></select></div>' +
+      '<div class="campo"><label for="elCopia">Copiar as linhas de um material (opcional)</label><select id="elCopia"><option value="">—</option>' +
+      C.mats.filter(m => C.estrat[m.cod]).map(m => '<option value="' + esc(m.cod) + '">' + esc(m.cod + ' · ' + m.desc) + '</option>').join('') + '</select></div></div>' +
+      '<div class="est-box" id="estBox" style="margin-top:12px"></div>' +
+      '<p class="nota">Substituir com a lista vazia apaga a estratégia dos materiais selecionados.</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="elCanc">Cancelar</button><button class="btn prim" type="button" id="elOk">Aplicar em ' + cods.length + ' material(is)</button></div>');
+    desenharEst();
+    $('#elCopia').onchange = e => { UI.estEd.linhas = JSON.parse(JSON.stringify(C.estrat[e.target.value] || [])); UI.estEd.sel = -1; desenharEst(); };
+    $('#elCanc').onclick = fecharModal;
+    $('#elOk').onclick = async e => {
+      const modo = $('#elModo').value, ls = UI.estEd.linhas;
+      if (modo === 'acrescentar' && !ls.length) { toast('Transfira pelo menos uma linha para acrescentar.', 'erro'); return; }
+      if (modo === 'substituir' && !ls.length && !confirmar('A lista está vazia: a estratégia dos ' + cods.length + ' materiais será apagada. Confirma?')) return;
+      const r = await gravar('salvarEstrategia', { codigos: cods, linhas: estParaEnviar(ls), modo }, e.target, r => 'Estratégia aplicada em ' + r.materiais + ' material(is).');
+      if (r) { set.clear(); fecharModal(); renderCadastros(); }
+    };
   }
   /** lê o bloco; devolve texto de erro ou o objeto armaz */
   function lerArmzMaterial(validade) {
-    const a = { altura: lerMedida('cAlt'), largura: lerMedida('cLarg'), profundidade: lerMedida('cProf'), peso: lerMedida('cPeso'), tipoDeposito: $('#cDep').value, areaArm: $('#cAArm').value, controleSaida: $('#cCtlS').value };
+    const a = { altura: lerMedida('cAlt'), largura: lerMedida('cLarg'), profundidade: lerMedida('cProf'), peso: lerMedida('cPeso'), controleSaida: $('#cCtlS').value };
     const n = [a.altura, a.largura, a.profundidade].filter(v => v !== '' && v > 0).length;
     if (n && n < 3) return 'Informe as três medidas (altura, largura e profundidade) ou nenhuma.';
     if (a.controleSaida === 'FEFO' && !validade) return 'FEFO usa a validade: marque "Controla validade / lote" ou escolha FIFO.';
@@ -4607,7 +4698,7 @@
     let corpo = '', t;
     const nTP = {}, nAA = {}, mAA = {};
     C.locais.forEach(l => { if (l.ativo && l.tipoPos) nTP[l.tipoPos] = (nTP[l.tipoPos] || 0) + 1; if (l.ativo && l.aArm) nAA[l.aArm] = (nAA[l.aArm] || 0) + 1; });
-    C.mats.forEach(m => { if (m.ativo && m.aArm) mAA[m.aArm] = (mAA[m.aArm] || 0) + 1; });
+    Object.keys(C.estrat).forEach(c => new Set(C.estrat[c].map(l => l.areaArm).filter(Boolean)).forEach(a => { mAA[a] = (mAA[a] || 0) + 1; }));
     const aviso = ed ? '' : '<p class="aviso-leitura">Tipos de posição, áreas de armazenamento e estratégia só são alterados com a permissão "Configurar armazenagem".</p>';
     if (vista === 'tiposPos') {
       const E = UI.edit && UI.edit.tipo === 'tiposPos' ? UI.edit.reg : null;
@@ -4650,8 +4741,11 @@
       const pend = [];
       C.mats.filter(m => m.ativo).forEach(m => {
         const f = [];
-        if (!(m.vol > 0)) f.push('medidas'); if (!(m.peso > 0)) f.push('peso'); if (!m.aArm) f.push('área de armazenamento'); if (!m.ctlSaida) f.push('controle de saída');
+        const es = C.estrat[m.cod] || [];
+        if (!(m.vol > 0)) f.push('medidas'); if (!(m.peso > 0)) f.push('peso'); if (!es.length) f.push('estratégia'); if (!m.ctlSaida) f.push('controle de saída');
         if (f.length) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Sem ' + f.join(', ') });
+        if (es.length && es.every(l => l.ignorar)) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Todas as linhas da estratégia estão ignoradas' });
+        ['SEM_ESTRATEGIA', 'TRANSITORIO'].forEach(k => { if ((m.locs[k] || 0) > 1e-9) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Saldo de ' + qtd(m.locs[k]) + ' ' + m.un + ' em ' + k + ': endereçar' }); });
       });
       C.locais.filter(endArmz).forEach(l => {
         const f = []; if (!l.tipoPos) f.push('tipo de posição'); if (!l.aArm) f.push('área de armazenamento');
@@ -4673,10 +4767,11 @@
       const kp = (r, v) => '<div class="kpi"><div class="rot">' + r + '</div><div class="val">' + v + '</div></div>';
       corpo = '<div class="kpis">' + kp('Materiais completos', nMok + ' de ' + nM) + kp('Endereços completos', nEok + ' de ' + nE) +
         kp('Tipos de posição', C.tiposPos.filter(x => x.ativo).length) + kp('Áreas de armazenamento', C.areasArm.filter(x => x.ativo).length) + '</div>' +
-        '<div class="painel"><h3>Planilha de coleta</h3><p class="nota">Baixe a planilha, preencha em campo (medidas e peso de 1 unidade de estoque) e importe aqui. Célula vazia mantém o que já está cadastrado. ' +
-        'As colunas de unidade aceitam m, cm ou mm e kg ou g. Se alguma linha tiver erro, nada é gravado e o sistema mostra o que corrigir.</p>' +
+        '<div class="painel"><h3>Planilhas de coleta</h3><p class="nota">Baixe a planilha, preencha e importe aqui. Materiais e endereços: célula vazia mantém o que já está cadastrado; as colunas de unidade aceitam m, cm ou mm e kg ou g. ' +
+        'Estratégia: uma linha por material e tipo de depósito, na ordem da coluna Seq.; o material que aparece com tipo de depósito preenchido tem as linhas trocadas pelas da planilha (linha sem tipo de depósito é ignorada). ' +
+        'Se alguma linha tiver erro, nada é gravado e o sistema mostra o que corrigir.</p>' +
         '<div class="rodape-form" style="justify-content:flex-start">' +
-        (pode('materiais') ? '<button class="btn" type="button" id="armBaixM">Baixar planilha de materiais</button>' : '') +
+        (pode('materiais') ? '<button class="btn" type="button" id="armBaixM">Baixar planilha de materiais</button><button class="btn" type="button" id="armBaixS">Baixar planilha de estratégia</button>' : '') +
         (pode('locais') ? '<button class="btn" type="button" id="armBaixE">Baixar planilha de endereços</button>' : '') +
         (pode('materiais') || pode('locais') ? '<button class="btn prim" type="button" id="armImp">Importar planilha</button>' : '') + '</div></div>' +
         '<p class="nota" style="margin-top:12px">Pendências (clique para abrir o cadastro). Locais especiais (HIGIENIZACAO, SUCATA, TRANSITORIO…) ficam fora.</p>';
@@ -4706,9 +4801,20 @@
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Unidade de estoque', csv: r => r.un },
       { t: 'Altura', csv: r => r.alt > 0 ? +(r.alt * 100).toFixed(4) : '' }, { t: 'Largura', csv: r => r.larg > 0 ? +(r.larg * 100).toFixed(4) : '' }, { t: 'Profundidade', csv: r => r.prof > 0 ? +(r.prof * 100).toFixed(4) : '' },
       { t: 'Unidade das medidas (m, cm, mm)', csv: () => 'cm' }, { t: 'Peso', csv: r => r.peso > 0 ? +r.peso.toFixed(6) : '' }, { t: 'Unidade do peso (kg, g)', csv: () => 'kg' },
-      { t: 'Tipo de depósito', csv: r => r.dep }, { t: 'Área de armazenamento', csv: r => r.aArm }, { t: 'Controle de saída (FIFO, FEFO, LIFO)', csv: r => r.ctlSaida },
-      { t: 'Controla validade', csv: r => r.val ? 'Sim' : 'Não' }
+      { t: 'Controle de saída (FIFO, FEFO, LIFO)', csv: r => r.ctlSaida }, { t: 'Controla validade', csv: r => r.val ? 'Sim' : 'Não' }
     ], C.mats.filter(m => m.ativo));
+    if ($('#armBaixS')) $('#armBaixS').onclick = () => {
+      const sn = v => v ? 'Sim' : 'Não', rows = [];
+      C.mats.filter(m => m.ativo).forEach(m => { const ls = C.estrat[m.cod] || []; if (ls.length) ls.forEach((l, i) => rows.push(Object.assign({ m, seq: i + 1 }, l))); else rows.push({ m, seq: 1 }); });
+      csv('coleta_estrategia', [
+        { t: 'Código', csv: r => r.m.cod }, { t: 'Material', csv: r => r.m.desc }, { t: 'Seq.', csv: r => r.seq }, { t: 'Tipo de depósito', csv: r => r.tipoDeposito || '' },
+        { t: 'Área de armazenamento', csv: r => r.areaArm || '' }, { t: 'Área fixa (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.areaFixa) : '' },
+        { t: 'Tipo de posição', csv: r => r.tipoPos || '' }, { t: 'Tipo fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.tipoFixo) : '' },
+        { t: 'Nº máx. de endereços', csv: r => r.nMax || '' }, { t: 'Nº máx. fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.nMaxFixo) : '' },
+        { t: 'Quantidade máxima', csv: r => r.qtdMax || '' }, { t: 'Limite ao juntar (%)', csv: r => r.limite || '' },
+        { t: 'Sempre posição vazia (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.vazia) : '' }, { t: 'Ignorar na entrada (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.ignorar) : '' }
+      ], rows);
+    };
     if ($('#armBaixE')) $('#armBaixE').onclick = () => csv('coleta_enderecos', [
       { t: 'Endereço', csv: r => r.cod }, { t: 'Tipo de depósito', csv: r => r.area }, { t: 'Descrição', csv: r => r.desc },
       { t: 'Tipo de posição', csv: r => r.tipoPos }, { t: 'Área de armazenamento', csv: r => r.aArm }
@@ -4726,15 +4832,15 @@
       try { planilhas = /\.csv$/i.test(f.name) ? lerCsv(await f.text()) : await lerXlsx(await f.arrayBuffer()); }
       catch (err) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc(err.message) + '</p>'; return; }
       const P = prepararImportArmz(planilhas);
-      if (!P.materiais.length && !P.enderecos.length && !P.erros.length) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">Não encontrei a planilha de materiais (coluna "Código" e "Altura") nem a de endereços (coluna "Endereço" e "Tipo de posição").</p>'; return; }
+      if (!P.materiais.length && !P.enderecos.length && !P.estrategias.length && !P.erros.length) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">Não encontrei linhas para importar. Use as planilhas de materiais, endereços ou estratégia baixadas aqui.</p>'; return; }
       box.innerHTML = (P.erros.length ? '<p class="msg erro" style="box-shadow:none">' + P.erros.length + ' linha(s) com problema. Corrija e escolha o arquivo de novo.</p><ul class="lista-erros">' + P.erros.slice(0, 50).map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'
-        : '<p class="msg ok" style="box-shadow:none">' + P.materiais.length + ' material(is) e ' + P.enderecos.length + ' endereço(s) para atualizar. As regras (tipo de depósito, área e controle de saída) são conferidas ao gravar.</p>') +
+        : '<p class="msg ok" style="box-shadow:none">' + P.materiais.length + ' material(is), ' + P.enderecos.length + ' endereço(s) e ' + new Set(P.estrategias.map(x => x.codigo)).size + ' estratégia(s) (' + P.estrategias.length + ' linha(s)) para atualizar. As regras são conferidas ao gravar.</p>') +
         '<div class="rodape-form"><button class="btn" type="button" id="iaCanc">Cancelar</button><button class="btn prim" type="button" id="iaOk"' + (P.erros.length ? ' disabled' : '') + '>Gravar</button></div>';
       $('#iaCanc').onclick = fecharModal;
       $('#iaOk').onclick = async ev => {
         ev.target.disabled = true; ev.target.textContent = 'Gravando…';
-        const r = await enviar('importarArmazenagem', { materiais: P.materiais, enderecos: P.enderecos });
-        if (r && r.ok) { await recarregar(); fecharModal(); toast(r.materiais + ' material(is) e ' + r.enderecos + ' endereço(s) atualizados.', 'ok'); return; }
+        const r = await enviar('importarArmazenagem', { materiais: P.materiais, enderecos: P.enderecos, estrategias: P.estrategias });
+        if (r && r.ok) { await recarregar(); fecharModal(); toast(r.materiais + ' material(is), ' + r.enderecos + ' endereço(s) e ' + r.estrategias + ' estratégia(s) atualizados.', 'ok'); return; }
         box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc((r && r.erro) || 'Erro ao gravar.') + '</p>' + (r && r.erros ? '<ul class="lista-erros">' + r.erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
           '<div class="rodape-form"><button class="btn prim" type="button" id="iaFim">OK</button></div>';
         $('#iaFim').onclick = fecharModal;
@@ -4742,7 +4848,7 @@
     };
   }
   function prepararImportArmz(planilhas) {
-    const out = { materiais: [], enderecos: [], erros: [] };
+    const out = { materiais: [], enderecos: [], estrategias: [], erros: [] };
     const vazio = v => v === '' || v == null || String(v).trim() === '';
     Object.keys(planilhas).forEach(nome => {
       const ls = planilhas[nome] || [];
@@ -4750,7 +4856,7 @@
       const he = ls.findIndex(l => l && l.some(c => norm(c) === 'endereco') && l.some(c => norm(c) === 'tipo de posicao'));
       if (h >= 0) {
         const cab = ls[h].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
-        const c = { cod: ix('codigo'), alt: ix('altura'), larg: ix('largura'), prof: ix('profundidade'), unM: ix('unidade das medidas'), peso: ix('peso'), unP: ix('unidade do peso'), dep: ix('tipo de deposito'), aa: ix('area de armazenamento'), ctl: ix('controle de saida') };
+        const c = { cod: ix('codigo'), alt: ix('altura'), larg: ix('largura'), prof: ix('profundidade'), unM: ix('unidade das medidas'), peso: ix('peso'), unP: ix('unidade do peso'), ctl: ix('controle de saida') };
         ls.slice(h + 1).forEach((l, i) => {
           const linha = h + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
           if (!l || vazio(g('cod'))) return;
@@ -4764,10 +4870,23 @@
             const x = num(v); if (!(x >= 0) || isNaN(Number(String(v).replace(',', '.')))) ruim = n; else r[n] = x * fat;
           });
           if (ruim) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): ' + ruim + ' não é um número.'); return; }
-          if (!vazio(g('dep'))) r.tipoDeposito = String(g('dep')).trim().toUpperCase();
-          if (!vazio(g('aa'))) r.areaArm = String(g('aa')).trim().toUpperCase();
           if (!vazio(g('ctl'))) r.controleSaida = String(g('ctl')).trim().toUpperCase();
           out.materiais.push(r);
+        });
+      }
+      const hs = ls.findIndex(l => l && l.some(c => norm(c) === 'codigo') && l.some(c => norm(c).startsWith('seq')) && l.some(c => norm(c) === 'tipo de deposito'));
+      if (hs >= 0) {
+        const cab = ls[hs].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('codigo'), seq: ix('seq'), dep: ix('tipo de deposito'), aa: ix('area de armazenamento'), af: ix('area fixa'), tp: ix('tipo de posicao'), tf: ix('tipo fixo'),
+          nm: ix('no max. de enderecos') >= 0 ? ix('no max. de enderecos') : ix('nº max. de enderecos'), nf: ix('no max. fixo') >= 0 ? ix('no max. fixo') : ix('nº max. fixo'), qm: ix('quantidade maxima'), li: ix('limite'), pv: ix('sempre posicao vazia'), ig: ix('ignorar') };
+        const sn = v => /^s/i.test(String(v || '').trim());
+        ls.slice(hs + 1).forEach((l, i) => {
+          const linha = hs + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod')) || vazio(g('dep'))) return;
+          const r = { linha, codigo: String(g('cod')).trim().toUpperCase(), seq: vazio(g('seq')) ? 99 : num(g('seq')), tipoDeposito: String(g('dep')).trim().toUpperCase(),
+            areaArm: String(g('aa') || '').trim().toUpperCase(), areaFixa: sn(g('af')), tipoPos: String(g('tp') || '').trim().toUpperCase(), tipoFixo: sn(g('tf')),
+            nMax: vazio(g('nm')) ? '' : num(g('nm')), nMaxFixo: sn(g('nf')), qtdMax: vazio(g('qm')) ? '' : num(g('qm')), limite: vazio(g('li')) ? '' : num(g('li')), vazia: sn(g('pv')), ignorar: sn(g('ig')) };
+          out.estrategias.push(r);
         });
       }
       if (he >= 0) {
@@ -4786,46 +4905,33 @@
     return out;
   }
 
-  /** WMS → Estratégia: interruptores (ligam conforme as etapas ficam prontas), níveis da estratégia e desempate */
-  const ARMZ_NIVEIS_TXT = { FIXA: 'Posição fixa do material (local padrão)', AREA_ESTOQUE: 'Mesma área de armazenamento, junto ao estoque do item', AREA_VAZIA: 'Mesma área de armazenamento, posição vazia',
-    DEPOSITO: 'Outra área do mesmo tipo de depósito', QUALQUER: 'Qualquer tipo de depósito com espaço', TRANSITORIO: 'TRANSITORIO (endereçar depois)' };
+  /** WMS → Estratégia (geral): controles (ligam conforme as etapas ficam prontas), desempate e regras fixas */
   const ARMZ_CHAVES = [
     ['Armazenagem: checagem de capacidade', 'Desligado', 'Confere peso, volume e medidas (A×L×P) do endereço na entrada e na transferência'],
-    ['Armazenagem: material fora do tipo de depósito ou da área', 'Desligado', 'Confere se o endereço é do tipo de depósito e da área de armazenamento do material'],
+    ['Armazenagem: material fora do tipo de depósito ou da área', 'Desligado', 'Confere se o endereço está na estratégia do material (tipo de depósito, área e tipo de posição fixos)'],
     ['Armazenagem: saldo por lote e validade', 'Não', 'Saldo por material, endereço, lote, validade e data de entrada'],
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
-    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pelos níveis abaixo']
+    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material']
   ];
-  function lerNiveis() {
-    const v = String(C.cfg['Armazenagem: níveis da estratégia de entrada'] || 'FIXA:Sim|AREA_ESTOQUE:Sim|AREA_VAZIA:Sim|DEPOSITO:Sim|QUALQUER:Não|TRANSITORIO:Sim');
-    const l = v.split('|').map(x => { const p = x.split(':'); return { cod: p[0], on: p[1] === 'Sim' }; }).filter(x => ARMZ_NIVEIS_TXT[x.cod]);
-    Object.keys(ARMZ_NIVEIS_TXT).forEach(k => { if (!l.some(x => x.cod === k)) l.push({ cod: k, on: false }); });
-    return l;
-  }
   function htmlAdmArmz() {
-    UI.armzNiv = UI.armzNiv || lerNiveis();
     const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
+    const nSem = C.mats.filter(m => m.ativo && !(C.estrat[m.cod] || []).some(l => !l.ignorar)).length;
     return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
-      ARMZ_CHAVES.map(c => '<tr><td>' + esc(c[0].replace('Armazenagem: c', 'C').replace('Armazenagem: m', 'M').replace('Armazenagem: s', 'S').replace('Armazenagem: e', 'E')) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td><span class="selo">' + esc(C.cfg[c[0]] || c[1]) + '</span></td><td class="nota">chega numa próxima etapa</td></tr>').join('') +
-      '</tbody></table><p class="nota">Nesta etapa ficam prontos os cadastros (tipos de posição, áreas de armazenamento, medidas dos materiais e bloqueios dos endereços). Os controles acima são liberados um a um nas próximas etapas, todos começando desligados.</p></div>' +
-      '<div class="painel" style="margin-top:16px"><h3>Estratégia de entrada</h3><p class="nota">O sistema testa os níveis na ordem e só passa ao seguinte quando não acha endereço com espaço. Sempre dentro do tipo de depósito e da área de armazenamento do material, exceto nos níveis mais genéricos.</p>' +
-      '<table class="tab-simples"><thead><tr><th>#</th><th>Nível</th><th>Ligado</th><th>Ordem</th></tr></thead><tbody>' +
-      UI.armzNiv.map((n, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(ARMZ_NIVEIS_TXT[n.cod]) + '</td><td><select data-nivon="' + i + '"><option' + (n.on ? ' selected' : '') + '>Sim</option><option' + (n.on ? '' : ' selected') + '>Não</option></select></td>' +
-        '<td><button class="btn peq" type="button" data-nivsob="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button> <button class="btn peq" type="button" data-nivdes="' + i + '"' + (i < UI.armzNiv.length - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button></td></tr>').join('') +
-      '</tbody></table><div class="form-grade" style="margin-top:12px;max-width:420px"><div class="campo"><label for="azDes">Desempate no mesmo nível</label><select id="azDes">' + ['Mais cheia', 'Mais vazia', 'Ordem do endereço'].map(x => '<option' + (x === des ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
+      ARMZ_CHAVES.map(c => { const n = c[0].replace('Armazenagem: ', ''); return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td><span class="selo">' + esc(C.cfg[c[0]] || c[1]) + '</span></td><td class="nota">chega numa próxima etapa</td></tr>'; }).join('') +
+      '</tbody></table><p class="nota">Os controles são liberados um a um nas próximas etapas, todos começando desligados.</p></div>' +
+      '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
+      '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +
+      '<li>Com estratégia: testa as linhas na ordem (Seq.). Em cada uma, primeiro o local padrão, depois um endereço que já tem o item (até o limite %), depois um vazio, respeitando área, tipo de posição, nº máx. de endereços, quantidade máxima e capacidade. Sem "fixo", tenta primeiro com a regra e depois sem ela.</li>' +
+      '<li>Nenhuma linha achou espaço: vai para <strong>TRANSITORIO</strong>.</li></ol>' +
+      '<p class="nota">A estratégia de cada material fica em WMS → Materiais → editar (ou "Aplicar estratégia" para vários selecionados, ou a planilha de estratégia em Endereços → Pendências e importação).</p>' +
+      '<div class="form-grade" style="margin-top:12px;max-width:420px"><div class="campo"><label for="azDes">Desempate entre endereços que servem</label><select id="azDes">' + ['Mais cheia', 'Mais vazia', 'Ordem do endereço'].map(x => '<option' + (x === des ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
       '<span class="nota">Mais cheia: enche um endereço antes de começar outro (aproveita espaço). Mais vazia: espalha. Ordem do endereço: o primeiro da lista.</span></div></div>' +
-      '<div class="rodape-form"><button class="btn" type="button" id="azDesf">Desfazer</button><button class="btn prim" type="button" id="azSalvar">Salvar estratégia</button></div></div>';
+      '<div class="rodape-form"><button class="btn prim" type="button" id="azSalvar">Salvar</button></div></div>';
   }
   function ligarAdmArmz(el) {
-    $$('[data-nivon]', el).forEach(s => s.onchange = () => { UI.armzNiv[+s.dataset.nivon].on = s.value === 'Sim'; });
-    const troca = (i, j) => { const l = UI.armzNiv; [l[i], l[j]] = [l[j], l[i]]; renderEstrategia(); };
-    $$('[data-nivsob]', el).forEach(b => b.onclick = () => troca(+b.dataset.nivsob, +b.dataset.nivsob - 1));
-    $$('[data-nivdes]', el).forEach(b => b.onclick = () => troca(+b.dataset.nivdes, +b.dataset.nivdes + 1));
-    if ($('#azDesf')) $('#azDesf').onclick = () => { UI.armzNiv = null; renderEstrategia(); };
     if ($('#azSalvar')) $('#azSalvar').onclick = async e => {
-      if (!UI.armzNiv.some(n => n.on)) { toast('Deixe pelo menos um nível ligado.', 'erro'); return; }
-      const parametros = { 'Armazenagem: níveis da estratégia de entrada': UI.armzNiv.map(n => n.cod + ':' + (n.on ? 'Sim' : 'Não')).join('|'), 'Armazenagem: desempate da estratégia': $('#azDes').value };
-      if (await gravar('salvarConfigArmazenagem', { parametros }, e.target, 'Estratégia salva.')) { UI.armzNiv = null; renderEstrategia(); }
+      const parametros = { 'Armazenagem: desempate da estratégia': $('#azDes').value };
+      if (await gravar('salvarConfigArmazenagem', { parametros }, e.target, 'Configuração salva.')) renderEstrategia();
     };
   }
   /** WMS → Estratégia */
