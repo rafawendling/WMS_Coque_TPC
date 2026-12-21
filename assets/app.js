@@ -3802,12 +3802,12 @@
         { t: 'Validade', k: r => r.val, h: r => r.val ? 'Sim' : 'Não' },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.mats, { ordem: { c: 0, d: 1 }, clique: r => { UI.edit = { tipo: 'materiais', reg: r }; renderCadastros(); }, sel: pode('materiais') ? selCad('cadMat') : null });
-      corpo = '<div class="painel"><h3>' + (E ? 'Editar ' + esc(E.cod) : 'Novo material') + '</h3><div class="form-grade">' +
+      corpo = '<div class="painel"><div class="topo-mat"><h3>' + (E ? 'Editar material' : 'Novo material') + '</h3>' +
+        '<div class="cod-quadro"><span class="rot">Código' + (E ? '' : ' (prévia)') + '</span><strong id="cPrev">' + esc(E ? E.cod : '—') + '</strong>' + (E ? '' : '<span class="nota-prev">Escolha a família</span>') + '</div></div><div class="form-grade form-mat">' +
         '<div class="campo largo"><label>Descrição <span class="obr">*</span></label><input type="text" id="cDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Detergente neutro 5 L"></div>' +
         '<div class="campo"><label>Família <span class="obr">*</span></label><select id="cFam"' + (E ? ' disabled' : '') + '><option value="">Selecione…</option>' + famAtivas.map(f => '<option' + (E && f.nome === E.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span></div>' +
-          '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>' +
-          '<div class="campo"><label>Código <span class="nota">(prévia)</span></label><input type="text" id="cPrev" readonly placeholder="Escolha a família"></div>') +
+          '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, JG, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
         '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         (CFG.nuvem
@@ -3821,9 +3821,9 @@
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Periodicidade (dias)</label><input type="number" id="cPer" min="1" max="3650" step="1" value="' + (E && E.ctl ? E.per : '') + '" placeholder="Ex.: 180"></div>' +
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Checklist digital</label><select id="cChk"><option value="">' + esc('Padrão da família' + (E && (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao ? ' (' + (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao + ')' : '')) + '</option><option' + (E && E.chk === 'Não usa' ? ' selected' : '') + '>Não usa</option>' +
           C.chkModelos.filter(x => x.ativo || (E && E.chk === x.nome)).map(x => '<option' + (E && E.chk === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
-        '<label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
-        (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
-        '<div class="campo largo"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
+        '<div class="campo obs"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
+        '<div class="marcas"><label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
+        (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
         (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
         '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
@@ -3989,17 +3989,18 @@
       };
       // prévia do código: TIPO (prefixo da família) - MODELO (próximo número ou o escolhido) - VARIAÇÃO
       const prevCodigo = () => {
-        const f = C.familias.find(x => x.nome === $('#cFam').value), out = $('#cPrev'), nt = out.parentNode.querySelector('.nota-prev') || out.parentNode.appendChild(Object.assign(document.createElement('span'), { className: 'nota nota-prev' }));
-        out.classList.remove('erro'); nt.textContent = '';
-        if (!f || !f.prefixo) { out.value = ''; return; }
+        const f = C.familias.find(x => x.nome === $('#cFam').value), out = $('#cPrev'), q = out && out.parentNode, nt = q && q.querySelector('.nota-prev');
+        if (!nt) return;
+        q.classList.remove('erro'); nt.textContent = '';
+        if (!f || !f.prefixo) { out.textContent = '—'; nt.textContent = f ? 'Família sem prefixo de código.' : 'Escolha a família'; return; }
         const pre = String(f.prefixo).trim().toUpperCase(), vari = $('#cVar').value.trim().toUpperCase();
         let base = $('#cModelo').value;
         if (!base) { let max = 0; C.mats.forEach(m => { const p = String(m.cod).split('-'); if (p[0] === pre) max = Math.max(max, parseInt(p[1], 10) || 0); }); base = pre + '-' + String(max + 1).padStart(3, '0'); }
         const cod = base + (vari ? '-' + vari : '');
-        out.value = cod;
-        if (vari && (!/^[A-Z0-9]{1,3}$/.test(vari) || /^P\d+$/.test(vari))) { out.classList.add('erro'); nt.textContent = 'Variação inválida: até 3 letras ou números.'; }
-        else if ($('#cModelo').value && !vari) { out.classList.add('erro'); nt.textContent = 'Informe a variação para este modelo.'; }
-        else if (C.mats.some(m => m.cod === cod)) { out.classList.add('erro'); nt.textContent = 'Já existe o código ' + cod + '.'; }
+        out.textContent = cod;
+        if (vari && (!/^[A-Z0-9]{1,3}$/.test(vari) || /^P\d+$/.test(vari))) { q.classList.add('erro'); nt.textContent = 'Variação inválida: até 3 letras ou números.'; }
+        else if ($('#cModelo').value && !vari) { q.classList.add('erro'); nt.textContent = 'Informe a variação para este modelo.'; }
+        else if (C.mats.some(m => m.cod === cod)) { q.classList.add('erro'); nt.textContent = 'Já existe o código ' + cod + '.'; }
         else if (!$('#cModelo').value) nt.textContent = 'Novo modelo · o número é confirmado ao salvar.';
       };
       $('#cFam').addEventListener('change', () => setTimeout(prevCodigo, 0)); $('#cVar').addEventListener('input', prevCodigo); $('#cModelo').addEventListener('change', prevCodigo);
