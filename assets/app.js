@@ -240,7 +240,7 @@
     $('#app').classList.add('oculto');
     $('#carregando').classList.add('oculto');
     $('#usuarioTopo').innerHTML = '';
-    $('#btnAtualizar').classList.add('oculto');
+    $('#btnInicio').classList.add('oculto');
     $('#btnMenu').classList.add('oculto'); $('#btnIrPara').classList.add('oculto'); $('#migalhas').textContent = 'Controle de estoque · Almoxarifado';
     $('#atualizadoEm').textContent = '';
     const el = $('#login');
@@ -5746,6 +5746,7 @@
     seta: '<path d="M9 6l6 6-6 6"/>',
     pino: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
     busca: '<circle cx="11" cy="11" r="6.5"/><path d="M20.5 20.5l-4.8-4.8"/>',
+    atualizar: '<path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5M20 3.5v5h-5"/>',
     relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     sair: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     chave: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>'
@@ -6133,13 +6134,14 @@
     if (!VISIVEL[UI.aba]()) UI.aba = 'inicio';
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
     $('#usuarioTopo').innerHTML = htmlSino() + '<span class="us-wrap"><button type="button" class="us-btn" id="btnUs" aria-haspopup="true"><span class="us-ini">' + esc(String(C.eu.nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase()) + '</span><span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span></button>' +
-      '<div class="us-pop oculto" id="usPop"><button type="button" id="btnSenha">' + svg('chave', 18) + 'Trocar senha</button><button type="button" id="btnSair">' + svg('sair', 18) + 'Sair</button></div></span>';
-    $('#btnAtualizar').classList.remove('oculto');
+      '<div class="us-pop oculto" id="usPop"><button type="button" id="btnAtualizar">' + svg('atualizar', 18) + 'Atualizar dados</button><button type="button" id="btnSenha">' + svg('chave', 18) + 'Trocar senha</button><button type="button" id="btnSair">' + svg('sair', 18) + 'Sair</button></div></span>';
+    $('#btnInicio').classList.remove('oculto');
     $('#btnMenu').classList.remove('oculto'); $('#btnIrPara').classList.remove('oculto');
     ligarSino();
     $('#btnUs').onclick = e => { e.stopPropagation(); $('#usPop').classList.toggle('oculto'); };
     $('#btnSenha').onclick = () => { $('#usPop').classList.add('oculto'); trocarSenha(false); };
     $('#btnSair').onclick = sair;
+    $('#btnAtualizar').onclick = async () => { $('#usPop').classList.add('oculto'); await recarregar(); toast('Dados atualizados.'); };
     desenharMenu(); atualizarMigalhas();
   }
   document.addEventListener('click', e => { const p = $('#usPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.us-wrap')) p.classList.add('oculto'); });
@@ -6163,7 +6165,8 @@
     posNavegar();
   }
   if (location.hash === '#lancar') history.replaceState(null, '', '#entradas');
-  $('#btnAtualizar').onclick = async () => { if (!C) return; const b = $('#btnAtualizar'); b.disabled = true; await recarregar(); toast('Dados atualizados.'); b.disabled = false; };
+  $('#btnInicio').innerHTML = svg('inicio', 22);
+  $('#btnInicio').onclick = () => { fecharMenuSobre(); irPara('inicio'); };
 
   // dicas (tooltip)
   const dica = $('#dica');
