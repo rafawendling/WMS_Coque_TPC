@@ -317,6 +317,19 @@
     return r;
   }
 
+  /** exclusão de cadastro (endereços, depósitos…): pede confirmação, mostra a lista de impedimentos se houver */
+  async function excluirCad(pergunta, acao, dados, botao, msgOk) {
+    if (!confirmar(pergunta)) return null;
+    if (botao) { botao.disabled = true; botao.dataset.t = botao.textContent; botao.textContent = 'Excluindo…'; }
+    const r = await enviar(acao, dados);
+    if (botao) { botao.disabled = false; botao.textContent = botao.dataset.t; }
+    if (!r.ok) {
+      if (r.erros && r.erros.length > 1) abrirModal('Não foi possível excluir', '<p>' + esc(r.erro) + '</p><ul class="nota" style="margin:0 0 10px 18px;line-height:1.7">' + r.erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="rodape-form"><button class="btn prim" type="button" id="exFechar">Fechar</button></div>', 'peq'), $('#exFechar').onclick = fecharModal;
+      else if (!r.sessao) toast((r.erros && r.erros[0]) || r.erro || 'Erro ao excluir.', 'erro');
+      return null;
+    }
+    toast(msgOk); UI.edit = null; await recarregar(); return r;
+  }
   /** janela "Avisos de armazenagem": resolve true para lançar mesmo assim */
   function confirmarAvisosArmz(avisos) {
     return new Promise(ok => {
@@ -358,7 +371,8 @@
     const mapaCC = {}; destinos.forEach(d => { mapaCC[d.cod] = d; mapaCC['n:' + norm(d.nome)] = d; });
     const ccDe = v => mapaCC[String(v || '').trim()] || mapaCC['n:' + norm(v)] || null;
     const mats = (DB.materiais || []).map(m => ({
-      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: String(m['Local'] || '').trim().toUpperCase(),
+      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: '', // local = 1º endereço fixo da estratégia (preenchido abaixo)
+
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
@@ -519,8 +533,10 @@
       areaArm: String(x['Área de armazenamento'] || '').trim().toUpperCase(), areaFixa: sim(x['Área fixa']), tipoPos: String(x['Tipo de posição'] || '').trim().toUpperCase(), tipoFixo: sim(x['Tipo fixo']),
       nMax: x['Nº máx. de endereços'] === '' || x['Nº máx. de endereços'] == null ? '' : num(x['Nº máx. de endereços']), nMaxFixo: sim(x['Nº máx. fixo']),
       qtdMax: x['Quantidade máxima'] === '' || x['Quantidade máxima'] == null ? '' : num(x['Quantidade máxima']), limite: x['Limite ao juntar (%)'] === '' || x['Limite ao juntar (%)'] == null ? '' : num(x['Limite ao juntar (%)']),
-      vazia: sim(x['Sempre posição vazia']), ignorar: sim(x['Ignorar na entrada']) }))
+      vazia: sim(x['Sempre posição vazia']), ignorar: sim(x['Ignorar na entrada']), fixo: String(x['Endereço fixo'] || '').trim().toUpperCase() }))
       .sort((a, b) => a.seq - b.seq).forEach(x => { (estrat[x.cod] = estrat[x.cod] || []).push(x); });
+    // o endereço fixo da estratégia faz o papel do antigo local padrão
+    mats.forEach(m => { m.fixos = (estrat[m.cod] || []).filter(x => x.fixo && !x.ignorar).map(x => x.fixo); m.local = m.fixos[0] || ''; });
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
       ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
@@ -1050,7 +1066,7 @@
     abc: { rot: 'Classe ABC', v: x => (C.abc[(x.m || x).cod] || {}).classe || 'Sem consumo em 12 meses', txt: c => /^[ABC]$/.test(c) ? 'Classe ' + c : c },
     cob: { rot: 'Cobertura', v: x => faixaCob(x.m || x), txt: c => c.slice(2), ordem: 1 }
   };
-  /** materiais ativos que passam nos filtros (tipo de depósito: tem saldo lá ou o local padrão é de lá) */
+  /** materiais ativos que passam nos filtros (tipo de depósito: tem saldo lá ou o endereço fixo é de lá) */
   function biMats() {
     const f = biEstado().f;
     return C.mats.filter(m => m.ativo && (!f.dep || Object.keys(m.locs).some(l => m.locs[l] > 1e-9 && depDe(l) === f.dep) || (!(m.saldo > 0) && depDe(m.local) === f.dep)))
@@ -1756,6 +1772,76 @@
     };
   }
 
+  // ------------------------------------------------------------------ POSIÇÕES HISTÓRICAS
+  /**
+   * WMS → Posições históricas: por onde o material passou (ou o que passou por um endereço), pelas movimentações ativas,
+   * inclusive endereços já excluídos ou inativos. Entrada/saída por endereço: transferência conta como saída da origem e entrada no destino.
+   */
+  function posicoesHistoricas() {
+    const P = {};
+    const add = (cod, loc, q, m) => {
+      if (!loc || loc === '(sem local)') return;
+      const k = cod + '|' + loc, x = P[k] = P[k] || { cod, loc, ent: 0, sai: 0, n: 0, prim: '', ult: '' };
+      if (q > 0) x.ent += q; else x.sai -= q;
+      x.n++; if (!x.prim || m.data < x.prim) x.prim = m.data; if (m.data > x.ult) x.ult = m.data;
+    };
+    C.movs.forEach(m => {
+      if (!m.ativo) return;
+      if (m.tipo === 'Transferência') { if (m.locDest && m.locDest !== m.loc) { add(m.cod, m.loc, -m.q, m); add(m.cod, m.locDest, m.q, m); } return; }
+      if (m.sinal) add(m.cod, m.loc, m.sinal * m.q, m);
+    });
+    return Object.keys(P).map(k => P[k]);
+  }
+  function renderHistPos() {
+    const el = $('#aba-wmsHistorico');
+    const V = UI.hp = UI.hp || { modo: 'mat', mat: '', loc: '' };
+    const todas = posicoesHistoricas();
+    const sitLoc = c => { const l = C.mapaLoc[c]; return !l ? 'Excluído' : l.ativo ? 'Ativo' : 'Inativo'; };
+    const seloLoc = c => { const s = sitLoc(c); return s === 'Ativo' ? 'Ativo' : '<span class="selo ' + (s === 'Excluído' ? 'zerado' : 'baixo') + '">' + s + '</span>'; };
+    const saldoDe = r => { const m = C.mapa[r.cod]; return m ? (m.locs[r.loc] || 0) : 0; };
+    const codsLoc = Array.from(new Set(todas.map(r => r.loc).concat(C.locais.map(l => l.cod)))).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+    const mSel = C.mapa[V.mat] || null;
+    const linhas = V.modo === 'mat' ? (mSel ? todas.filter(r => r.cod === mSel.cod) : []) : (V.loc ? todas.filter(r => r.loc === V.loc) : []);
+    linhas.forEach(r => { r.saldo = saldoDe(r); r.sit = sitLoc(r.loc); const m = C.mapa[r.cod]; r.desc = m ? m.desc : ''; r.un = m ? m.un : ''; r.dep = (C.mapaLoc[r.loc] || {}).area || r.loc.split('-')[0]; });
+    const porMat = V.modo === 'mat';
+    const t = tabela('tHistPos', (porMat ? [
+      { t: 'Endereço', k: r => r.loc, h: r => '<strong>' + esc(r.loc) + '</strong>', csv: r => r.loc },
+      { t: 'Tipo de depósito', k: r => r.dep, h: r => esc(r.dep), csv: r => r.dep },
+      { t: 'Endereço hoje', k: r => r.sit, h: r => seloLoc(r.loc), csv: r => r.sit }
+    ] : [
+      { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>', csv: r => r.cod },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.desc), csv: r => r.desc }
+    ]).concat([
+      { t: 'Primeira mov.', k: r => r.prim, h: r => fmtD(r.prim), csv: r => r.prim },
+      { t: 'Última mov.', k: r => r.ult, h: r => fmtD(r.ult), csv: r => r.ult },
+      { t: 'Movimentações', num: 1, k: r => r.n, h: r => qtd(r.n), csv: r => r.n },
+      { t: 'Entrou', num: 1, k: r => r.ent, h: r => qtd(Math.round(r.ent * 1000) / 1000) + ' ' + esc(r.un), csv: r => r.ent },
+      { t: 'Saiu', num: 1, k: r => r.sai, h: r => qtd(Math.round(r.sai * 1000) / 1000) + ' ' + esc(r.un), csv: r => r.sai },
+      { t: 'Saldo hoje', num: 1, k: r => r.saldo, h: r => r.saldo > 1e-9 ? '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un) : '<span class="nota">0</span>', csv: r => r.saldo }
+    ]), linhas, { ordem: { c: porMat ? 4 : 3, d: -1 }, clique: r => abrirKardex(C.mapa[r.cod]) });
+    const nAtual = linhas.filter(r => r.saldo > 1e-9).length, nFora = new Set(linhas.filter(r => r.sit !== 'Ativo').map(r => r.loc)).size;
+    el.innerHTML = '<h2 class="secao">WMS · Posições históricas</h2>' +
+      '<div class="filtros"><div class="campo"><label for="hpModo">Ver</label><select id="hpModo"><option value="mat"' + (porMat ? ' selected' : '') + '>Por material</option><option value="loc"' + (porMat ? '' : ' selected') + '>Por endereço</option></select></div>' +
+      (porMat ? '<div class="campo largo" style="min-width:min(420px,100%)"><label for="hpMat">Material</label><input type="text" id="hpMat" list="dlMatHp" placeholder="Digite código ou descrição" value="' + esc(mSel ? mSel.cod + ' — ' + mSel.desc : '') + '">' +
+          '<datalist id="dlMatHp">' + C.mats.map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + (m.ativo ? '' : ' · inativo')) + '</option>').join('') + '</datalist></div>'
+        : '<div class="campo largo" style="min-width:min(320px,100%)"><label for="hpLoc">Endereço <span class="nota">(inclui os excluídos)</span></label><input type="text" id="hpLoc" list="dlLocHp" style="text-transform:uppercase" placeholder="Ex.: AL1-A-01" value="' + esc(V.loc) + '">' +
+          '<datalist id="dlLocHp">' + codsLoc.map(c => '<option value="' + esc(c) + '">' + esc(sitLoc(c)) + '</option>').join('') + '</datalist></div>') +
+      (linhas.length ? '<div class="campo"><label>&nbsp;</label><button class="btn" type="button" id="hpCsv">Baixar CSV</button></div>' : '') + '</div>' +
+      (porMat && !mSel || !porMat && !V.loc ? '<p class="nota">' + (porMat ? 'Escolha um material para ver todos os endereços por onde ele passou, inclusive os já excluídos.' : 'Escolha um endereço para ver todos os materiais que passaram por ele.') + '</p>' :
+        '<div class="kpis">' + kpi(porMat ? 'Endereços por onde passou' : 'Materiais que passaram', qtd(linhas.length), porMat ? 'pelas movimentações ativas' : sitLoc(V.loc) === 'Ativo' ? 'endereço ativo' : 'endereço ' + sitLoc(V.loc).toLowerCase(), '') +
+        kpi(porMat ? 'Com saldo hoje' : 'Com saldo hoje aqui', qtd(nAtual), porMat && mSel ? qtd(mSel.saldo) + ' ' + mSel.un + ' no total' : '', '') +
+        (porMat ? kpi('Endereços excluídos ou inativos', qtd(nFora), 'ficam só no histórico', nFora ? 'alerta' : '') : '') + '</div>' +
+        '<div id="tHp">' + t.html + '</div><p class="nota">Clique numa linha para abrir o kardex do material. Transferência conta como saída da origem e entrada no destino; movimentações estornadas e arquivadas não entram.</p>');
+    $('#hpModo').onchange = e => { V.modo = e.target.value; renderHistPos(); };
+    const achaMat = v => { v = String(v || '').trim(); const cod = v.split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] ? cod : (C.mats.find(m => norm(m.desc) === norm(v)) || {}).cod || ''; };
+    if ($('#hpMat')) $('#hpMat').onchange = e => { const c = achaMat(e.target.value); if (c || !e.target.value) { V.mat = c; renderHistPos(); } else toast('Material não encontrado.', 'erro'); };
+    if ($('#hpLoc')) $('#hpLoc').onchange = e => { V.loc = e.target.value.trim().toUpperCase(); renderHistPos(); };
+    if ($('#hpCsv')) $('#hpCsv').onclick = () => csv('posicoes_historicas_' + (porMat ? V.mat : V.loc), colsCsvHp(porMat), t.todas);
+    if ($('#tHp')) ligarTabela($('#tHp'), t);
+    function colsCsvHp(pm) { return (pm ? [{ t: 'Endereço', k: r => r.loc }, { t: 'Tipo de depósito', k: r => r.dep }, { t: 'Endereço hoje', k: r => r.sit }] : [{ t: 'Código', k: r => r.cod }, { t: 'Material', k: r => r.desc }])
+      .concat([{ t: 'Primeira mov.', k: r => r.prim }, { t: 'Última mov.', k: r => r.ult }, { t: 'Movimentações', k: r => r.n }, { t: 'Entrou', k: r => Math.round(r.ent * 1000) / 1000 }, { t: 'Saiu', k: r => Math.round(r.sai * 1000) / 1000 }, { t: 'Saldo hoje', k: r => r.saldo }, { t: 'Unidade', k: r => r.un }]); }
+  }
+
   // ------------------------------------------------------------------ MOVIMENTAÇÕES
   // data e hora do movimento: a data é a do lançamento (pode ser retroativa); a hora é a do registro no sistema
   const horaMov = r => String(r.reg || '').slice(11, 16);
@@ -1967,14 +2053,12 @@
       (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" step="0.01"></div>' +
         '<div class="campo"><label>Lote</label><input type="text" id="iLote"></div>' +
         '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '') +
-      (transf ? '<label class="check" style="min-height:auto"><input type="checkbox" id="iPadrao"> Tornar o destino o local padrão</label>' : '') +
       '<button class="btn" type="button" id="iAdd">Adicionar</button>' +
       '<button class="btn" type="button" id="iLimpa" title="Apaga o que foi digitado nesta linha (os itens já adicionados ficam)">Limpar linha</button>' +
       '</div><div class="info-saldo" id="iInfo"></div>' +
       (transf ? '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Esvaziar um local (transferir tudo o que há nele)</summary>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo"><label>Local de origem</label>' + selLocal('eOrig', '', {}) + '</div>' +
         '<div class="campo"><label>Local de destino</label>' + selLocal('eDest', '', { soAtivos: true }) + '</div>' +
-        '<label class="check" style="min-height:auto"><input type="checkbox" id="ePadrao" checked> Tornar o destino o local padrão dos itens</label>' +
         '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' +
         '<p style="margin-top:10px"><button class="btn" type="button" id="eEnd">Endereçar pendentes (SEM_ESTRATEGIA e TRANSITORIO)</button></p>' : '') +
       '<div id="tItens" style="margin-top:12px"></div>' +
@@ -2067,7 +2151,7 @@
       if (loc && transf && estrLigada() && (!UI.lancSug || UI.lancSug.origem !== loc)) { sugerirDestino(); }
       $('#iInfo').textContent = (transf && $('#iInfo').dataset.sug ? 'Destino pela estratégia: ' + $('#iInfo').dataset.sug + ' · ' : '') + (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
-        (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+        (t === 'Entrada' && m.local ? ' · endereço fixo ' + m.fixos.join(', ') : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
       atualizaLote(m, loc);
     };
     /** saldo por lote: na saída e na transferência, escolhe o lote quando o endereço tem mais de um */
@@ -2108,7 +2192,7 @@
       let n = 0;
       C.mats.forEach(m => {
         const q = Math.round(dispLocal(m.cod, o) * 1000) / 1000;
-        if (q > 1e-9) { L.itens.push({ codigo: m.cod, quantidade: q, local: o, localDestino: d, atualizarPadrao: $('#ePadrao').checked && m.local === o }); n++; }
+        if (q > 1e-9) { L.itens.push({ codigo: m.cod, quantidade: q, local: o, localDestino: d }); n++; }
       });
       toast(n ? n + ' item(ns) de ' + o + ' adicionados. Confira e registre.' : 'O local ' + o + ' não tem saldo.', n ? 'ok' : 'erro');
       renderItensLanc();
@@ -2120,7 +2204,7 @@
   function baixarListaMateriais() {
     csv('lista_materiais', [
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
-      { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Local padrão (entradas)', csv: r => r.local }
+      { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Endereço fixo (estratégia)', csv: r => (r.fixos || []).join(' ') }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
   /** quais materiais cada código aceita */
@@ -2298,7 +2382,6 @@
       it.localDestino = $('#iDest').value;
       if (!it.localDestino) { toast('Escolha o local de destino.', 'erro'); return; }
       if (it.localDestino === loc) { toast('Origem e destino iguais.', 'erro'); return; }
-      it.atualizarPadrao = $('#iPadrao').checked;
     }
     if (['Saída', 'Descarte', 'Empréstimo'].includes(t) && LOC_SISTEMA.includes(loc)) { toast(loc + ' é um local de sistema: transfira o saldo para um endereço antes de dar saída (WMS → Transferência → Endereçar pendentes).', 'erro'); return; }
     // sugestão de saída mantida (endereço e lote sugeridos): divide a quantidade pelos endereços e lotes do plano
@@ -2341,7 +2424,6 @@
     if ($('#iLoteWrap')) { $('#iLoteWrap').classList.add('oculto'); $('#iLoteBox').innerHTML = ''; }
     if ($('#iDevLoteWrap')) { $('#iDevLoteWrap').classList.add('oculto'); $('#iDevValWrap').classList.add('oculto'); $('#iLoteD').value = ''; $('#iValD').value = ''; UI.devLote = null; }
     if (!depoisDeAdicionar && $('#iDest')) { $('#iDest').value = ''; $('#iDest').dispatchEvent(new Event('change', { bubbles: true })); }
-    if (!depoisDeAdicionar && $('#iPadrao')) $('#iPadrao').checked = false;
     $('#iMat').focus();
   }
 
@@ -4091,7 +4173,7 @@
       if (!it.loc) {
         if (SIN[g.tipo] > 0) it.loc = it.mat.local;
         else { const com = Object.keys(sl).filter(k => sl[k] > 1e-9); it.loc = com.length === 1 ? com[0] : ((sl[it.mat.local] || 0) > 1e-9 ? it.mat.local : ''); }
-        if (!it.loc) { it.erros.push('informe o local (o material está em mais de um local ou sem local padrão)'); return; }
+        if (!it.loc) { it.erros.push('informe o local (o material está em mais de um local ou não tem endereço fixo na estratégia)'); return; }
       }
       const disp = sl[it.loc] || 0;
       if ((SIN[g.tipo] < 0 || transf) && it.q > disp + 1e-9) it.erros.push('saldo insuficiente em ' + it.loc + ' (' + qtd(Math.max(disp, 0)) + ' ' + it.mat.un + ')');
@@ -4144,10 +4226,10 @@
   }
 
   // ------------------------------------------------------------------ INVENTÁRIO
-  // sugestão de endereço para guardar: local padrão → onde já tem saldo → endereço vazio da mesma área
+  // sugestão de endereço para guardar (estratégia desligada): endereço fixo → onde já tem saldo → endereço vazio da mesma área
   function sugerirEndereco(m) {
     const at = c => C.mapaLoc[c] && C.mapaLoc[c].ativo && C.mapaLoc[c].tipoLoc === 'Armazenagem';
-    if (m.local && at(m.local)) return { cod: m.local, motivo: 'local padrão do material' };
+    if (m.local && at(m.local)) return { cod: m.local, motivo: 'endereço fixo da estratégia' };
     const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9 && at(k)).sort((a, b) => m.locs[b] - m.locs[a]);
     if (com.length) return { cod: com[0], motivo: 'já tem saldo deste material' };
     const ocup = {}; C.mats.forEach(x => Object.keys(x.locs).forEach(k => { if (x.locs[k] > 1e-9) ocup[k] = true; }));
@@ -4330,7 +4412,7 @@
           const todos = comSaldo.concat(I.locsX.filter(l => !comSaldo.includes(l)));
           const marcados = todos.filter(l => !I.locsOff[l]);
           tabelaLoc = '<table class="comp-ed" style="margin-top:8px"><thead><tr><th style="width:34px"></th><th>Endereço</th><th class="num">Saldo no sistema</th><th></th></tr></thead><tbody>' +
-            (todos.length ? todos.map(l => '<tr><td><input type="checkbox" data-vil="' + esc(l) + '"' + (I.locsOff[l] ? '' : ' checked') + '></td><td><strong>' + esc(l) + '</strong>' + (l === m.local ? ' <span class="nota">(local padrão)</span>' : '') + '</td><td class="num">' + qtd(m.locs[l] || 0) + ' ' + esc(m.un) + '</td><td>' +
+            (todos.length ? todos.map(l => '<tr><td><input type="checkbox" data-vil="' + esc(l) + '"' + (I.locsOff[l] ? '' : ' checked') + '></td><td><strong>' + esc(l) + '</strong>' + (m.fixos.includes(l) ? ' <span class="nota">(endereço fixo)</span>' : '') + '</td><td class="num">' + qtd(m.locs[l] || 0) + ' ' + esc(m.un) + '</td><td>' +
               (comSaldo.includes(l) ? '' : '<button class="btn peq" type="button" data-vilx="' + esc(l) + '">Tirar</button>') + '</td></tr>').join('') : '<tr><td colspan="4" class="nota">Sem saldo em nenhum endereço.</td></tr>') + '</tbody></table>' +
             '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:8px"><span style="min-width:260px">' + selLocal('vLocAdd', m.local && !todos.includes(m.local) ? m.local : '', { soAtivos: true, todos: 'Escolha o endereço…' }) + '</span><button class="btn peq" type="button" id="vLocAddB">Adicionar endereço</button></div>' +
             '<p class="nota">' + (marcados.length ? 'Serão contados <strong>' + marcados.length + '</strong> endereço(s). O que for encontrado num endereço sem saldo entra como sobra (A01); o que não for encontrado num endereço com saldo sai como falta (A02).'
@@ -4570,13 +4652,18 @@
   function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
   function barraSel(t) {
     const S = t && t.opc.sel; if (!S || !S.set.size) return '';
-    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button>' + (S.id === 'cadMat' ? '<button class="btn peq" type="button" id="selEst">Aplicar estratégia</button>' : '') + '<button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
+    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button>' + (S.id === 'cadMat' ? '<button class="btn peq" type="button" id="selEst">Aplicar estratégia</button>' : '') + (S.id === 'cadLoc' ? '<button class="btn perigo peq" type="button" id="selExcl">Excluir selecionados (' + S.set.size + ')</button>' : '') + '<button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
   }
   function ligarBarraSel(el, t) {
     const S = t && t.opc.sel; if (!S) return;
     if ($('#selLimpar', el)) $('#selLimpar', el).onclick = () => { S.set.clear(); renderCadastros(); };
     if ($('#selEditar', el)) $('#selEditar', el).onclick = () => S.id === 'cadLoc' ? editarLoteLocais(S.set) : editarLoteMateriais(S.set);
     if ($('#selEst', el)) $('#selEst', el).onclick = () => aplicarEstLote(S.set);
+    if ($('#selExcl', el)) $('#selExcl', el).onclick = async e => {
+      const cods = [...S.set];
+      if (await excluirCad('Excluir ' + cods.length + ' endereço(s)? Eles saem do cadastro de vez; o código continua só no histórico das movimentações.\n\n' + cods.slice(0, 30).join(', ') + (cods.length > 30 ? '…' : ''),
+        'excluirLocais', { codigos: cods }, e.target, r => r.excluidos + ' endereço(s) excluído(s).')) S.set.clear();
+    };
     if ($('#selEtq', el)) $('#selEtq', el).onclick = () => {
       if (S.id === 'cadLoc') imprimirEtiquetasEnd(C.locais.filter(l => S.set.has(l.cod)));
       else { const ms = C.mats.filter(m => S.set.has(m.cod)).map(m => C.mapa[m.cod] || m); if (ms.length > 300) { toast('Selecione até 300 itens para gerar etiquetas.', 'erro'); return; } abrirEtiquetasMaterial([].concat.apply([], ms.map(m => linhasEtiqueta(m))), 'Etiquetas · ' + ms.length + ' material(is) selecionado(s)'); }
@@ -4671,11 +4758,9 @@
   function editarLoteMateriais(set) {
     const lista = C.mats.filter(m => set.has(m.cod));
     if (!lista.length) { set.clear(); renderCadastros(); return; }
-    const locC = comum(lista, m => m.local || '');
     abrirModal('Editar ' + lista.length + ' material(is)', '<p class="nota">' + esc(lista.slice(0, 12).map(m => m.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
       '<div class="form-grade">' +
       campoLote('lmUn', 'Unidade', 'text', comum(lista, m => m.un), ' list="dlUnL" style="text-transform:uppercase"') +
-      '<div class="campo"><label>Local padrão</label>' + selLocal('lmLocal', locC || '', { soAtivos: true, todos: locC === undefined ? 'Vários · manter como está' : '— nenhum —' }).replace('<select id="lmLocal"', '<select id="lmLocal" data-orig="' + esc(locC || '') + '"') + '</div>' +
       campoLote('lmMin', 'Estoque mínimo', 'number', comum(lista, m => m.min), ' min="0" step="any"') +
       campoLote('lmMax', 'Estoque máximo', 'number', comum(lista, m => m.max), ' min="0" step="any"') +
       campoLote('lmPrazo', 'Prazo de reposição (dias)', 'number', comum(lista, m => m.prazoProprio == null ? '' : m.prazoProprio), ' min="0" step="1"') +
@@ -4686,15 +4771,15 @@
       selLoteOpc('lmCtlS', 'Controle de saída', comum(lista, m => m.ctlSaida), optsCtl) +
       '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
       '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
-      (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
+      ' Onde guardar fica na estratégia de armazenagem (endereço fixo).</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
     $('#lmCanc').onclick = fecharModal;
     $('#lmOk').onclick = async () => {
-      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmCtlS']);
+      const m = mudados(['lmUn', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmCtlS']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
       if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
       const montar = it => {
-        const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un, local: 'lmLocal' in m ? m.lmLocal : (it.local || ''),
+        const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un,
           minimo: 'lmMin' in m ? num(m.lmMin) : it.min, maximo: 'lmMax' in m ? num(m.lmMax) : it.max, ca: it.caPadrao || '', prazo: 'lmPrazo' in m ? m.lmPrazo : (it.prazoProprio == null ? '' : it.prazoProprio),
           ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
           observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
@@ -4748,7 +4833,7 @@
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
         { t: 'UN', k: r => r.un, h: r => esc(r.un) },
-        { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
+        { t: 'Endereço fixo', k: r => r.local, h: r => r.fixos.length ? esc(r.fixos.join(', ')) : '<span class="nota">—</span>' },
         { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
         { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
         { t: 'Último custo', num: 1, k: r => r.uc, h: r => r.uc > 0 ? brl(r.uc) : '<span class="nota">—</span>' },
@@ -4763,7 +4848,6 @@
         (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span><div id="cModAviso" class="aviso-leitura oculto"></div></div>' +
           '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, JG, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
-        '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         (CFG.nuvem
           ? '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><div class="campo-ca"><input type="text" id="cCA" inputmode="numeric" value="' + esc(E ? E.caPadrao : '') + '" placeholder="Nº do CA"><button class="btn" type="button" id="cCAok">Consultar</button></div><span class="nota">Confere com a base oficial do CAEPI</span></div>'
           : '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>') +
@@ -4780,7 +4864,7 @@
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
         blocoArmzMaterial(E) +
         (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
-        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
+        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. Onde o material fica (endereço fixo) é definido na seção Estratégia de armazenagem. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
     if (sub === 'cas') {
@@ -4820,7 +4904,7 @@
     if (sub === 'locais') {
       const nMat = {}, nSaldo = {}, valor = {};
       C.mats.forEach(m => {
-        if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1;
+        if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; });
         Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } });
       });
       t = tabela('cadLoc', [
@@ -4828,7 +4912,7 @@
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Área', k: r => r.area, h: r => esc(r.area) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
-        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Endereço fixo de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
         { t: 'Valor no local', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
@@ -5061,7 +5145,7 @@
       let acao, dados, msg;
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
-        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
+        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(),
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim(),
           modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (ehFerramenta(dados.familia)) {
@@ -5226,10 +5310,10 @@
             '<div class="campo"><label>Dígitos</label><select data-estdig="' + i + '">' + [1, 2, 3, 4].map(d => '<option' + (d === e.dig ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>'; }).join('') +
         '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só o tipo de depósito (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
         'Mudar a estrutura não muda os endereços já criados: vale para os novos.</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar tipo de depósito</button></div></div>' : '';
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' + (nEnd[E.cod] ? '' : '<button class="btn perigo" type="button" id="arExcluir">Excluir tipo de depósito</button>') : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar tipo de depósito</button></div></div>' : '';
     } else {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
-      const nMat = {}; C.mats.forEach(m => { if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1; });
+      const nMat = {}; C.mats.forEach(m => { if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; }); });
       const nSaldo = {}, valor = {};
       C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } }));
       const lista = C.locais.filter(l => !V.area || l.area === V.area);
@@ -5245,7 +5329,7 @@
         { t: 'Finalidade', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
-        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Endereço fixo de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
         { t: 'Valor', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
@@ -5263,8 +5347,9 @@
           tipoDa(areaDe(E.area)) +
           '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
           blocoArmzEndereco(E, occ) +
-          '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e depois inative este.</p>' +
-          '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
+          '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (WMS → Transferência → Esvaziar um local) e depois exclua ou inative este. ' +
+          'Excluir tira o endereço do cadastro de vez (o código fica só no histórico); só vale para endereço sem saldo, sem inventário em andamento, sem patrimônio guardado e que não seja endereço fixo de material.</p>' +
+          '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="lcExcluir">Excluir endereço</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
       } else if (ed) {
         const aN = areaDe(V.novaArea || V.area || ''), estN = aN ? aN.est : [];
         corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
@@ -5348,6 +5433,10 @@
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
       if (r) { V.area = a.cod; V.gerAberto = false; renderCadastros(); }
     };
+    if ($('#lcExcluir')) $('#lcExcluir').onclick = e => { const c = UI.edit.reg.cod;
+      excluirCad('Excluir o endereço ' + c + '? Ele sai do cadastro de vez; o código continua só no histórico das movimentações.', 'excluirLocais', { codigos: [c] }, e.target, 'Endereço ' + c + ' excluído.'); };
+    if ($('#arExcluir')) $('#arExcluir').onclick = e => { const c = UI.edit.reg.cod;
+      excluirCad('Excluir o tipo de depósito ' + c + '?', 'excluirArea', { area: c }, e.target, 'Tipo de depósito ' + c + ' excluído.'); };
     if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const a = E ? null : areaDe($('#lcArea').value);
@@ -5381,7 +5470,8 @@
   }
   /**
    * Plano de endereços para guardar q unidades de m: [{ local, q, motivo }].
-   * Linhas da estratégia em ordem; em cada linha: local padrão → endereço que já tem o item (até o limite %) → endereço vazio.
+   * Linhas da estratégia em ordem. Linha com endereço fixo: só ele; o que não couber vai para o TRANSITORIO (ou para a próxima linha, se ela
+   * também tiver endereço fixo). Linha sem endereço fixo: endereço que já tem o item (até o limite %) → endereço vazio.
    * Duas passadas por linha: primeiro com todas as regras, depois só com as "fixas". Sem estratégia → SEM_ESTRATEGIA; sobra → TRANSITORIO.
    * opc: { excluir: local de origem (transferência), pend: pendenteLanc(), ctx: estado compartilhado entre vários itens }
    */
@@ -5420,7 +5510,19 @@
       o.peso += qq * (m.peso || 0); o.vol += qq * (m.vol || 0); o.itens = (o.itens || 0) + 1;
       ctx.sal[m.cod + '|' + l.cod] = salDe(l.cod) + qq; resta -= qq;
     };
+    let parar = false;
     ls.forEach((ln, i) => {
+      if (parar || resta <= 1e-9) return;
+      if (ln.fixo) {
+        const l = C.mapaLoc[ln.fixo];
+        if (l && l.ativo && !l.blEnt && l.cod !== opc.excluir) {
+          const tem = salDe(l.cod) > 1e-9;
+          const naLinha = ln.qtdMax ? Math.max(ln.qtdMax - salDe(l.cod), 0) : Infinity;
+          guarda(l, Math.min(resta, cabe(l, tem ? ln.limite : 100), naLinha), 'linha ' + (i + 1) + ' · endereço fixo');
+        }
+        if (resta > 1e-9 && !(ls[i + 1] && ls[i + 1].fixo)) parar = true;
+        return;
+      }
       [true, false].forEach(estrito => {
         if (resta <= 1e-9) return;
         const cand = C.locais.filter(l => endArmz(l) && !l.blEnt && l.cod !== opc.excluir && l.area === ln.tipoDeposito &&
@@ -5435,13 +5537,11 @@
           if (!tem && !podeNovo()) return;
           guarda(l, Math.min(resta, cabe(l, tem ? lim : 100), qMaxResta()), rot + ' · ' + motivo);
         });
-        const padrao = cand.filter(l => l.cod === m.local);
-        tenta(padrao, 'local padrão', ln.limite);
-        if (!ln.vazia) tenta(cand.filter(l => l.cod !== m.local && salDe(l.cod) > 1e-9), 'já tem o item', ln.limite);
-        tenta(cand.filter(l => l.cod !== m.local && !((ctx.occ[l.cod] || {}).itens > 0) && salDe(l.cod) <= 1e-9), 'posição vazia', 100);
+        if (!ln.vazia) tenta(cand.filter(l => salDe(l.cod) > 1e-9), 'já tem o item', ln.limite);
+        tenta(cand.filter(l => !((ctx.occ[l.cod] || {}).itens > 0) && salDe(l.cod) <= 1e-9), 'posição vazia', 100);
       });
     });
-    if (resta > 1e-9) plano.push({ local: 'TRANSITORIO', q: Math.round(resta * 1000) / 1000, motivo: 'sem espaço pela estratégia' });
+    if (resta > 1e-9) plano.push({ local: 'TRANSITORIO', q: Math.round(resta * 1000) / 1000, motivo: parar ? 'não coube no endereço fixo' : 'sem espaço pela estratégia' });
     return plano;
   }
   const textoPlano = p => p.map(x => x.local + ' (' + qtd(x.q) + ')').join(' + ');
@@ -5555,12 +5655,12 @@
     ligarMedidas(vol); vol();
     const E = UI.edit && UI.edit.tipo === 'materiais' ? UI.edit.reg : null;
     const linhas = JSON.parse(JSON.stringify((E && C.estrat[E.cod]) || []));
-    UI.estEd = { linhas, sel: -1, orig: JSON.stringify(linhas), local: () => $('#cLocal') ? $('#cLocal').value : (E ? E.local : '') };
+    UI.estEd = { linhas, sel: -1, orig: JSON.stringify(linhas) };
     desenharEst();
   }
   /** linhas da estratégia como o servidor recebe */
   const estParaEnviar = ls => ls.map(l => ({ tipoDeposito: l.tipoDeposito, areaArm: l.areaArm, areaFixa: !!l.areaFixa, tipoPos: l.tipoPos, tipoFixo: !!l.tipoFixo, nMax: l.nMax, nMaxFixo: !!l.nMaxFixo,
-    qtdMax: l.qtdMax, limite: l.limite, vazia: !!l.vazia, ignorar: !!l.ignorar }));
+    qtdMax: l.qtdMax, limite: l.limite, vazia: !!l.vazia, ignorar: !!l.ignorar, enderecoFixo: l.fixo || '' }));
   /** grava a estratégia do material depois do cadastro, se mudou */
   async function salvarEstMaterial(cod, S) {
     if (!S || JSON.stringify(S.linhas) === S.orig) return;
@@ -5568,13 +5668,16 @@
     if (!r.ok) { toast('Material salvo, mas a estratégia não: ' + (r.erro || 'erro'), 'erro'); return; }
     S.orig = JSON.stringify(S.linhas); await recarregar();
   }
+  /** endereços que podem ser fixos numa linha do depósito (ativos e com posição; nada de local especial) */
+  const optsFixo = (dep, v) => '<option value="">— nenhum (qualquer endereço da linha) —</option>' + C.locais.filter(l => l.area === dep && (l.ativo || l.cod === v) && l.partes.length)
+    .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true })).map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === v ? ' selected' : '') + '>' + esc(l.cod + (l.aArm || l.tipoPos ? ' · ' + [l.aArm, l.tipoPos].filter(Boolean).join(' · ') : '')) + '</option>').join('');
   const depsEst = () => C.areas.filter(a => a.ativo && !['SEM_ESTRATEGIA', 'TRANSITORIO', 'HIGIENIZACAO', 'SUCATA'].includes(a.cod));
   /** editor da estratégia (material e edição em lote): lista à esquerda, formulário à direita */
   function desenharEst() {
     const box = $('#estBox'), S = UI.estEd; if (!box || !S) return;
     const L = S.sel >= 0 ? S.linhas[S.sel] : (S.novo || {});
     const ck = (id, v, rot) => '<label class="check"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '> ' + rot + '</label>';
-    const txt = l => [l.areaArm ? l.areaArm + (l.areaFixa ? ' fixa' : '') : '', l.tipoPos ? l.tipoPos + (l.tipoFixo ? ' fixo' : '') : '', l.nMax ? 'máx. ' + l.nMax + ' end.' + (l.nMaxFixo ? ' fixo' : '') : '',
+    const txt = l => [l.fixo ? 'endereço fixo ' + l.fixo : '', l.areaArm ? l.areaArm + (l.areaFixa ? ' fixa' : '') : '', l.tipoPos ? l.tipoPos + (l.tipoFixo ? ' fixo' : '') : '', l.nMax ? 'máx. ' + l.nMax + ' end.' + (l.nMaxFixo ? ' fixo' : '') : '',
       l.qtdMax ? 'até ' + qtd(l.qtdMax) : '', l.limite ? l.limite + '%' : '', l.vazia ? 'pos. vazia' : ''].filter(Boolean).join(' · ');
     box.innerHTML = '<div class="est-duas"><div><table class="tab-simples"><thead><tr><th>Seq.</th><th>Depósito</th><th>Regras</th><th></th></tr></thead><tbody>' +
       (S.linhas.length ? S.linhas.map((l, i) => '<tr class="clicavel' + (i === S.sel ? ' selecionada' : '') + (l.ignorar ? ' ignorada' : '') + '" data-esl="' + i + '"><td>' + (i + 1) + '</td><td><strong>' + esc(l.tipoDeposito) + '</strong></td><td>' +
@@ -5583,6 +5686,7 @@
         : '<tr><td colspan="4" class="vazio">Sem estratégia: as entradas vão para SEM_ESTRATEGIA.</td></tr>') + '</tbody></table></div>' +
       '<div class="est-form"><p class="nota" style="margin:0 0 6px">' + (S.sel >= 0 ? 'Editando a linha ' + (S.sel + 1) : 'Nova linha') + '</p><div class="form-grade est-grade">' +
       '<div class="campo"><label for="esDep">Tipo de depósito <span class="obr">*</span></label><select id="esDep"><option value="">Selecione…</option>' + depsEst().map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === L.tipoDeposito ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label for="esFixo">Endereço fixo</label><select id="esFixo">' + optsFixo(L.tipoDeposito || '-', L.fixo || '') + '</select><span class="nota">A entrada vai só para ele; o que não couber vai para o TRANSITORIO</span></div>' +
       '<div class="campo"><label for="esAArm">Área de armazenamento</label><select id="esAArm">' + optsAArm(L.tipoDeposito || '-', L.areaArm || '') + '</select>' + ck('esAFix', L.areaFixa, 'fixa (só essa área)') + '</div>' +
       '<div class="campo"><label for="esTP">Tipo de posição</label><select id="esTP">' + optsTP(L.tipoPos || '') + '</select>' + ck('esTFix', L.tipoFixo, 'fixo (só esse tipo)') + '</div>' +
       '<div class="campo"><label for="esNMax">Nº máx. de endereços</label><input type="number" id="esNMax" min="0" step="1" value="' + esc(L.nMax || '') + '" placeholder="sem limite">' + ck('esNFix', L.nMaxFixo, 'fixo (não passa)') + '</div>' +
@@ -5595,23 +5699,25 @@
     $$('[data-essob]', box).forEach(b => b.onclick = () => mover(+b.dataset.essob, +b.dataset.essob - 1));
     $$('[data-esdes]', box).forEach(b => b.onclick = () => mover(+b.dataset.esdes, +b.dataset.esdes + 1));
     $$('[data-esdel]', box).forEach(b => b.onclick = () => { S.linhas.splice(+b.dataset.esdel, 1); S.sel = -1; desenharEst(); });
-    $('#esDep').onchange = () => { const v = $('#esAArm').value; $('#esAArm').innerHTML = optsAArm($('#esDep').value || '-', C.mapaAA[v] && C.mapaAA[v].dep === $('#esDep').value ? v : ''); };
+    $('#esDep').onchange = () => { const v = $('#esAArm').value; $('#esAArm').innerHTML = optsAArm($('#esDep').value || '-', C.mapaAA[v] && C.mapaAA[v].dep === $('#esDep').value ? v : ''); $('#esFixo').innerHTML = optsFixo($('#esDep').value || '-', ''); };
+    $('#esFixo').onchange = () => { const l = C.mapaLoc[$('#esFixo').value]; if (!l) return; if (l.aArm) $('#esAArm').value = l.aArm; if (l.tipoPos) $('#esTP').value = l.tipoPos; };
     $('#esNova').onclick = () => { S.sel = -1; S.novo = sugestaoEst(); desenharEst(); };
     $('#esTransf').onclick = () => {
       const l = { tipoDeposito: $('#esDep').value, areaArm: $('#esAArm').value, areaFixa: $('#esAFix').checked, tipoPos: $('#esTP').value, tipoFixo: $('#esTFix').checked,
         nMax: $('#esNMax').value === '' ? '' : num($('#esNMax').value), nMaxFixo: $('#esNFix').checked, qtdMax: $('#esQMax').value === '' ? '' : num($('#esQMax').value),
-        limite: $('#esLim').value === '' ? '' : num($('#esLim').value), vazia: $('#esVazia').checked, ignorar: $('#esIgn').checked };
+        limite: $('#esLim').value === '' ? '' : num($('#esLim').value), vazia: $('#esVazia').checked, ignorar: $('#esIgn').checked, fixo: $('#esFixo').value };
       if (!l.tipoDeposito) { toast('Escolha o tipo de depósito da linha.', 'erro'); return; }
       if (l.areaFixa && !l.areaArm) { toast('Para "área fixa", escolha a área de armazenamento.', 'erro'); return; }
       if (l.tipoFixo && !l.tipoPos) { toast('Para "tipo fixo", escolha o tipo de posição.', 'erro'); return; }
       if (l.nMaxFixo && !l.nMax) { toast('Para "nº máx. fixo", informe o número máximo de endereços.', 'erro'); return; }
       if (l.limite !== '' && !(l.limite >= 0 && l.limite <= 100)) { toast('O limite ao juntar vai de 0 a 100%.', 'erro'); return; }
+      if (l.fixo && S.linhas.some((x, i) => x.fixo === l.fixo && i !== S.sel)) { toast('O endereço fixo ' + l.fixo + ' já está em outra linha.', 'erro'); return; }
       if (S.sel >= 0) S.linhas[S.sel] = l; else S.linhas.push(l);
       if (S.linhas.length > 20) { S.linhas.pop(); toast('No máximo 20 linhas.', 'erro'); return; }
       S.sel = -1; S.novo = sugestaoEst(); desenharEst();
     };
   }
-  /** nova linha já preenchida com o que está cadastrado no local padrão do material (tipo de depósito, área e tipo de posição) */
+  /** nova linha já preenchida com o tipo de depósito, a área e o tipo de posição de um endereço (S.local, se houver) */
   function sugestaoEst() {
     const S = UI.estEd, l = C.mapaLoc[(S && S.local && S.local()) || ''];
     if (!l || !l.partes.length) return {};
@@ -5721,7 +5827,7 @@
         '<div class="campo"><label>Volume</label><input type="text" id="tpVol" readonly placeholder="calculado"></div>' +
         (E ? '<label class="check"><input type="checkbox" id="tpAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
         '</div><p class="nota">Medidas internas úteis da posição. Todos os endereços desse tipo têm a mesma capacidade; o volume é calculado.</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="tpSalvar">Salvar tipo de posição</button></div></div>' : '');
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="tpExcluir">Excluir tipo de posição</button>' : '') + '<button class="btn prim" type="button" id="tpSalvar">Salvar tipo de posição</button></div></div>' : '');
     } else if (vista === 'areasArm') {
       const E = UI.edit && UI.edit.tipo === 'areasArm' ? UI.edit.reg : null;
       t = tabela('cadAA', [
@@ -5738,7 +5844,7 @@
         '<div class="campo"><label for="aaDep">Tipo de depósito <span class="obr">*</span></label><select id="aaDep">' + optsDep(E ? E.dep : '').replace('— nenhum —', 'Selecione…') + '</select></div>' +
         (E ? '<label class="check"><input type="checkbox" id="aaAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
         '</div><p class="nota">A área de armazenamento divide o tipo de depósito pelo tipo de material (ex.: AL1 → MEC mecânica, ROL rolamentos). O endereço recebe uma área e o material aponta para a área onde deve ser guardado.</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="aaSalvar">Salvar área de armazenamento</button></div></div>' : '');
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="aaExcluir">Excluir área</button>' : '') + '<button class="btn prim" type="button" id="aaSalvar">Salvar área de armazenamento</button></div></div>' : '');
     } else {
       const pend = [];
       C.mats.filter(m => m.ativo).forEach(m => {
@@ -5781,6 +5887,8 @@
     return { corpo, t, ligar: el => ligarArmz(vista, el) };
   }
   function ligarArmz(vista, el) {
+    if ($('#tpExcluir')) $('#tpExcluir').onclick = e => { const c = UI.edit.reg.cod; excluirCad('Excluir o tipo de posição ' + c + '?', 'excluirTipoPosicao', { tipo: c }, e.target, 'Tipo de posição ' + c + ' excluído.'); };
+    if ($('#aaExcluir')) $('#aaExcluir').onclick = e => { const c = UI.edit.reg.cod; excluirCad('Excluir a área de armazenamento ' + c + '?', 'excluirAreaArm', { area: c }, e.target, 'Área ' + c + ' excluída.'); };
     if (vista === 'tiposPos' && $('#tpSalvar')) {
       const vol = () => { const v = volDe(lerMedida('tpAlt'), lerMedida('tpLarg'), lerMedida('tpProf')); $('#tpVol').value = v ? fmtMed(v, 'm³') : ''; };
       ligarMedidas(vol); vol();
@@ -5809,7 +5917,7 @@
       const sn = v => v ? 'Sim' : 'Não', rows = [];
       C.mats.filter(m => m.ativo).forEach(m => { const ls = C.estrat[m.cod] || []; if (ls.length) ls.forEach((l, i) => rows.push(Object.assign({ m, seq: i + 1 }, l))); else rows.push({ m, seq: 1 }); });
       csv('coleta_estrategia', [
-        { t: 'Código', csv: r => r.m.cod }, { t: 'Material', csv: r => r.m.desc }, { t: 'Seq.', csv: r => r.seq }, { t: 'Tipo de depósito', csv: r => r.tipoDeposito || '' },
+        { t: 'Código', csv: r => r.m.cod }, { t: 'Material', csv: r => r.m.desc }, { t: 'Seq.', csv: r => r.seq }, { t: 'Tipo de depósito', csv: r => r.tipoDeposito || '' }, { t: 'Endereço fixo', csv: r => r.fixo || '' },
         { t: 'Área de armazenamento', csv: r => r.areaArm || '' }, { t: 'Área fixa (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.areaFixa) : '' },
         { t: 'Tipo de posição', csv: r => r.tipoPos || '' }, { t: 'Tipo fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.tipoFixo) : '' },
         { t: 'Nº máx. de endereços', csv: r => r.nMax || '' }, { t: 'Nº máx. fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.nMaxFixo) : '' },
@@ -5880,14 +5988,14 @@
       if (hs >= 0) {
         const cab = ls[hs].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
         const c = { cod: ix('codigo'), seq: ix('seq'), dep: ix('tipo de deposito'), aa: ix('area de armazenamento'), af: ix('area fixa'), tp: ix('tipo de posicao'), tf: ix('tipo fixo'),
-          nm: ix('no max. de enderecos') >= 0 ? ix('no max. de enderecos') : ix('nº max. de enderecos'), nf: ix('no max. fixo') >= 0 ? ix('no max. fixo') : ix('nº max. fixo'), qm: ix('quantidade maxima'), li: ix('limite'), pv: ix('sempre posicao vazia'), ig: ix('ignorar') };
+          nm: ix('no max. de enderecos') >= 0 ? ix('no max. de enderecos') : ix('nº max. de enderecos'), nf: ix('no max. fixo') >= 0 ? ix('no max. fixo') : ix('nº max. fixo'), qm: ix('quantidade maxima'), li: ix('limite'), pv: ix('sempre posicao vazia'), ig: ix('ignorar'), fx: ix('endereco fixo') };
         const sn = v => /^s/i.test(String(v || '').trim());
         ls.slice(hs + 1).forEach((l, i) => {
           const linha = hs + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
           if (!l || vazio(g('cod')) || vazio(g('dep'))) return;
           const r = { linha, codigo: String(g('cod')).trim().toUpperCase(), seq: vazio(g('seq')) ? 99 : num(g('seq')), tipoDeposito: String(g('dep')).trim().toUpperCase(),
             areaArm: String(g('aa') || '').trim().toUpperCase(), areaFixa: sn(g('af')), tipoPos: String(g('tp') || '').trim().toUpperCase(), tipoFixo: sn(g('tf')),
-            nMax: vazio(g('nm')) ? '' : num(g('nm')), nMaxFixo: sn(g('nf')), qtdMax: vazio(g('qm')) ? '' : num(g('qm')), limite: vazio(g('li')) ? '' : num(g('li')), vazia: sn(g('pv')), ignorar: sn(g('ig')) };
+            nMax: vazio(g('nm')) ? '' : num(g('nm')), nMaxFixo: sn(g('nf')), qtdMax: vazio(g('qm')) ? '' : num(g('qm')), limite: vazio(g('li')) ? '' : num(g('li')), vazia: sn(g('pv')), ignorar: sn(g('ig')), enderecoFixo: String(g('fx') || '').trim().toUpperCase() };
           out.estrategias.push(r);
         });
       }
@@ -5941,7 +6049,7 @@
       '</tbody></table><p class="nota">Valem nas entradas, no destino da transferência e na devolução de empréstimo. Inventário e estorno ficam fora. Locais especiais e endereços sem tipo de posição não entram na conta da capacidade; item sem peso ou medidas só gera aviso depois de lançar.</p></div>' +
       '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
       '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +
-      '<li>Com estratégia: testa as linhas na ordem (Seq.). Em cada uma, primeiro o local padrão, depois um endereço que já tem o item (até o limite %), depois um vazio, respeitando área, tipo de posição, nº máx. de endereços, quantidade máxima e capacidade. Sem "fixo", tenta primeiro com a regra e depois sem ela.</li>' +
+      '<li>Com estratégia: testa as linhas na ordem (Seq.). Linha com endereço fixo: só ele, e o que não couber vai para o TRANSITORIO (ou para a próxima linha, se ela também tiver endereço fixo). Linha sem endereço fixo: primeiro um endereço que já tem o item (até o limite %), depois um vazio, respeitando área, tipo de posição, nº máx. de endereços, quantidade máxima e capacidade. Sem "fixo", tenta primeiro com a regra e depois sem ela.</li>' +
       '<li>Nenhuma linha achou espaço: vai para <strong>TRANSITORIO</strong>.</li></ol>' +
       '<p class="nota">A estratégia de cada material fica em WMS → Materiais → editar (ou "Aplicar estratégia" para vários selecionados, ou a planilha de estratégia em Endereços → Pendências e importação).</p>' +
       '<div class="form-grade" style="margin-top:12px;max-width:420px"><div class="campo"><label for="azDes">Desempate entre endereços que servem</label><select id="azDes">' + ['Mais cheia', 'Mais vazia', 'Ordem do endereço'].map(x => '<option' + (x === des ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
@@ -6334,7 +6442,7 @@
       { id: 'p', rot: 'Painel', ico: 'painel', itens: biAssuntos().map(a => it('painel/' + a[0], a[1])) },
       { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
       { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
-      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsMateriais', 'Materiais'),
+      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
       { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
@@ -6593,7 +6701,7 @@
     const SEC = [
       ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
       ['EPI / CA', ['cCA', 'caRes']],
-      ['Estoque e reposição', ['cLocal', 'cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
+      ['Estoque e reposição', ['cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
       ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
     ];
     const frag = document.createDocumentFragment(), chips = [];
@@ -6690,7 +6798,7 @@
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
-    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia
+    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
@@ -6701,7 +6809,7 @@
     fichaEpi: () => (verMod('epi') || verMod('painel')) && C.mats.some(m => m.epi),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
-    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'),
+    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'), wmsHistorico: () => verMod('movimentacoes') || verMod('estoque'),
     fechamento: () => verMod('fechamento') || pode('fechar'),
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };

@@ -98,6 +98,7 @@ const LOCAL_PADRAO = 'GERAL';
 const CAB = {
   Config: ['Parâmetro', 'Valor', 'Descrição'],
   Familias: ['Família', 'Prefixo', 'Ativo', 'Tipo', 'Checklist padrão'],
+  // 'Local' = antigo local padrão: não se usa mais (sempre vazio; o endereço fixo da estratégia faz esse papel)
   Materiais: ['Código', 'Descrição', 'Família', 'Unidade', 'Local', 'Estoque mínimo', 'Estoque máximo',
     'Prazo de reposição (dias)', 'Controla validade', 'Ativo', 'Observação', 'Cadastrado em', 'Cadastrado por', 'CA padrão',
     'Último custo', 'Data do último custo', 'Origem do custo', 'Controle periódico', 'Periodicidade (dias)', 'Produto químico', 'FDS obrigatória', 'Checklist digital',
@@ -134,7 +135,9 @@ const CAB = {
   // estratégia de armazenagem do material (como o "Dados do tipo de depósito" do SAP): uma linha por tipo de depósito, em sequência.
   // "fixo" = regra obrigatória; sem "fixo" = preferência (tenta primeiro com ela, depois sem)
   EstrategiaMaterial: ['Código', 'Seq.', 'Tipo de depósito', 'Área de armazenamento', 'Área fixa', 'Tipo de posição', 'Tipo fixo',
-    'Nº máx. de endereços', 'Nº máx. fixo', 'Quantidade máxima', 'Limite ao juntar (%)', 'Sempre posição vazia', 'Ignorar na entrada', 'Alterado em', 'Alterado por'],
+    'Nº máx. de endereços', 'Nº máx. fixo', 'Quantidade máxima', 'Limite ao juntar (%)', 'Sempre posição vazia', 'Ignorar na entrada', 'Alterado em', 'Alterado por',
+    // endereço fixo: a entrada vai só para ele (faz o papel do antigo "local padrão" do material); o que não couber vai para o TRANSITORIO
+    'Endereço fixo'],
   // Estrutura do endereço depois da área, ex.: "Corredor:3|Coluna:3|Nível:3" → ALM-001-002-003 (vazia = local especial, só a área)
   Areas: ['Área', 'Descrição', 'Tipo', 'Ativo', 'Estrutura'],
   Fechamentos: ['Competência', 'Início', 'Fim', 'Tipo', 'Status', 'Fechado em', 'Fechado por', 'Valor do estoque', 'Entradas (R$)',
@@ -1148,7 +1151,11 @@ const ACOES = {
   cancelarInventario: { perm: 'inventario', fn: cancelarInventario_ },
   salvarArea: { perm: 'locais', fn: salvarArea_ },
   gerarEnderecos: { perm: 'locais', fn: gerarEnderecos_ },
-  // renomearLocal saiu (padrão WMS): crie o endereço novo e transfira o saldo (Transferência → Esvaziar um local)
+  // renomear endereço não existe (padrão WMS): crie o novo, transfira o saldo e exclua ou inative o antigo
+  excluirLocais: { perm: 'locais', fn: excluirLocais_ },
+  excluirArea: { perm: 'locais', fn: excluirArea_ },
+  excluirAreaArm: { perm: 'armazenagem', fn: excluirAreaArm_ },
+  excluirTipoPosicao: { perm: 'armazenagem', fn: excluirTipoPosicao_ },
   movimentar: { perm: null, fn: movimentar_ },
   importarLancamentos: { perm: 'importar', fn: importarLancamentos_ },
   estornar: { perm: 'estornar', fn: estornar_ },
@@ -1227,6 +1234,7 @@ function doPost(e) {
 
 function dados_(d, eu) {
   const pode = function (p) { return eu.permissoes.indexOf(p) >= 0; };
+  migrarLocalPadrao_();
   if (!pode('consultar') && !pode('contar')) erro_('Seu perfil (' + eu.perfil + ') não tem permissão para esta ação.');
   if (!pode('consultar')) {
     // Contador: só o necessário para a contagem cega (sem saldo, movimentações ou valores)
@@ -1236,7 +1244,7 @@ function dados_(d, eu) {
       ok: true, geradoEm: fmtData_(new Date(), true), eu: eu, config: config_(),
       perfis: [], catalogoPerfis: CATALOGO_PERFIS(),
       familias: ler_(ABA.FAMILIAS),
-      materiais: ler_(ABA.MATERIAIS).map(function (m) { return { 'Código': m['Código'], 'Descrição': m['Descrição'], 'Família': m['Família'], 'Unidade': m['Unidade'], 'Local': m['Local'], 'Ativo': m['Ativo'] }; }),
+      materiais: ler_(ABA.MATERIAIS).map(function (m) { return { 'Código': m['Código'], 'Descrição': m['Descrição'], 'Família': m['Família'], 'Unidade': m['Unidade'], 'Ativo': m['Ativo'] }; }),
       locais: ler_(ABA.LOCAIS), areas: ler_(ABA.AREAS), tiposPosicao: ler_(ABA.TIPOS_POS), areasArm: ler_(ABA.AREAS_ARM), estrategias: [], pessoas: [], destinos: [], cas: [], movimentacoes: [],
       inventarios: abertos,
       inventarioItens: ler_(ABA.INV_ITENS).filter(function (i) { return ids.indexOf(i['Inventário']) >= 0; }).map(function (i) {
@@ -1318,7 +1326,7 @@ function contexto_() {
   Object.keys(mats).forEach(function (k) { cm[k] = custoUnit_(mats[k], est[k], cas); });
   const cfg = config_(), loteOn = loteLigado_(cfg);
   return { movs: movs, mats: mats, locais: locais, saldo: saldo, cm: cm, cas: cas, ccs: ler_(ABA.CC), fimFechado: fimFechado_(), invAbertos: invAbertos_(),
-    cfg: cfg, loteOn: loteOn, lotes: loteOn ? lotes_(movs) : null, avisosLote: [],
+    cfg: cfg, loteOn: loteOn, lotes: loteOn ? lotes_(movs) : null, avisosLote: [], fixos: fixosDe_(),
     // sugestão de saída sem saldo por lote: lotes calculados só para conferir a ordem por endereço
     lotesSug: !loteOn && ordemAtiva_(cfg) ? lotes_(movs) : null };
 }
@@ -1326,8 +1334,8 @@ function contexto_() {
 /**
  * Valida uma lista de lançamentos (cada um no formato de movimentar_) contra o saldo POR LOCAL,
  * aplicando-os em sequência numa cópia do saldo. Resolve o local quando não informado:
- * entrada/devolução/ajuste+ → local padrão do material; saída/ajuste-/transferência → o único local com saldo
- * ou o local padrão. Devolve a lista de erros (vazia = pode gravar).
+ * entrada/devolução/ajuste+ → 1º endereço fixo da estratégia; saída/ajuste-/transferência → o único local com saldo
+ * ou o endereço fixo. Devolve a lista de erros (vazia = pode gravar).
  */
 function validarGrupos_(grupos, eu, ctx) {
   const erros = [];
@@ -1526,7 +1534,7 @@ function validarGrupos_(grupos, eu, ctx) {
       }
       if (['Entrega histórica', 'Devolução p/ descarte', 'Baixa de empréstimo'].indexOf(g.tipo) >= 0) { it.local = String(it.local || '').trim().toUpperCase(); return; }
       const sl = ctx.saldo[it.codigo] = ctx.saldo[it.codigo] || {};
-      const padrao = String(mat['Local'] || '').trim().toUpperCase();
+      const padrao = (ctx.fixos[it.codigo] || [])[0] || '';
       let local = String(it.local || '').trim().toUpperCase();
       if (!local) {
         if (sinal > 0) local = padrao;
@@ -1667,7 +1675,7 @@ function gravarGrupos_(grupos, eu, ctx) {
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.MOV);
   const agora = new Date();
   let n = Math.max(proximoNum_(ctx.movs, 'ID'), ultimoArquivo_().id + 1);
-  const linhas = [], padroes = [];
+  const linhas = [];
   const shAss = SpreadsheetApp.getActive().getSheetByName(ABA.ASSINATURAS);
   let nAss = 0;
   if (!ctx.docs) ctx.docs = proximosDocs_(ctx.movs);
@@ -1717,7 +1725,6 @@ function gravarGrupos_(grupos, eu, ctx) {
         if (c === 'T01') unidAtual.push([it.patrimonio, { 'Local': it.localDestino }]);
       }
       linhas.push(CAB.Movimentacoes.map(function (c) { return reg[c] === undefined ? '' : reg[c]; }));
-      if (g.tipo === 'Transferência' && it.atualizarPadrao) padroes.push([it.codigo, it.localDestino]);
     });
   });
   sh.getRange(sh.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
@@ -1733,15 +1740,6 @@ function gravarGrupos_(grupos, eu, ctx) {
       if (i > 0 && !String(vm0[i][iCA] || '').trim()) { shM0.getRange(i + 1, iCA + 1).setValue(it.ca); vm0[i][iCA] = it.ca; }
     });
   });
-  if (padroes.length) {
-    const shM = SpreadsheetApp.getActive().getSheetByName(ABA.MATERIAIS);
-    const vm = shM.getDataRange().getValues();
-    const iLoc = vm[0].indexOf('Local');
-    padroes.forEach(function (p) {
-      const i = vm.findIndex(function (l, k) { return k > 0 && l[0] === p[0]; });
-      if (i > 0) shM.getRange(i + 1, iLoc + 1).setValue(p[1]);
-    });
-  }
   unidAtual.forEach(function (u) {
     const campos = {}; Object.keys(u[1]).forEach(function (k) { if (u[1][k] != null) campos[k] = u[1][k]; });
     atualizarUnidade_(u[0], campos, eu);
@@ -1899,6 +1897,8 @@ function armzChecar_(grupos, ctx) {
           const aa = String(x['Área de armazenamento'] || '').toUpperCase(), tpx = String(x['Tipo de posição'] || '').toUpperCase();
           if (sim_(x['Área fixa']) && aa && aa !== L.aArm) { motivos.push('a área ' + aa + ' é fixa e ' + dest + ' é da ' + (L.aArm || 'sem área')); return false; }
           if (sim_(x['Tipo fixo']) && tpx && tpx !== L.tp) { motivos.push('o tipo de posição ' + tpx + ' é fixo e ' + dest + ' é ' + (L.tp || 'sem tipo')); return false; }
+          const fxx = String(x['Endereço fixo'] || '').trim().toUpperCase();
+          if (fxx && fxx !== dest) { motivos.push('o endereço fixo é ' + fxx); return false; }
           const sl = ctx.saldo[it.codigo] || {}, noDep = Object.keys(sl).filter(function (k) { return sl[k] > 1e-9 && locs[k] && locs[k].dep === dep; });
           const nMax = num_(x['Nº máx. de endereços']);
           if (sim_(x['Nº máx. fixo']) && nMax && noDep.length > nMax) { motivos.push('o item ficaria em ' + noDep.length + ' endereços do ' + dep + ' (máx. ' + nMax + ')'); return false; }
@@ -2159,7 +2159,7 @@ function salvarFerramenta_(d, eu) {
   exigirPermEmp_(eu, mat['Família']);
   const n = Math.round(num_(d.quantidade));
   if (!(n >= 1 && n <= 200)) erro_('Quantidade de unidades entre 1 e 200.');
-  const local = String(d.local || mat['Local'] || LOCAL_PADRAO).trim().toUpperCase();
+  const local = String(d.local || (fixosDe_()[String(d.codigo || '').trim().toUpperCase()] || [])[0] || LOCAL_PADRAO).trim().toUpperCase();
   const locais = {}; ler_(ABA.LOCAIS).forEach(function (l) { locais[String(l['Código']).trim().toUpperCase()] = sim_(l['Ativo']); });
   if (!locais[local]) erro_('Local não cadastrado ou inativo: ' + local);
   const existentes = ler_(ABA.FERR).filter(function (u) { return u['Código'] === d.codigo; });
@@ -2340,15 +2340,13 @@ function salvarMaterial_(d, eu) {
   if (!String(d.unidade || '').trim()) erro_('Informe a unidade (UN, L, KG, PCT...).');
   const fam = ler_(ABA.FAMILIAS).filter(function (f) { return f['Família'] === d.familia; })[0];
   if (!fam) erro_('Família não cadastrada: ' + d.familia);
-  d.local = String(d.local || '').trim().toUpperCase();
-  if (d.local && !ler_(ABA.LOCAIS).some(function (l) { return String(l['Código']).trim().toUpperCase() === d.local; })) erro_('Local não cadastrado: ' + d.local + '. Cadastre em WMS → Endereços.');
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.MATERIAIS);
   const mats = ler_(ABA.MATERIAIS);
   const dup = mats.filter(function (m) { return m['Código'] !== d.codigo && String(m['Descrição']).trim().toLowerCase() === descricao.toLowerCase(); })[0];
   if (dup) erro_('Já existe material com essa descrição: ' + dup['Código']);
   const valores = {
     'Descrição': descricao, 'Família': d.familia, 'Unidade': String(d.unidade).trim().toUpperCase(),
-    'Local': d.local || '', 'Estoque mínimo': num_(d.minimo), 'Estoque máximo': num_(d.maximo),
+    'Local': '', 'Estoque mínimo': num_(d.minimo), 'Estoque máximo': num_(d.maximo),
     'Prazo de reposição (dias)': d.prazo === '' || d.prazo == null ? '' : num_(d.prazo),
     'Controla validade': sim_(d.validade) ? 'Sim' : 'Não', 'Ativo': d.ativo === false ? 'Não' : 'Sim',
     'Observação': d.observacao || '', 'CA padrão': String(d.ca || '').trim()
@@ -2678,7 +2676,7 @@ function indicadores_() {
   const mats = ler_(ABA.MATERIAIS);
   const movs = ler_(ABA.MOV);
   const est = estado_(movs);
-  const casI = mapaCAs_();
+  const casI = mapaCAs_(), fixos = fixosDe_();
   const cons = {}, ultSaida = {};
   movs.forEach(function (m) {
     if (m['Status'] === 'Estornado') return;
@@ -2707,7 +2705,7 @@ function indicadores_() {
     else if (max > 0 && e.saldo > max) sit = 'Acima do máximo';
     const alvo = max > 0 ? max : Math.max(ponto * 2, min * 2);
     const sugestao = ['Zerado', 'Abaixo do mínimo', 'Repor'].indexOf(sit) >= 0 ? Math.max(Math.ceil(alvo - Math.max(e.saldo, 0)), 0) : 0;
-    return { cod: cod, desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: m['Local'],
+    return { cod: cod, desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: (fixos[cod] || [])[0] || '',
       saldo: e.saldo, cm: e.cm, custo: custoUnit_(m, e, casI), ultima: e.ultima, min: min, max: max, prazo: prazo, ponto: ponto,
       consDia: consDia, cobertura: consDia > 0 ? e.saldo / consDia : null, sit: sit, sugestao: sugestao, ultSaida: ultSaida[cod] || null,
       semMovimento: !e.ultima, locais: e.locais };
@@ -2885,7 +2883,7 @@ function importarCargaInicial() {
         if (repetida) throw new Error('saldo inicial de "' + desc + '" em ' + local + (lote ? ' lote ' + lote : '') + ' já foi importado');
       } else {
         codigo = salvarMaterial_({
-          descricao: desc, familia: familia, unidade: l[c('Unidade')], local: local,
+          descricao: desc, familia: familia, unidade: l[c('Unidade')],
           minimo: l[c('Estoque mínimo')], maximo: l[c('Estoque máximo')],
           prazo: l[c('Prazo de reposição (dias)')], validade: sim_(l[c('Controla validade')])
         }, eu).codigo;
@@ -3135,13 +3133,138 @@ function salvarLocal_(d, eu) {
     const est = estado_(ler_(ABA.MOV));
     const com = Object.keys(est).filter(function (k) { return (est[k].locais[cod] || 0) > 1e-9; });
     if (com.length) erro_('O local ' + cod + ' ainda tem saldo de ' + com.length + ' material(is). Transfira antes de inativar.');
-    if (ler_(ABA.MATERIAIS).some(function (m) { return String(m['Local']).trim().toUpperCase() === cod && sim_(m['Ativo']); })) erro_('O local ' + cod + ' é o local padrão de algum material ativo. Troque o local padrão antes.');
+    const fx = usoFixo_(cod);
+    if (fx.length) erro_('O endereço ' + cod + ' é endereço fixo na estratégia de ' + fx.join(', ') + '. Tire das estratégias antes de inativar.');
   }
   const armz = armzLocal_(d, area || String((l || {})['Área'] || '').trim().toUpperCase(), l);
   if (l) l.gravar(Object.assign({ 'Descrição': String(d.descricao || '').trim(), 'Ativo': ativo ? 'Sim' : 'Não', 'Tipo': tipo }, armz));
   else anexar_(ABA.LOCAIS, [Object.assign({ 'Código': cod, 'Descrição': String(d.descricao || '').trim(), 'Área': area, 'Ativo': 'Sim', 'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '',
     'Tipo': tipo, 'Posição 1': partes[0] || '', 'Posição 2': partes[1] || '', 'Posição 3': partes[2] || '', 'Posição 4': partes[3] || '' }, armz)]);
   return { ok: true, codigo: cod };
+}
+
+/** Endereços fixos de cada material, na ordem da estratégia: { código: [endereço, …] } */
+function fixosDe_() {
+  const out = {};
+  ler_(ABA.ESTRAT).slice().sort(function (a, b) { return num_(a['Seq.']) - num_(b['Seq.']); }).forEach(function (x) {
+    const f = String(x['Endereço fixo'] || '').trim().toUpperCase();
+    if (!f || sim_(x['Ignorar na entrada'])) return;
+    const c = String(x['Código']).trim().toUpperCase();
+    (out[c] = out[c] || []).push(f);
+  });
+  return out;
+}
+/** Materiais que têm o endereço como fixo na estratégia. */
+function usoFixo_(cod) {
+  const l = [];
+  ler_(ABA.ESTRAT).forEach(function (x) { const c = String(x['Código']).trim().toUpperCase(); if (String(x['Endereço fixo'] || '').trim().toUpperCase() === cod && l.indexOf(c) < 0) l.push(c); });
+  return l;
+}
+const LOCAIS_SISTEMA = [LOCAL_PADRAO, LOCAL_HIGIENIZACAO, 'SEM_ESTRATEGIA', 'TRANSITORIO'];
+
+/**
+ * Exclui endereços de vez (o código continua só no histórico das movimentações e dos fechamentos).
+ * Tudo ou nada. dados: { codigos: [..] }
+ */
+function excluirLocais_(d, eu) {
+  const cods = (d.codigos || []).map(function (c) { return String(c || '').trim().toUpperCase(); }).filter(Boolean)
+    .filter(function (c, i, a) { return a.indexOf(c) === i; });
+  if (!cods.length) erro_('Escolha pelo menos um endereço.');
+  if (cods.length > 500) erro_('No máximo 500 endereços por vez.');
+  const locs = {}; ler_(ABA.LOCAIS).forEach(function (l) { locs[String(l['Código']).trim().toUpperCase()] = l; });
+  const est = estado_(ler_(ABA.MOV)), abertos = invAbertos_(), unidades = ler_(ABA.FERR), estr = ler_(ABA.ESTRAT);
+  const erros = [];
+  cods.forEach(function (cod) {
+    if (!locs[cod]) { erros.push(cod + ': não encontrado.'); return; }
+    if (LOCAIS_SISTEMA.indexOf(cod) >= 0) { erros.push(cod + ': local do sistema, não pode ser excluído.'); return; }
+    const com = Object.keys(est).filter(function (k) { return Math.abs(est[k].locais[cod] || 0) > 1e-9; });
+    if (com.length) erros.push(cod + ': tem saldo de ' + com.length + ' material(is) (ex.: ' + com[0] + '). Transfira antes.');
+    if (abertos.some(function (i) { return i.locais[cod]; })) erros.push(cod + ': está num inventário em andamento.');
+    const fx = estr.filter(function (x) { return String(x['Endereço fixo'] || '').trim().toUpperCase() === cod; }).map(function (x) { return x['Código']; });
+    if (fx.length) erros.push(cod + ': é endereço fixo na estratégia de ' + fx.slice(0, 5).join(', ') + (fx.length > 5 ? '…' : '') + '.');
+    const un = unidades.filter(function (u) { return String(u['Local'] || '').trim().toUpperCase() === cod && u['Situação'] !== 'Baixada'; });
+    if (un.length) erros.push(cod + ': tem ' + un.length + ' patrimônio(s) guardado(s) aqui (ex.: ' + un[0]['Patrimônio'] + ').');
+  });
+  if (erros.length) return { ok: false, erro: erros.length === 1 ? erros[0] : erros.length + ' problema(s). Nada foi excluído.', erros: erros.slice(0, 100) };
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.LOCAIS), vals = sh.getDataRange().getValues();
+  let n = 0;
+  for (let i = vals.length - 1; i >= 1; i--) if (cods.indexOf(String(vals[i][0]).trim().toUpperCase()) >= 0) { sh.deleteRow(i + 1); n++; }
+  return { ok: true, excluidos: n };
+}
+/** Apaga as linhas de uma aba cuja 1ª coluna é a chave. */
+function apagarPorChave_(aba, chave) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(aba), vals = sh.getDataRange().getValues();
+  for (let i = vals.length - 1; i >= 1; i--) if (String(vals[i][0]).trim().toUpperCase() === chave) sh.deleteRow(i + 1);
+}
+/** Exclui um tipo de depósito vazio (sem endereços, áreas de armazenamento nem linhas de estratégia). dados: { area } */
+function excluirArea_(d, eu) {
+  const area = String(d.area || '').trim().toUpperCase();
+  if (!areaDe_(area)) erro_('Tipo de depósito não encontrado: ' + area);
+  if (LOCAIS_SISTEMA.indexOf(area) >= 0) erro_(area + ' é do sistema e não pode ser excluído.');
+  const nL = ler_(ABA.LOCAIS).filter(function (l) { return String(l['Área'] || '').trim().toUpperCase() === area; }).length;
+  if (nL) erro_('O tipo de depósito ' + area + ' ainda tem ' + nL + ' endereço(s). Exclua os endereços antes.');
+  const nA = ler_(ABA.AREAS_ARM).filter(function (a) { return String(a['Tipo de depósito'] || '').trim().toUpperCase() === area; }).length;
+  if (nA) erro_('O tipo de depósito ' + area + ' tem ' + nA + ' área(s) de armazenamento. Exclua as áreas antes.');
+  const nE = ler_(ABA.ESTRAT).filter(function (x) { return String(x['Tipo de depósito'] || '').trim().toUpperCase() === area; }).length;
+  if (nE) erro_('O tipo de depósito ' + area + ' está em ' + nE + ' linha(s) de estratégia de materiais. Tire das estratégias antes.');
+  apagarPorChave_(ABA.AREAS, area);
+  return { ok: true };
+}
+/** Exclui uma área de armazenamento sem endereços nem estratégias. dados: { area } */
+function excluirAreaArm_(d, eu) {
+  const area = String(d.area || '').trim().toUpperCase();
+  if (!areaArmDe_(area)) erro_('Área de armazenamento não encontrada: ' + area);
+  const nL = ler_(ABA.LOCAIS).filter(function (l) { return String(l['Área de armazenamento'] || '').trim().toUpperCase() === area; }).length;
+  if (nL) erro_('A área ' + area + ' está em ' + nL + ' endereço(s). Tire a área desses endereços antes.');
+  const nE = ler_(ABA.ESTRAT).filter(function (x) { return String(x['Área de armazenamento'] || '').trim().toUpperCase() === area; }).length;
+  if (nE) erro_('A área ' + area + ' está em ' + nE + ' linha(s) de estratégia. Tire das estratégias antes.');
+  apagarPorChave_(ABA.AREAS_ARM, area);
+  return { ok: true };
+}
+/** Exclui um tipo de posição sem endereços nem estratégias. dados: { tipo } */
+function excluirTipoPosicao_(d, eu) {
+  const tipo = String(d.tipo || '').trim().toUpperCase();
+  if (!tipoPosDe_(tipo)) erro_('Tipo de posição não encontrado: ' + tipo);
+  const nL = ler_(ABA.LOCAIS).filter(function (l) { return String(l['Tipo de posição'] || '').trim().toUpperCase() === tipo; }).length;
+  if (nL) erro_('O tipo de posição ' + tipo + ' está em ' + nL + ' endereço(s). Troque o tipo desses endereços antes.');
+  const nE = ler_(ABA.ESTRAT).filter(function (x) { return String(x['Tipo de posição'] || '').trim().toUpperCase() === tipo; }).length;
+  if (nE) erro_('O tipo de posição ' + tipo + ' está em ' + nE + ' linha(s) de estratégia. Tire das estratégias antes.');
+  apagarPorChave_(ABA.TIPOS_POS, tipo);
+  return { ok: true };
+}
+
+/**
+ * Fim do "local padrão" do material: cada local padrão vira a 1ª linha da estratégia, com o endereço fixo
+ * (tipo de depósito, área e tipo de posição do próprio endereço) e a coluna Local do material é apagada.
+ * Local padrão que não é endereço ativo (GERAL, HIGIENIZACAO, inativo, inexistente) só é apagado.
+ * Roda sozinha (na carga dos dados) enquanto houver material com Local preenchido.
+ */
+function migrarLocalPadrao_() {
+  const shM = SpreadsheetApp.getActive().getSheetByName(ABA.MATERIAIS);
+  if (!shM) return;
+  const vm = shM.getDataRange().getValues(), iLoc = vm[0].indexOf('Local');
+  if (iLoc < 0) return;
+  const pend = [];
+  for (let i = 1; i < vm.length; i++) if (String(vm[i][iLoc] || '').trim()) pend.push([i, String(vm[i][0]).trim().toUpperCase(), String(vm[i][iLoc]).trim().toUpperCase()]);
+  if (!pend.length) return;
+  garantirColunas_(ABA.ESTRAT);
+  const locs = {}; ler_(ABA.LOCAIS).forEach(function (l) { locs[String(l['Código']).trim().toUpperCase()] = l; });
+  const est = {}; ler_(ABA.ESTRAT).forEach(function (x) { const c = String(x['Código']).trim().toUpperCase(); (est[c] = est[c] || []).push(x); });
+  const porMat = {};
+  pend.forEach(function (p) {
+    const l = locs[p[2]];
+    const serve = l && sim_(l['Ativo']) && String(l['Posição 1'] == null ? '' : l['Posição 1']).trim() && LOCAIS_SISTEMA.indexOf(p[2]) < 0;
+    const atuais = (est[p[1]] || []).slice().sort(function (a, b) { return num_(a['Seq.']) - num_(b['Seq.']); });
+    if (!serve || atuais.some(function (x) { return String(x['Endereço fixo'] || '').trim().toUpperCase() === p[2]; })) return;
+    const nova = { 'Tipo de depósito': String(l['Área'] || '').trim().toUpperCase(), 'Área de armazenamento': String(l['Área de armazenamento'] || '').trim().toUpperCase(), 'Área fixa': 'Não',
+      'Tipo de posição': String(l['Tipo de posição'] || '').trim().toUpperCase(), 'Tipo fixo': 'Não', 'Nº máx. de endereços': '', 'Nº máx. fixo': 'Não', 'Quantidade máxima': '',
+      'Limite ao juntar (%)': '', 'Sempre posição vazia': 'Não', 'Ignorar na entrada': 'Não', 'Endereço fixo': p[2] };
+    const resto = atuais.map(function (x) { const o = {}; CAB.EstrategiaMaterial.slice(2, 13).concat(['Endereço fixo']).forEach(function (k) { o[k] = x[k] == null ? '' : x[k]; }); return o; });
+    porMat[p[1]] = [nova].concat(resto).slice(0, 20);
+  });
+  if (Object.keys(porMat).length) gravarEstrategias_(porMat, 'substituir', { nome: 'Migração (local padrão)' });
+  pend.forEach(function (p) { shM.getRange(p[0] + 1, iLoc + 1).setValue(''); });
+  console.log('Local padrão: ' + pend.length + ' material(is) limpos, ' + Object.keys(porMat).length + ' com endereço fixo na estratégia.');
 }
 
 /** Cria vários endereços pela estrutura da área. dados: { area, faixas: [{ de, ate }] (uma por parte), tipo, descricao } */
@@ -3194,41 +3317,6 @@ function gerarEnderecos_(d, eu) {
   combinar(0, []);
   anexar_(ABA.LOCAIS, novos);
   return { ok: true, criados: novos.length, existentes: jaExistiam, codigos: novos.map(function (x) { return x['Código']; }) };
-}
-
-/** Troca o código de um local em todo o sistema (movimentações, materiais, ferramentas, inventários). dados: { de, para } */
-function renomearLocal_(d, eu) {
-  const de = String(d.de || '').trim().toUpperCase(), para = String(d.para || '').trim().toUpperCase();
-  if (!de || !para || de === para) erro_('Informe o código atual e o novo.');
-  if (!/^[A-Z0-9][A-Z0-9 ._\/-]{0,29}$/.test(para)) erro_('Código novo inválido.');
-  const l = linhaDe_(ABA.LOCAIS, de);
-  if (!l) erro_('Local não encontrado: ' + de);
-  if (linhaDe_(ABA.LOCAIS, para)) erro_('Já existe o local ' + para + '.');
-  if (invAbertos_().some(function (i) { return i.todosLocais || i.locais[de]; })) erro_('Há inventário em andamento neste local. Conclua antes de renomear.');
-  const campos = { 'Código': para, 'Descrição': (String(l['Descrição'] || '') + ' (antigo ' + de + ')').trim() };
-  // se o código novo segue a estrutura de uma área (ÁREA-parte-parte…), o local passa para essa área
-  const pp = para.split('-'), aNova = pp.length > 1 ? areaDe_(pp[0]) : null;
-  if (aNova) {
-    const est = estruturaDe_(aNova['Estrutura']);
-    if (est.length && pp.length - 1 !== est.length)
-      erro_('A área ' + pp[0] + ' usa ' + est.map(function (e) { return e.nome; }).join('-') + ' (' + est.length + ' parte(s) depois da área). Ex.: ' +
-        [pp[0]].concat(est.map(function (e, i) { return String(i + 1).padStart(e.digitos, '0'); })).join('-') + '.');
-    if (est.length) {
-      const m = montarEndereco_(pp[0], est, pp.slice(1));
-      if (m.cod !== para) erro_('Pela estrutura da área ' + pp[0] + ', o código seria ' + m.cod + '.');
-      campos['Área'] = pp[0]; campos['Prateleira'] = ''; campos['Nível'] = '';
-      m.partes.forEach(function (x, i) { campos['Posição ' + (i + 1)] = x; });
-    }
-  }
-  l.gravar(campos);
-  let n = 0;
-  n += trocarNaColuna_(ABA.MOV, 'Local', de, para);
-  n += trocarNaColuna_(ABA.MOV, 'Local destino', de, para);
-  trocarNaColuna_(ABA.MATERIAIS, 'Local', de, para);
-  trocarNaColuna_(ABA.FERR, 'Local', de, para);
-  trocarNaColuna_(ABA.INV_ITENS, 'Local', de, para);
-  trocarNaColuna_(ABA.FECH_SALDO, 'Local', de, para);
-  return { ok: true, codigo: para, movimentacoes: n };
 }
 
 // ---------------------------------------------------------------------------
@@ -3349,12 +3437,24 @@ function linhaEstrategia_(l, pre) {
   if (sim_(sn(l.areaFixa)) && !ar) erro_(pre + 'marque "área fixa" só com uma área de armazenamento informada.');
   if (sim_(sn(l.tipoFixo)) && !tp) erro_(pre + 'marque "tipo fixo" só com um tipo de posição informado.');
   if (sim_(sn(l.nMaxFixo)) && !nMax) erro_(pre + 'marque "nº máx. fixo" só com o número máximo informado.');
-  return { 'Tipo de depósito': dep, 'Área de armazenamento': ar, 'Área fixa': sn(l.areaFixa), 'Tipo de posição': tp, 'Tipo fixo': sn(l.tipoFixo),
+  const fx = String(l.enderecoFixo || '').trim().toUpperCase();
+  if (fx) {
+    const e = linhaDe_(ABA.LOCAIS, fx);
+    if (!e) erro_(pre + 'endereço fixo não cadastrado: ' + fx + '.');
+    if (!sim_(e['Ativo'])) erro_(pre + 'o endereço fixo ' + fx + ' está inativo.');
+    if (String(e['Área'] || '').trim().toUpperCase() !== dep) erro_(pre + 'o endereço fixo ' + fx + ' não é do tipo de depósito ' + dep + '.');
+    if (!String(e['Posição 1'] == null ? '' : e['Posição 1']).trim()) erro_(pre + fx + ' é local especial e não pode ser endereço fixo.');
+    const ea = String(e['Área de armazenamento'] || '').trim().toUpperCase(), et = String(e['Tipo de posição'] || '').trim().toUpperCase();
+    if (sim_(sn(l.areaFixa)) && ar && ar !== ea) erro_(pre + 'a área ' + ar + ' é fixa, mas o endereço fixo ' + fx + ' é da área ' + (ea || 'nenhuma') + '.');
+    if (sim_(sn(l.tipoFixo)) && tp && tp !== et) erro_(pre + 'o tipo de posição ' + tp + ' é fixo, mas o endereço fixo ' + fx + ' é ' + (et || 'sem tipo') + '.');
+  }
+  return { 'Endereço fixo': fx, 'Tipo de depósito': dep, 'Área de armazenamento': ar, 'Área fixa': sn(l.areaFixa), 'Tipo de posição': tp, 'Tipo fixo': sn(l.tipoFixo),
     'Nº máx. de endereços': nMax, 'Nº máx. fixo': sn(l.nMaxFixo), 'Quantidade máxima': qtdMax === 0 ? '' : qtdMax, 'Limite ao juntar (%)': lim,
     'Sempre posição vazia': sn(l.vazia), 'Ignorar na entrada': sn(l.ignorar) };
 }
 /** Grava as linhas de estratégia de vários materiais. porMat = { código: [linhas já validadas] }; modo 'substituir' | 'acrescentar' */
 function gravarEstrategias_(porMat, modo, eu) {
+  garantirColunas_(ABA.ESTRAT);
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.ESTRAT), agora = new Date();
   const atuais = ler_(ABA.ESTRAT);
   const cods = Object.keys(porMat);
@@ -3379,6 +3479,8 @@ function salvarEstrategia_(d, eu) {
   cods.forEach(function (c) { if (!mats[c]) erro_('Material não encontrado: ' + c + '.'); });
   const linhas = (d.linhas || []).map(function (l, i) { return linhaEstrategia_(l, 'Linha ' + (i + 1) + ': '); });
   if (linhas.length > 20) erro_('No máximo 20 linhas de estratégia por material.');
+  const fxs = linhas.map(function (l) { return l['Endereço fixo']; }).filter(Boolean);
+  if (fxs.some(function (f, i) { return fxs.indexOf(f) !== i; })) erro_('O mesmo endereço fixo aparece em mais de uma linha.');
   const modo = d.modo === 'acrescentar' ? 'acrescentar' : 'substituir';
   if (modo === 'acrescentar' && !linhas.length) erro_('Inclua pelo menos uma linha para acrescentar.');
   garantirLocaisArmz_(eu);
@@ -3551,7 +3653,7 @@ function abrirInventario_(d, eu) {
   const locais = {}; ler_(ABA.LOCAIS).forEach(function (l) { locais[String(l['Código']).trim().toUpperCase()] = sim_(l['Ativo']); });
   locSel.forEach(function (l) { if (!(l in locais)) erro_('Local não cadastrado: ' + l); });
   const abertos = invAbertos_();
-  const itens = [], vistos = {}, semLocal = [];
+  const itens = [], vistos = {}, semLocal = [], fixosInv = fixosDe_();
   // saldo por lote: material que controla validade é contado por lote (lote, validade e entrada aparecem na contagem cega)
   const porLote = loteLigado_(), L = porLote ? lotes_(ler_(ABA.MOV)) : null;
   mats.forEach(function (m) {
@@ -3568,7 +3670,7 @@ function abrirInventario_(d, eu) {
       if (ls.length) ls.forEach(function (l) { itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(l.q), custo: custoUnit_(m, e, cas), lote: l.lote, val: l.val, ent: l.ent }); });
       else itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(e.locais[loc] || 0), custo: custoUnit_(m, e, cas) });
     };
-    // só os locais com saldo: o local padrão serve apenas para as entradas
+    // só os locais com saldo
     const comSaldo = Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; });
     if (tipo === 'Item') {
       // por item: os endereços escolhidos (com ou sem saldo); nenhum = contagem zerada sem endereço
@@ -3578,13 +3680,13 @@ function abrirInventario_(d, eu) {
       return;
     }
     comSaldo.forEach(add);
-    // rotativo: material escolhido sem saldo em nenhum endereço é contado no local padrão (se achar, entra como sobra)
+    // rotativo: material escolhido sem saldo em nenhum endereço é contado no 1º endereço fixo (se achar, entra como sobra)
     if (tipo === 'Rotativo' && !comSaldo.length) {
-      const lp = String(m['Local'] || '').trim().toUpperCase();
+      const lp = (fixosInv[cod] || [])[0] || '';
       if (!lp) semLocal.push(cod); else add(lp);
     }
   });
-  if (semLocal.length) erro_('Sem saldo e sem local padrão: ' + semLocal.join(', ') + '. Informe o local padrão no cadastro do material (é onde ele será contado) e abra de novo.');
+  if (semLocal.length) erro_('Sem saldo e sem endereço fixo: ' + semLocal.join(', ') + '. Informe um endereço fixo na estratégia do material (é onde ele será contado) ou use o inventário por item.');
   if (!itens.length) erro_('Nenhum material neste filtro (local / família).');
   const id = 'I' + String(proximoNum_(ler_(ABA.INV), 'ID')).padStart(6, '0');
   anexar_(ABA.INV, [{ 'ID': id, 'Data': data, 'Responsável': eu.nome, 'Família': familia, 'Itens contados': 0, 'Observação': String(d.observacao || '').trim(),

@@ -913,7 +913,7 @@
   }
 
   const PERM_ACAO = { estornar: 'estornar', abrirInventario: 'inventario', cancelarInventario: 'inventario', contarInventario: 'contar', justificarInventario: 'inventario', decidirInventario: 'aprovarInventario',
-    salvarArea: 'locais', gerarEnderecos: 'locais', renomearLocal: 'config', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', arquivar: 'config', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
+    salvarArea: 'locais', gerarEnderecos: 'locais', salvarCentroCusto: 'destinos', fecharPeriodo: 'fechar', arquivar: 'config', reabrirPeriodo: 'fechar', fechamento: 'consultar', salvarMaterial: 'materiais', salvarCA: 'materiais', assinaturas: 'consultar', salvarLocal: 'locais', salvarPessoa: 'pessoas', salvarDestino: 'destinos', salvarFamilia: 'familias',
     salvarUsuario: 'usuarios', salvarPerfil: 'usuarios', excluirPerfil: 'usuarios', redefinirSenha: 'usuarios', salvarDestinatario: 'alertas', removerDestinatario: 'alertas', salvarConfig: 'config',
     solicitar: 'solicitar', salvarFerramenta: 'emprestar', situacaoFerramenta: 'emprestar', decidirSolicitacao: 'aprovar', cancelarSolicitacao: 'solicitar', atenderSolicitacao: 'saida' };
 

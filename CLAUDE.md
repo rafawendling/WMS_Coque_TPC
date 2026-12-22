@@ -38,7 +38,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -79,6 +79,13 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   foi mantido), atendimento da requisição (uma linha por endereço/lote) e folha de separação. `Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)` =
   Desligado/Avisar/Bloquear (aviso em `ctx.avisosLote` com `pref`). Saída, descarte e empréstimo de SEM_ESTRATEGIA/TRANSITORIO são bloqueados
   sempre (só transferência). Teste: `teste5.mjs`.
+- Locais (ramo `locais`): **não existe mais local padrão no material** (a coluna `Materiais.Local` fica sempre vazia). O papel é do
+  **endereço fixo** da estratégia (`EstrategiaMaterial.Endereço fixo`, última coluna). `fixosDe_()` no Code.gs e `m.fixos`/`m.local` (1º fixo) no app.js.
+  Linha com endereço fixo: a entrada vai só para ele; a sobra vai para o TRANSITORIO (ou para a próxima linha, se ela também tiver fixo) —
+  `planoEstrategia`. `migrarLocalPadrao_()` (chamada em `dados_`) converte o Local antigo em linha 1 com o fixo e apaga a coluna, enquanto houver Local preenchido.
+- Exclusão: `excluirLocais_` (tudo ou nada; recusa saldo, inventário aberto, endereço fixo, patrimônio guardado e `LOCAIS_SISTEMA`), `excluirArea_`
+  (tipo de depósito vazio), `excluirAreaArm_`, `excluirTipoPosicao_`. O código excluído continua só no histórico. Renomear endereço não existe.
+- WMS → **Posições históricas** (`renderHistPos`, aba `wmsHistorico`): por material ou por endereço (inclusive excluídos), calculado das movimentações ativas.
 - Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
 - Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,
@@ -125,7 +132,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs` (Node 22+).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.

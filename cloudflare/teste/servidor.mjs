@@ -24,9 +24,15 @@ if (novo) {
   await post('gerarEnderecos', { area: 'AL1', faixas: [{ de: '1', ate: '3' }, { de: '1', ate: '3' }] }, T);
   const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   for (const [desc, un, q] of [['ROLAMENTO 6204', 'UN', 40], ['GRAXA EP2 1 KG', 'UN', 12], ['PARAFUSO M10', 'CX', 5]]) {
-    const r = await post('salvarMaterial', { descricao: desc, familia: 'Peças e componentes', unidade: un, local: 'AL1-01-1', minimo: 0, maximo: 0 }, T);
+    const r = await post('salvarMaterial', { descricao: desc, familia: 'Peças e componentes', unidade: un, minimo: 0, maximo: 0 }, T);
     await post('movimentar', { mov: 'E02', data: hoje, itens: [{ codigo: r.codigo, quantidade: q, valorUnitario: 10, local: 'AL1-01-1' }] }, T);
+    if (desc === 'ROLAMENTO 6204') { // passa por outro endereço e volta (para a tela de posições históricas)
+      await post('movimentar', { mov: 'T01', data: hoje, justificativa: 'teste', itens: [{ codigo: r.codigo, quantidade: 10, local: 'AL1-01-1', localDestino: 'AL1-02-1' }] }, T);
+      await post('movimentar', { mov: 'T01', data: hoje, justificativa: 'teste', itens: [{ codigo: r.codigo, quantidade: 10, local: 'AL1-02-1', localDestino: 'AL1-01-1' }] }, T);
+    }
   }
+  // local padrão antigo: a migração da carga dos dados transforma em endereço fixo na estratégia
+  DB.raw.prepare('UPDATE Materiais SET "Local" = ?').run('AL1-01-1');
 }
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/json', '.json': 'application/json' };
 createServer(async (req, res) => {
