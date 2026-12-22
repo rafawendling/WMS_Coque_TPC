@@ -13,7 +13,7 @@
   let DB = null;   // dados brutos da planilha
   let C = null;    // dados calculados
   const UI = {
-    aba: 'painel', painel: { preset: '30', de: '', ate: '' }, famPainel: '',
+    aba: 'inicio', painel: { preset: '30', de: '', ate: '' }, famPainel: '',
     est: { busca: '', fam: '', sit: '', local: '' },
     mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
@@ -241,6 +241,7 @@
     $('#carregando').classList.add('oculto');
     $('#usuarioTopo').innerHTML = '';
     $('#btnAtualizar').classList.add('oculto');
+    $('#btnMenu').classList.add('oculto'); $('#btnIrPara').classList.add('oculto'); $('#migalhas').textContent = 'Controle de estoque · Almoxarifado';
     $('#atualizadoEm').textContent = '';
     const el = $('#login');
     el.classList.remove('oculto');
@@ -261,7 +262,7 @@
       b.disabled = false; b.textContent = 'Entrar';
       if (!r.ok) { toast(r.erro || 'Não foi possível entrar.', 'erro'); return; }
       localStorage.setItem(CHAVE_TOKEN, r.token);
-      UI.aba = 'painel';
+      { const h = decodeURIComponent((location.hash || '').slice(1)).split('/'); UI.aba = RENDER[h[0]] ? h[0] : 'inicio'; if (h[1] && SUBROTA[h[0]]) SUBROTA[h[0]][1](h[1]); }
       if (window.almoxColunasRecarregar) window.almoxColunasRecarregar();
       carregar();
     };
@@ -4587,8 +4588,9 @@
 
   function subAbasCad(subs) {
     const wms = cadWms();
-    if (wms) return '<h2 class="secao">WMS · ' + (wms === 'materiais' ? 'Materiais' : 'Endereços') + '</h2>';
-    return '<h2 class="secao">Cadastros</h2><div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === UI.cad ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>';
+    if (wms === 'locais') return '<h2 class="secao">' + esc((LOC_ROT.find(x => x[0] === ((UI.locV || {}).vista || 'enderecos')) || LOC_ROT[0])[1]) + '</h2>';
+    if (wms) return '<h2 class="secao">Materiais</h2>';
+    return '<h2 class="secao">' + esc(subs[UI.cad] || 'Cadastros') + '</h2>';
   }
   function ligarSubAbasCad(el) { $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); }); }
 
@@ -4725,7 +4727,6 @@
       }
     }
     el.innerHTML = subAbasCad(subs) +
-      '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Tipos de depósito'], ['areasArm', 'Áreas de armazenamento'], ['tiposPos', 'Tipos de posição'], ['pend', 'Pendências e importação']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
       corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + barraSel(t) + t.html + '</div>';
     ligarBarraSel(el, t); ligarBuscaCad(el);
     ligarSubAbasCad(el);
@@ -5577,8 +5578,7 @@
         '<div class="rodape-form" style="justify-content:flex-start"><button class="btn" type="button" id="admBaixar">Baixar lista de materiais</button>' +
         '<button class="btn prim" type="button" id="admImportar">Importar planilha de lançamentos manuais</button></div></div>';
     }
-    el.innerHTML = '<h2 class="secao">Administração</h2>' +
-      '<div class="sub-abas">' + subs.map(x => '<button type="button" data-adm="' + x[0] + '" class="' + (x[0] === UI.adm ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+    el.innerHTML = '<h2 class="secao">' + esc((subs.find(x => x[0] === UI.adm) || subs[0])[1]) + '</h2>' +
       corpo + (t ? '<div style="margin-top:16px" id="tAdm">' + t.html + '</div><p class="nota">Clique numa linha para editar.</p>' : '');
 
     $$('[data-adm]', el).forEach(b => b.onclick = () => { UI.adm = b.dataset.adm; UI.edit = null; renderAdmin(); });
@@ -5731,6 +5731,177 @@
     return Object.keys(achados).sort().map(k => achados[k]);
   }
 
+  // ------------------------------------------------------------------ MENU EM ÁRVORE E NAVEGAÇÃO
+  // Cada tela é uma rota "aba" ou "aba/sub" (sub = cadastro, vista de endereços ou parte da administração).
+  const ICO = {
+    inicio: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+    painel: '<path d="M4 20V11M10 20V5M16 20v-6M2 20h20"/>',
+    consultar: '<circle cx="11" cy="11" r="6.5"/><path d="M20.5 20.5l-4.8-4.8"/>',
+    lancar: '<rect x="5" y="4" width="14" height="17" rx="1"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
+    wms: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8M7 17h10"/>',
+    seguranca: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+    cadastros: '<path d="M3 6.5h6.5l2 2H21V19H3z"/><path d="M3 10.5h18"/>',
+    gestao: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h12M20 18h0"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    seta: '<path d="M9 6l6 6-6 6"/>',
+    pino: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
+    busca: '<circle cx="11" cy="11" r="6.5"/><path d="M20.5 20.5l-4.8-4.8"/>',
+    relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    sair: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
+    chave: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>'
+  };
+  const svg = (n, t) => '<svg class="ico" viewBox="0 0 24 24" width="' + (t || 20) + '" height="' + (t || 20) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICO[n] + '</svg>';
+  /** sub-rotas: [ler, gravar] o estado da tela */
+  const SUBROTA = {
+    cadastros: [() => UI.cad, v => { UI.cad = v; }],
+    administracao: [() => UI.adm, v => { UI.adm = v; }],
+    wmsEnderecos: [() => (UI.locV || {}).vista || 'enderecos', v => { UI.locV = UI.locV || { vista: 'enderecos', area: '' }; UI.locV.vista = v; }]
+  };
+  const CAD_ROT = { cas: 'CAs (EPI)', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' };
+  const ADM_ROT = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['etiquetas', 'Tamanhos de etiqueta', 'config'], ['importar', 'Importação de lançamentos', 'importacao']];
+  const LOC_ROT = [['enderecos', 'Endereços'], ['areas', 'Tipos de depósito'], ['areasArm', 'Áreas de armazenamento'], ['tiposPos', 'Tipos de posição'], ['pend', 'Pendências e importação']];
+  /** estrutura do menu: grupo { id, rot, ico, itens } ou item solto { r (rota), rot, ico }; item pode ter filhos */
+  function estruturaMenu() {
+    const it = (r, rot, filhos) => ({ r, rot, filhos });
+    return [
+      { r: 'inicio', rot: 'Início', ico: 'inicio' },
+      { r: 'painel', rot: 'Painel', ico: 'painel' },
+      { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
+      { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas'), it('equipamentos', 'Equip. de apoio')] },
+      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsMateriais', 'Materiais'),
+        it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
+      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC'), it('higienizacao', 'Higienização'), it('quimicos', 'Químicos e FDS')] },
+      { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
+      { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
+    ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
+      .filter(g => g.itens ? g.itens.length : VISIVEL[g.r]());
+  }
+  function rotaAtual() { const s = SUBROTA[UI.aba]; return UI.aba + (s ? '/' + s[0]() : ''); }
+  /** caminho (grupo › item › filho) da rota; aceita a rota sem sub */
+  function caminhoRota(r) {
+    for (const g of estruturaMenu()) {
+      if (!g.itens) { if (g.r === r) return [g.rot]; continue; }
+      for (const i of g.itens) {
+        if (i.filhos) { const f = i.filhos.find(x => x.r === r); if (f) return [g.rot, i.rot, f.rot]; }
+        if (i.r === r) return [g.rot, i.rot];
+      }
+    }
+    for (const g of estruturaMenu()) for (const i of (g.itens || [])) if (i.r === r.split('/')[0]) return [g.rot, i.rot];
+    return [];
+  }
+  function folhas() {
+    const L = [];
+    estruturaMenu().forEach(g => {
+      if (!g.itens) { L.push({ r: g.r, rot: g.rot, cam: '', ico: g.ico }); return; }
+      g.itens.forEach(i => (i.filhos && i.filhos.length ? i.filhos.map(f => ({ r: f.r, rot: f.rot, cam: g.rot + ' › ' + i.rot, ico: g.ico })) : [{ r: i.r, rot: i.rot, cam: g.rot, ico: g.ico }]).forEach(x => L.push(x)));
+    });
+    return L;
+  }
+  const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
+  const chaveUs = () => (C && C.eu && (C.eu.usuario || C.eu.login || C.eu.nome)) || '';
+  function guardarRecente(r) {
+    if (r === 'inicio' || !C) return;
+    const k = 'almoxRecentes:' + chaveUs(), L = ls.get(k, []).filter(x => x !== r);
+    L.unshift(r); ls.set(k, L.slice(0, 8));
+  }
+  const MENU = { aberto: ls.get('almoxMenuFixo', false), grupos: new Set(), fechados: new Set() };
+  function desenharMenu() {
+    const atual = rotaAtual(), base = UI.aba;
+    const ativoGrupo = g => g.itens && g.itens.some(i => i.r === base || i.r.split('/')[0] === base);
+    const ativo = r => r === atual;
+    const html = '<div class="menu-topo"><button type="button" class="menu-pino" id="menuPino" title="' + (MENU.aberto ? 'Recolher o menu' : 'Manter o menu aberto') + '" aria-pressed="' + MENU.aberto + '">' + svg(MENU.aberto ? 'seta' : 'pino', 18) + '<span class="rot">' + (MENU.aberto ? 'Recolher menu' : 'Fixar menu aberto') + '</span></button></div>' +
+      '<button type="button" class="menu-busca" id="menuBusca">' + svg('busca', 18) + '<span class="rot">Ir para… <kbd>Ctrl K</kbd></span></button>' +
+      '<nav class="arvore">' + estruturaMenu().map(g => {
+        if (!g.itens) return '<button type="button" class="m-item m-raiz' + (ativo(g.r) ? ' ativo' : '') + '" data-r="' + g.r + '" title="' + esc(g.rot) + '">' + svg(g.ico) + '<span class="rot">' + esc(g.rot) + '</span></button>';
+        const ab = ativoGrupo(g) ? !MENU.fechados.has(g.id) : MENU.grupos.has(g.id);
+        return '<div class="m-grupo' + (ab ? ' aberto' : '') + (ativoGrupo(g) ? ' tem-ativo' : '') + '"><button type="button" class="m-item m-cab" data-g="' + g.id + '" title="' + esc(g.rot) + '" aria-expanded="' + ab + '">' + svg(g.ico) + '<span class="rot">' + esc(g.rot) + '</span><span class="chev">' + svg('seta', 14) + '</span></button>' +
+          '<div class="m-filhos">' + g.itens.map(i => {
+            const fs = i.filhos && i.filhos.length > 1 ? i.filhos : null;
+            const ati = fs ? i.r === base : i.r === atual || i.r === base;
+            return '<button type="button" class="m-item m-sub' + (ati && !fs ? ' ativo' : '') + (ati && fs ? ' tem-ativo' : '') + '" data-r="' + (fs ? fs[0].r : i.r) + '"><span class="rot">' + esc(i.rot) + '</span></button>' +
+              (fs && ati ? '<div class="m-netos">' + fs.map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div>' : '');
+          }).join('') + '</div></div>';
+      }).join('') + '</nav>';
+    $('#menuIn').innerHTML = html;
+    const m = $('#menu');
+    m.classList.toggle('fixo', MENU.aberto);
+    $$('[data-r]', m).forEach(b => b.onclick = () => { irRota(b.dataset.r); if (!MENU.aberto || window.innerWidth <= 900) fecharMenuSobre(); });
+    $$('[data-g]', m).forEach(b => b.onclick = () => {
+      const g = b.dataset.g, gr = b.closest('.m-grupo'), set = gr.classList.contains('tem-ativo') ? MENU.fechados : MENU.grupos;
+      if (!MENU.aberto && !m.classList.contains('sobre')) { MENU.grupos.add(g); MENU.fechados.delete(g); abrirMenuSobre(); desenharMenu(); return; }
+      const abrir = !gr.classList.contains('aberto');
+      if (set === MENU.fechados) abrir ? set.delete(g) : set.add(g); else abrir ? set.add(g) : set.delete(g);
+      gr.classList.toggle('aberto', abrir); b.setAttribute('aria-expanded', abrir);
+    });
+    $('#menuPino').onclick = () => { MENU.aberto = !MENU.aberto; ls.set('almoxMenuFixo', MENU.aberto); fecharMenuSobre(); desenharMenu(); };
+    $('#menuBusca').onclick = () => { fecharMenuSobre(); abrirIrPara(); };
+  }
+  function abrirMenuSobre() { $('#menu').classList.add('sobre'); $('#menuFundo').classList.add('ativo'); }
+  function fecharMenuSobre() { $('#menu').classList.remove('sobre'); $('#menuFundo').classList.remove('ativo'); }
+  $('#menuFundo').onclick = fecharMenuSobre;
+  const ajustarCab = () => document.documentElement.style.setProperty('--cab-h', $('#cabeca').offsetHeight + 'px');
+  try { new ResizeObserver(ajustarCab).observe($('#cabeca')); } catch (e) { window.addEventListener('resize', ajustarCab); }
+  ajustarCab();
+  $('#menu').addEventListener('mouseleave', () => { if (window.innerWidth > 900 && $('#menu').classList.contains('sobre')) fecharMenuSobre(); });
+  $('#btnMenu').innerHTML = svg('menu', 22);
+  $('#btnMenu').onclick = () => $('#menu').classList.contains('sobre') ? fecharMenuSobre() : abrirMenuSobre();
+  $('#btnIrPara').innerHTML = svg('busca', 18) + '<span>Ir para…</span><kbd>Ctrl K</kbd>';
+  $('#btnIrPara').onclick = () => abrirIrPara();
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && C) { e.preventDefault(); abrirIrPara(); } });
+  function abrirIrPara() {
+    const L = folhas();
+    abrirModal('Ir para', '<input type="search" id="irBusca" class="ir-busca" placeholder="Digite o nome da tela (ex.: pessoas, entrada, ficha)" autocomplete="off"><div class="ir-lista" id="irLista"></div>', 'peq ir-para');
+    let sel = 0, vis = L;
+    const desenha = () => {
+      const ps = norm($('#irBusca').value).split(/\s+/).filter(Boolean);
+      vis = L.filter(x => ps.every(p => norm(x.rot + ' ' + x.cam).includes(p)));
+      sel = Math.min(sel, Math.max(0, vis.length - 1));
+      $('#irLista').innerHTML = vis.length ? vis.map((x, i) => '<button type="button" class="ir-item' + (i === sel ? ' sel' : '') + '" data-i="' + i + '">' + svg(x.ico, 18) + '<span><b>' + esc(x.rot) + '</b>' + (x.cam ? '<small>' + esc(x.cam) + '</small>' : '') + '</span></button>').join('') : '<p class="nota">Nenhuma tela encontrada.</p>';
+      $$('#irLista [data-i]').forEach(b => b.onclick = () => { fecharModal(); irRota(vis[+b.dataset.i].r); });
+    };
+    $('#irBusca').oninput = () => { sel = 0; desenha(); };
+    $('#irBusca').onkeydown = e => {
+      if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, vis.length - 1); desenha(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); desenha(); e.preventDefault(); }
+      else if (e.key === 'Enter' && vis[sel]) { fecharModal(); irRota(vis[sel].r); }
+    };
+    desenha(); $('#irBusca').focus();
+  }
+  function atualizarMigalhas() {
+    const cam = caminhoRota(rotaAtual());
+    $('#migalhas').innerHTML = cam.length ? cam.map((x, i) => i === cam.length - 1 ? '<b>' + esc(x) + '</b>' : esc(x)).join('<span class="sep">›</span>') : 'Controle de estoque · Almoxarifado';
+    document.title = (TESTE ? '[TESTE] ' : '') + (cam.length ? cam[cam.length - 1] + ' · ' : '') + 'Almox TPC';
+  }
+  /** abre "aba" ou "aba/sub" */
+  function irRota(r) {
+    const [a, s] = String(r || '').split('/');
+    if (!RENDER[a]) return;
+    if (s && SUBROTA[a]) { if (UI.aba !== a || SUBROTA[a][0]() !== s) UI.edit = null; SUBROTA[a][1](s); if (UI.aba === a) { renderAba(a); posNavegar(); return; } }
+    irPara(a);
+  }
+  function posNavegar() {
+    guardarRecente(rotaAtual()); sincronizarNav();
+    if (UI.aba === 'inicio') renderInicio();
+    window.scrollTo(0, 0);
+  }
+
+  // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
+  function renderInicio() {
+    const el = $('#aba-inicio'), L = folhas(), porR = {}; L.forEach(x => { porR[x.r] = x; });
+    const rec = ls.get('almoxRecentes:' + chaveUs(), []).map(r => porR[r] || (porR[r.split('/')[0]] && Object.assign({}, porR[r.split('/')[0]], { r }))).filter(Boolean).slice(0, 8);
+    const h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+    const nAv = avisos().length;
+    const card = x => '<button type="button" class="card-atalho" data-r="' + x.r + '"><span class="ic">' + svg(x.ico, 22) + '</span><span class="tx"><b>' + esc(x.rot) + '</b>' + (x.cam ? '<small>' + esc(x.cam) + '</small>' : '') + '</span></button>';
+    el.innerHTML = '<div class="inicio-cab"><div><h2 class="inicio-ola">' + saud + ', ' + esc(String(C.eu.nome || '').split(' ')[0]) + '</h2><p class="nota">' + esc(C.cfg['Nome da operação'] || 'Almoxarifado') + ' · ' + fmtD(C.hoje) + '</p></div>' +
+      '<button type="button" class="card-aviso' + (nAv ? ' tem' : '') + '" id="iniAvisos"><b>' + nAv + '</b><span>' + (nAv === 1 ? 'aviso precisa' : 'avisos precisam') + ' da sua ação</span></button></div>' +
+      '<h3 class="inicio-tit">' + svg('relogio', 18) + ' Recentes</h3>' +
+      (rec.length ? '<div class="cards-atalho">' + rec.map(card).join('') + '</div>' : '<p class="nota">As telas que você abrir aparecem aqui.</p>') +
+      '<h3 class="inicio-tit">Todas as telas</h3><div class="cards-grupo">' + estruturaMenu().filter(g => g.itens).map(g =>
+        '<div class="card-grupo"><div class="cg-cab">' + svg(g.ico, 20) + '<b>' + esc(g.rot) + '</b></div>' +
+        g.itens.map(i => '<button type="button" class="cg-item" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '">' + esc(i.rot) + '</button>').join('') + '</div>').join('') + '</div>';
+    $$('[data-r]', el).forEach(b => b.onclick = () => irRota(b.dataset.r));
+    $('#iniAvisos').onclick = e => { e.stopPropagation(); const s = $('#btnSino'); if (s) s.click(); };
+  }
   // ------------------------------------------------------------------ estrutura geral
   function abrirModal(titulo, html, cls, travado) {
     $('#modal').innerHTML = '<div class="modal-fundo"' + (travado ? ' data-travado="1"' : '') + '><div class="modal ' + (cls || '') + '" role="dialog" aria-modal="true"><header><h3>' + esc(titulo) + '</h3>' + (travado ? '' : '<button class="fechar" type="button" aria-label="Fechar">×</button>') + '</header><div class="corpo">' + html + '</div></div></div>';
@@ -5758,7 +5929,7 @@
   document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#fotoZoom')) { $('#fotoZoom').remove(); return; } if (!$('#modal [data-travado]')) fecharModal(); });
 
   const RENDER = {
-    painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
+    inicio: renderInicio, painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos,
@@ -5767,7 +5938,7 @@
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
-    painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
+    inicio: () => true, painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
     requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
     ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
@@ -5778,19 +5949,21 @@
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };
   function montarNav() {
-    $$('nav.abas button').forEach(b => b.classList.toggle('oculto', !VISIVEL[b.dataset.aba]()));
-    if (!VISIVEL[UI.aba]()) UI.aba = Object.keys(VISIVEL).find(a => VISIVEL[a]()) || 'painel';
-    $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === UI.aba));
+    if (!VISIVEL[UI.aba]()) UI.aba = 'inicio';
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
-    $$('nav.abas .grupo-nav').forEach(g => { const bs = $$('nav.abas button[data-grupo="' + g.dataset.grupo + '"]'); g.classList.toggle('oculto', !bs.some(b => !b.classList.contains('oculto'))); });
-    $('#usuarioTopo').innerHTML = htmlSino() + '<span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span>' +
-      '<button class="btn peq" type="button" id="btnSenha">Trocar senha</button><button class="btn peq" type="button" id="btnSair">Sair</button>';
+    $('#usuarioTopo').innerHTML = htmlSino() + '<span class="us-wrap"><button type="button" class="us-btn" id="btnUs" aria-haspopup="true"><span class="us-ini">' + esc(String(C.eu.nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase()) + '</span><span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span></button>' +
+      '<div class="us-pop oculto" id="usPop"><button type="button" id="btnSenha">' + svg('chave', 18) + 'Trocar senha</button><button type="button" id="btnSair">' + svg('sair', 18) + 'Sair</button></div></span>';
     $('#btnAtualizar').classList.remove('oculto');
+    $('#btnMenu').classList.remove('oculto'); $('#btnIrPara').classList.remove('oculto');
     ligarSino();
-    $('#btnSenha').onclick = () => trocarSenha(false);
+    $('#btnUs').onclick = e => { e.stopPropagation(); $('#usPop').classList.toggle('oculto'); };
+    $('#btnSenha').onclick = () => { $('#usPop').classList.add('oculto'); trocarSenha(false); };
     $('#btnSair').onclick = sair;
+    desenharMenu(); atualizarMigalhas();
   }
-  function renderAba(a) { if (C) RENDER[a](); }
+  document.addEventListener('click', e => { const p = $('#usPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.us-wrap')) p.classList.add('oculto'); });
+  function renderAba(a) { if (!C) return; RENDER[a](); if (a === UI.aba) sincronizarNav(); }
+  function sincronizarNav() { history.replaceState(null, '', '#' + rotaAtual()); desenharMenu(); atualizarMigalhas(); }
   function renderTudo() {
     $('#nomeOperacao').textContent = (TESTE || C.cfg['Ambiente'] === 'Testes' ? '[TESTE] ' : '') + (C.cfg['Nome da operação'] || 'Almoxarifado');
     const av = $('#avisoTeste');
@@ -5804,13 +5977,10 @@
     if ($('#lData')) guardaLanc();
     if (UI.aba !== a && $('#aba-' + UI.aba)) $('#aba-' + UI.aba).innerHTML = ''; // evita ids repetidos entre telas
     UI.aba = a; UI.edit = null;
-    $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === a));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + a));
     renderAba(a);
-    history.replaceState(null, '', '#' + a);
-    window.scrollTo(0, 0);
+    posNavegar();
   }
-  $$('nav.abas button').forEach(b => b.onclick = () => irPara(b.dataset.aba));
   if (location.hash === '#lancar') history.replaceState(null, '', '#entradas');
   $('#btnAtualizar').onclick = async () => { if (!C) return; const b = $('#btnAtualizar'); b.disabled = true; await recarregar(); toast('Dados atualizados.'); b.disabled = false; };
 
@@ -5827,7 +5997,7 @@
 
   if (DEMO) $('#avisoDemo').classList.remove('oculto');
   if (TESTE) { $('#avisoTeste').classList.remove('oculto'); document.title = '[TESTE] ' + document.title; }
-  const ini = (location.hash || '').slice(1);
-  if (RENDER[ini]) UI.aba = ini;
+  const ini = decodeURIComponent((location.hash || '').slice(1)).split('/');
+  if (RENDER[ini[0]]) { UI.aba = ini[0]; if (ini[1] && SUBROTA[ini[0]]) SUBROTA[ini[0]][1](ini[1]); }
   carregar();
 })();

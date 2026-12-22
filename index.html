@@ -16,64 +16,40 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/styles.css?v=20261222e">
+  <link rel="stylesheet" href="assets/styles.css?v=20261222v1">
 </head>
 <body>
+  <div class="cabeca" id="cabeca">
   <div id="avisoTeste" class="aviso-teste oculto">AMBIENTE DE TESTES</div>
   <div id="avisoDemo" class="aviso-demo oculto">MODO DEMONSTRAÇÃO · dados fictícios, nada é gravado no Google. Configure o endereço da planilha em config.js para usar de verdade.</div>
-
   <header class="topo">
     <div class="topo-inner">
+      <button class="btn-menu oculto" id="btnMenu" type="button" aria-label="Abrir o menu" aria-controls="menu"></button>
       <img class="logo" src="assets/tpc-logo-branco.png" alt="TPC Logística Inteligente">
       <div class="titulo">
-        <h1>Controle de estoque · Almoxarifado</h1>
+        <div class="migalhas" id="migalhas">Controle de estoque · Almoxarifado</div>
         <div class="sub" id="nomeOperacao">&nbsp;</div>
       </div>
       <div class="acoes">
+        <button class="btn-irpara oculto" id="btnIrPara" type="button" title="Ir para uma tela (Ctrl+K)"></button>
         <span id="atualizadoEm"></span>
         <button class="btn peq oculto" id="btnAtualizar" type="button">Atualizar</button>
         <span id="usuarioTopo" class="usuario-topo"></span>
       </div>
     </div>
   </header>
+  </div>
 
   <div id="carregando" class="carregando">Carregando…</div>
   <section id="login" class="oculto"></section>
 
-  <div id="app" class="oculto">
-  <nav class="abas" aria-label="Seções">
-    <div class="inner">
-      <span class="grupo-nav" data-grupo="c">Consultar</span>
-      <button data-aba="painel" data-grupo="c" class="ativa">Painel</button>
-      <button data-aba="estoque" data-grupo="c">Estoque</button>
-      <button data-aba="movimentacoes" data-grupo="c">Movimentações</button>
-      <span class="grupo-nav" data-grupo="l">Lançar</span>
-      <button data-aba="requisicao" data-grupo="l">Requisição</button>
-      <button data-aba="descarte" data-grupo="l">Descarte</button>
-      <button data-aba="ferramentas" data-grupo="l">Ferramentas</button>
-      <button data-aba="equipamentos" data-grupo="l">Equip. de apoio</button>
-      <span class="grupo-nav" data-grupo="w">WMS</span>
-      <button data-aba="entradas" data-grupo="w">Entradas</button>
-      <button data-aba="transferencia" data-grupo="w">Transferência</button>
-      <button data-aba="inventario" data-grupo="w">Inventário</button>
-      <button data-aba="estoque" data-grupo="w">Estoque</button>
-      <button data-aba="wmsMateriais" data-grupo="w">Materiais</button>
-      <button data-aba="wmsEnderecos" data-grupo="w">Endereços</button>
-      <button data-aba="wmsEstrategia" data-grupo="w">Estratégia</button>
-      <span class="grupo-nav" data-grupo="s">Segurança</span>
-      <button data-aba="epi" data-grupo="s">Entrega EPI</button>
-      <button data-aba="epc" data-grupo="s">Empréstimo EPC</button>
-      <button data-aba="higienizacao" data-grupo="s">Higienização</button>
-      <button data-aba="quimicos" data-grupo="s">Químicos e FDS</button>
-      <span class="grupo-nav" data-grupo="g">Gestão</span>
-      <button data-aba="cadastros" data-grupo="g">Cadastros</button>
-      <button data-aba="fechamento" data-grupo="g">Fechamento</button>
-      <button data-aba="administracao" data-grupo="g">Admin.</button>
-    </div>
-  </nav>
-
+  <div id="app" class="casca oculto">
+  <aside class="menu" id="menu" aria-label="Menu"><div class="menu-in" id="menuIn"></div></aside>
+  <div class="menu-fundo" id="menuFundo"></div>
+  <div class="conteudo">
   <main>
-    <section class="aba ativa" id="aba-painel"></section>
+    <section class="aba" id="aba-inicio"></section>
+    <section class="aba" id="aba-painel"></section>
     <section class="aba" id="aba-estoque"></section>
     <section class="aba" id="aba-movimentacoes"></section>
     <section class="aba" id="aba-entradas"></section>
@@ -94,21 +70,21 @@
     <section class="aba" id="aba-fechamento"></section>
     <section class="aba" id="aba-administracao"></section>
   </main>
-  </div>
-
   <footer>TPC · Logística Inteligente — Pronto Express Logística S.A.</footer>
+  </div>
+  </div>
 
   <div id="toast" aria-live="polite"></div>
   <div id="dica"></div>
   <div id="modal"></div>
 
-  <script src="config.js?v=20261222e"></script>
-  <script src="assets/demo.js?v=20261222e"></script>
-  <script src="assets/qr.js?v=20261222e"></script>
-  <script src="assets/caepi-csv.js?v=20261222e"></script>
-  <script src="assets/app.js?v=20261222e"></script>
-  <script src="assets/colunas.js?v=20261222e"></script>
-  <script src="assets/autocompletar.js?v=20261222e"></script>
-  <script src="assets/scanner.js?v=20261222e"></script>
+  <script src="config.js?v=20261222v1"></script>
+  <script src="assets/demo.js?v=20261222v1"></script>
+  <script src="assets/qr.js?v=20261222v1"></script>
+  <script src="assets/caepi-csv.js?v=20261222v1"></script>
+  <script src="assets/app.js?v=20261222v1"></script>
+  <script src="assets/colunas.js?v=20261222v1"></script>
+  <script src="assets/autocompletar.js?v=20261222v1"></script>
+  <script src="assets/scanner.js?v=20261222v1"></script>
 </body>
 </html>
