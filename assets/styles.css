@@ -597,3 +597,9 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
   .topo .acoes { gap: 6px; }
   .migalhas { font-size: 13px; } .migalhas .mp { display: none; }
 }
+
+/* ---------- Listas: cabeçalho congelado (a tabela rola dentro da própria caixa, na altura da tela) ---------- */
+.tab-wrap { overflow: auto; max-height: max(320px, calc(100vh - var(--cab-h) - 32px)); }
+.tab-wrap thead th { position: sticky; top: 0; z-index: 3; box-shadow: inset 0 -2px 0 #d7dfee; }
+.modal .tab-wrap { max-height: 60vh; }
+@media print { .tab-wrap { max-height: none !important; overflow: visible !important; } }

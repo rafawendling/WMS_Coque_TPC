@@ -6067,6 +6067,20 @@
     // seções que ficaram vazias de propósito (campos ocultos, ex.: só ferramentas) somem
     $$('.ficha-sec', formP).forEach(s => { const g = s.querySelector('.form-grade'); if (g && [...g.children].every(x => x.classList.contains('oculto'))) { s.classList.add('oculto'); const b = $('[data-fs="' + s.id + '"]', nav); if (b) b.classList.add('oculto'); } });
   }
+  /** listas com cabeçalho congelado: a 1ª tabela da tela ocupa a altura que sobra até o fim da janela e rola por dentro,
+   *  assim a página quase não rola e o cabeçalho da tabela fica sempre à vista. As de baixo ficam com a altura da janela (CSS). */
+  function ajustarListas() {
+    $$('.aba.ativa .tab-wrap').forEach(w => {
+      if (w.closest('.modal, .ficha')) return;
+      w.style.maxHeight = '';
+      const topo = w.getBoundingClientRect().top + window.scrollY, livre = Math.floor(window.innerHeight - topo - 24);
+      if (livre >= 320 && w.scrollHeight > livre) w.style.maxHeight = livre + 'px';
+    });
+  }
+  let _ajL = 0;
+  const pedirAjusteListas = () => { cancelAnimationFrame(_ajL); _ajL = requestAnimationFrame(ajustarListas); };
+  try { new MutationObserver(pedirAjusteListas).observe(document.querySelector('#app main'), { childList: true, subtree: true }); } catch (e) { }
+  window.addEventListener('resize', pedirAjusteListas);
   // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
   function renderInicio() {
     const el = $('#aba-inicio'), L = folhas(), porR = {}; L.forEach(x => { porR[x.r] = x; });
