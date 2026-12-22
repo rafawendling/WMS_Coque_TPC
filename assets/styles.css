@@ -649,3 +649,53 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .dt-cab { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; padding-bottom: 10px; border-bottom: 1px solid var(--gray-100); margin-bottom: 8px; }
 .dt-cab strong { font-size: 16px; color: var(--blue-2728); }
 .dt-acoes { margin-left: auto; display: flex; gap: 8px; }
+
+/* WMS → Layout (planta 2D) */
+.lay-barra { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: flex-end; margin-bottom: 10px; }
+.lay-barra .campo { min-width: 150px; }
+.lay-esp { flex: 1 1 0; }
+.lay-modo { display: inline-flex; border: 1px solid var(--blue-2728); }
+.lay-modo button { border: 0; background: var(--white); padding: 7px 16px; cursor: pointer; color: var(--blue-2728); font-weight: 700; }
+.lay-modo button.ativo { background: var(--blue-2728); color: var(--white); }
+.lay-zoom { display: inline-flex; gap: 4px; }
+.lay-corpo { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
+.lay-corpo.montar { grid-template-columns: 180px minmax(0, 1fr) 300px; }
+.lay-folha { background: var(--white); border: 1px solid #d7dfee; overflow: auto; max-height: calc(100vh - 220px); min-height: 360px; }
+.lay-folha svg { display: block; user-select: none; -webkit-user-select: none; }
+.lay-folha [data-pc], .lay-folha [data-loc] { cursor: pointer; }
+.lay-folha [data-pc]:focus { outline: none; }
+.lay-ed svg { touch-action: none; }
+.lay-ed [data-pc] { cursor: move; }
+.lay-ed .lay-alca { cursor: nwse-resize; }
+.lay-pal, .lay-lado { background: var(--white); border: 1px solid #d7dfee; padding: 12px; max-height: calc(100vh - 220px); overflow: auto; }
+.lay-pal h4, .lay-lado h4 { margin: 0 0 8px; font-size: 14px; color: var(--blue-2728); }
+.lay-lado .campo { margin-bottom: 8px; }
+.lay-peca { display: block; width: 100%; text-align: left; border: 1px solid #cfdaf0; background: var(--white); padding: 6px 8px; margin-bottom: 5px; cursor: grab; font-size: 12px; }
+.lay-peca:hover { background: var(--wave); }
+.lay-grp { margin-bottom: 8px; }
+.lay-grp-cab { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; margin-bottom: 4px; }
+.lnk { border: 0; background: none; color: var(--blue-2728); text-decoration: underline; cursor: pointer; font-size: 12px; padding: 0; }
+.lay-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lay-bts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.lay-frente { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 12px; border: 2px solid var(--blue-2728); border-top-width: 4px; padding: 3px; background: #f4f6fa; }
+.lay-niv { display: flex; gap: 3px; }
+.lay-pos { flex: 1; border: 1px solid rgba(0,0,0,.1); padding: 6px 8px; font-size: 12px; cursor: pointer; text-align: left; min-height: 32px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lay-pos.sel { outline: 3px solid var(--ink-900); outline-offset: -3px; }
+.lay-end { border-top: 1px solid var(--gray-100); padding-top: 10px; }
+.lay-lin { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; border-bottom: 1px dotted var(--gray-100); }
+.lay-lin span { color: var(--gray-500); }
+.lay-lin b { text-align: right; font-weight: 600; }
+.lay-itens { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+.lay-itens th { text-align: left; background: var(--blue-2728); color: var(--white); padding: 4px 6px; font-weight: 600; }
+.lay-itens td { padding: 5px 6px; border-bottom: 1px solid var(--gray-100); vertical-align: top; }
+.lay-itens .num { text-align: right; white-space: nowrap; }
+.lay-acoes { white-space: nowrap; text-align: right; }
+.lay-acoes .btn { margin: 0 0 3px 3px; }
+.lay-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.lay-kpis div { background: var(--wave); padding: 8px; }
+.lay-kpis span { display: block; font-size: 11px; color: var(--gray-500); }
+.lay-kpis b { font-size: 18px; color: var(--blue-2728); }
+.lay-legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-700); }
+.lay-legenda i { display: inline-block; width: 14px; height: 14px; vertical-align: -3px; margin-right: 5px; border: 1px solid rgba(0,0,0,.15); }
+.lay-vazio { padding: 32px; text-align: center; }
+@media (max-width: 1000px) { .lay-corpo, .lay-corpo.montar { grid-template-columns: 1fr; } .lay-pal, .lay-lado, .lay-folha { max-height: none; } .lay-folha { min-height: 0; } }

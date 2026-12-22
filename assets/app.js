@@ -6071,6 +6071,540 @@
     if (!gravaMod('cad_armazenagem')) somenteLeitura(el);
   }
 
+  // ------------------------------------------------------------------ LAYOUT (planta 2D do estoque)
+  // Só desenho: cada estrutura aponta para os endereços pelo tipo de depósito e pelas partes do código antes do "Nível"
+  // (estrutura do tipo de depósito). Nada aqui grava endereço ou saldo. Servidor: salvarLayout / excluirLayout (permissão armazenagem).
+  const LAY_TIPOS = {
+    estante: { rot: 'Estante', w: 2, p: 0.5, h: 2, liga: 1 },
+    portapalete: { rot: 'Porta-palete', w: 2.7, p: 1.1, h: 4.5, liga: 1 },
+    piso: { rot: 'Área de piso', w: 2, p: 2, liga: 1 },
+    corredor: { rot: 'Corredor', w: 4, p: 1.2 },
+    parede: { rot: 'Parede', w: 4, p: 0.15 },
+    porta: { rot: 'Porta', w: 0.9, p: 0.15 }
+  };
+  const LAY_CORES = [['saldo', 'Com saldo × vazio'], ['ocup', 'Ocupação (peso/volume)'], ['aArm', 'Área de armazenamento'], ['tipoPos', 'Tipo de posição'], ['bloq', 'Bloqueio'], ['mat', 'Material (onde está)']];
+  const LAY_PAL = ['#0047bb', '#71cc98', '#69b3e7', '#e0a030', '#8e6cc9', '#d0607a', '#3a9d9b', '#9a7b4f', '#3a5dae', '#b5c934'];
+  const LAY_VAZIO = '#e4e8ef', LAY_HACH = 'url(#layHach)';
+  const m3 = v => Math.round(v * 1000) / 1000;
+  const fmtM = v => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m';
+
+  function layPlantas() {
+    return (DB.layouts || []).map(x => { let pc = []; try { pc = JSON.parse(x['Peças'] || '[]'); } catch (e) { pc = []; }
+      return { planta: String(x['Planta']).trim().toUpperCase(), desc: String(x['Descrição'] || ''), larg: num(x['Largura (m)']), comp: num(x['Comprimento (m)']),
+        pecas: Array.isArray(pc) ? pc : [], versao: Number(x['Versão']) || 0, por: x['Alterado por'] || '', em: String(x['Alterado em'] || '') }; })
+      .sort((a, b) => a.planta.localeCompare(b.planta));
+  }
+  /** posição da parte "Nível" na estrutura do tipo de depósito (-1 = não tem nível) */
+  function layINiv(dep) { const a = C.areas.find(x => x.cod === dep); return a ? a.est.findIndex(e => /^n[ií]vel/i.test(e.nome.trim())) : -1; }
+  const layPartes = l => l.partes.length ? l.partes : l.cod.split('-').slice(1);
+  /** endereços do tipo de depósito em grupos: com Nível, um grupo por estante (partes antes do nível); sem Nível, o depósito inteiro */
+  function layGrupos(dep) {
+    const iN = layINiv(dep), g = {};
+    C.locais.filter(l => l.area === dep && l.ativo && layPartes(l).length).forEach(l => {
+      const k = iN > 0 ? layPartes(l).slice(0, iN).join('-') : '';
+      (g[k] = g[k] || []).push(l);
+    });
+    return g;
+  }
+  const layNomeGrupo = (dep, k) => dep + (k ? '-' + k : '');
+  /** endereços da peça para desenhar: níveis de baixo para cima, cada um com as posições lado a lado */
+  function layEstrutura(pc) {
+    if (!pc.dep) return null;
+    const ls = (layGrupos(pc.dep)[pc.chave || ''] || []).slice().sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
+    const iN = layINiv(pc.dep), niv = {};
+    ls.forEach(l => { const n = iN >= 0 ? (layPartes(l)[iN] || '') : l.cod; (niv[n] = niv[n] || []).push(l); });
+    const niveis = Object.keys(niv).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })).map(n => ({ n, locs: niv[n] }));
+    return { locs: ls, niveis, temNivel: iN >= 0 };
+  }
+  /** contexto de cores: ocupação, itens por endereço e cores das áreas/tipos de posição */
+  function layCtx(V) {
+    const itens = {};
+    C.mats.forEach(m => Object.keys(m.locs).forEach(k => { const q = m.locs[k]; if (q > 1e-9) (itens[k] = itens[k] || []).push({ m, q }); }));
+    const pal = lista => { const o = {}; lista.forEach((c, i) => { o[c] = LAY_PAL[i % LAY_PAL.length]; }); return o; };
+    return { occ: ocupacao(), itens, palA: pal(C.areasArm.map(a => a.cod)), palT: pal(C.tiposPos.map(t => t.cod)), mat: V.mat ? C.mapa[V.mat] : null };
+  }
+  function layInfo(l, ctx) {
+    const x = ctx.occ[l.cod], itens = ctx.itens[l.cod] || [];
+    const pct = x && (x.pPeso != null || x.pVol != null) ? Math.max(x.pPeso || 0, x.pVol || 0) : null;
+    return { l, x, itens, pct, saldo: itens.length > 0, qMat: ctx.mat ? (ctx.mat.locs[l.cod] || 0) : 0 };
+  }
+  const corOcup = p => p <= 0 ? LAY_VAZIO : p < 50 ? '#b9d3f5' : p < 85 ? '#5b8ee0' : p <= 100 ? '#e0a030' : '#c00000';
+  const corBloq = l => l.blEnt && l.blSai ? '#7a0000' : l.blSai ? '#c00000' : l.blEnt ? '#e0a030' : LAY_VAZIO;
+  const corTexto = f => ['#0047bb', '#5b8ee0', '#c00000', '#7a0000', '#8e6cc9', '#d0607a', '#3a9d9b', '#9a7b4f', '#3a5dae', '#7fa6e6'].includes(f) ? '#fff' : '#1d1d1b';
+  /** cor de um endereço no modo escolhido */
+  function layCorLoc(i, V, ctx) {
+    switch (V.cor) {
+      case 'ocup': return i.pct == null ? (i.saldo ? LAY_HACH : LAY_VAZIO) : corOcup(i.pct);
+      case 'aArm': return i.l.aArm ? ctx.palA[i.l.aArm] || '#9aa5b8' : LAY_VAZIO;
+      case 'tipoPos': return i.l.tipoPos ? ctx.palT[i.l.tipoPos] || '#9aa5b8' : LAY_VAZIO;
+      case 'bloq': return corBloq(i.l);
+      case 'mat': return i.qMat > 1e-9 ? '#e0a030' : LAY_VAZIO;
+      default: return i.saldo ? '#0047bb' : LAY_VAZIO;
+    }
+  }
+  const layTxtLoc = (i, V) => V.cor === 'ocup' ? (i.pct == null ? (i.saldo ? 'sem medida' : 'vazio') : Math.round(i.pct) + '%')
+    : V.cor === 'aArm' ? (i.l.aArm || '—') : V.cor === 'tipoPos' ? (i.l.tipoPos || '—')
+    : V.cor === 'bloq' ? (i.l.blEnt && i.l.blSai ? 'bloq. entrada e saída' : i.l.blSai ? 'bloq. saída' : i.l.blEnt ? 'bloq. entrada' : 'livre')
+    : V.cor === 'mat' ? (i.qMat > 1e-9 ? qtd(i.qMat) + ' ' + ctx_un() : '—') : (i.saldo ? i.itens.length + (i.itens.length > 1 ? ' itens' : ' item') : 'vazio');
+  function ctx_un() { const m = UI.lay && UI.lay.mat ? C.mapa[UI.lay.mat] : null; return m ? m.un : ''; }
+  /** cor e texto da estrutura inteira (vista de cima) */
+  function layResumo(pc, V, ctx) {
+    const E = layEstrutura(pc);
+    if (!E || !E.locs.length) return { f: '#f4f6fa', t: pc.dep ? 'sem endereços' : 'não ligada', infos: [] };
+    const infos = E.locs.map(l => layInfo(l, ctx)), n = infos.length;
+    const iguais = k => { const s = new Set(infos.map(i => i.l[k])); return s.size === 1 ? [...s][0] : (s.size ? '*' : ''); };
+    let f, t;
+    if (V.cor === 'ocup') {
+      const ps = infos.filter(i => i.pct != null).map(i => i.pct);
+      if (ps.length) { const mx = Math.max(...ps); f = corOcup(mx); t = 'máx. ' + Math.round(mx) + '%'; } else { f = infos.some(i => i.saldo) ? LAY_HACH : LAY_VAZIO; t = infos.some(i => i.saldo) ? 'sem medida' : 'vazia'; }
+    } else if (V.cor === 'aArm' || V.cor === 'tipoPos') {
+      const k = V.cor, v = iguais(k), pal = k === 'aArm' ? ctx.palA : ctx.palT;
+      f = v === '*' ? '#9aa5b8' : v ? pal[v] || '#9aa5b8' : LAY_VAZIO; t = v === '*' ? 'vários' : v || 'sem ' + (k === 'aArm' ? 'área' : 'tipo');
+    } else if (V.cor === 'bloq') {
+      const b = infos.filter(i => i.l.blEnt || i.l.blSai);
+      f = b.length ? corBloq({ blEnt: b.some(i => i.l.blEnt), blSai: b.some(i => i.l.blSai) }) : LAY_VAZIO; t = b.length ? b.length + ' bloqueado(s)' : 'livre';
+    } else if (V.cor === 'mat') {
+      const c = infos.filter(i => i.qMat > 1e-9).length; f = c ? '#e0a030' : LAY_VAZIO; t = c ? c + ' posição(ões)' : '';
+    } else {
+      const c = infos.filter(i => i.saldo).length; f = !c ? LAY_VAZIO : c === n ? '#0047bb' : '#7fa6e6'; t = c + '/' + n;
+    }
+    return { f, t, infos };
+  }
+  /** a peça some (fica clara) com os filtros de tipo de depósito e área de armazenamento */
+  function layApagada(pc, V) {
+    if (!LAY_TIPOS[pc.tipo].liga) return false;
+    if (V.dep && pc.dep !== V.dep) return true;
+    if (V.aArm) { const E = layEstrutura(pc); if (!E || !E.locs.some(l => l.aArm === V.aArm)) return true; }
+    if (V.cor === 'mat' && V.mat) { const E = layEstrutura(pc); if (!E || !E.locs.some(l => (C.mapa[V.mat].locs[l.cod] || 0) > 1e-9)) return true; }
+    return false;
+  }
+
+  /** planta em uso: o rascunho (Montar) ou a gravada (Ver) */
+  function layAtual() { const V = UI.lay; return V.modo === 'montar' && V.rasc ? V.rasc : layPlantas().find(p => p.planta === V.planta) || null; }
+  const layTr = pc => 'translate(' + pc.x + ' ' + pc.y + ') rotate(' + (pc.rot || 0) + ' ' + pc.w / 2 + ' ' + pc.p / 2 + ')';
+
+  function renderLayout() {
+    const el = $('#aba-wmsLayout');
+    const V = UI.lay = UI.lay || { planta: '', modo: 'ver', cor: 'saldo', dep: '', aArm: '', mat: '', zoom: 1, sel: '', selLoc: '', grade: 0.25, rasc: null, hist: [] };
+    const pls = layPlantas(), ed = pode('armazenagem');
+    if (!ed && V.modo === 'montar') { V.modo = 'ver'; V.rasc = null; }
+    if (!V.rasc && V.modo === 'montar') V.modo = 'ver';
+    if (!pls.some(p => p.planta === V.planta) && !(V.rasc && V.rasc.novo)) V.planta = pls.length ? pls[0].planta : '';
+    const P = layAtual();
+    const cab = '<h2 class="secao">WMS · Layout</h2>';
+    if (!P) {
+      el.innerHTML = cab + '<div class="painel lay-vazio"><p>Nenhuma planta desenhada ainda.</p>' +
+        (ed ? '<p class="nota">Comece pela planta de um local físico (sala ou galpão) com as medidas. Depois arraste estantes, áreas de piso, corredores, paredes e portas na folha quadriculada.</p><button class="btn prim" type="button" id="layNova">+ Nova planta</button>'
+          : '<p class="nota">Quem tem a permissão "Configurar armazenagem" monta as plantas em WMS → Layout.</p>') + '</div>';
+      if ($('#layNova')) $('#layNova').onclick = layNovaPlanta;
+      return;
+    }
+    const mont = V.modo === 'montar';
+    const deps = Array.from(new Set(P.pecas.filter(p => p.dep).map(p => p.dep))).sort();
+    const aArms = C.areasArm.filter(a => deps.includes(a.dep));
+    const optsPl = pls.map(p => '<option value="' + esc(p.planta) + '"' + (p.planta === V.planta ? ' selected' : '') + '>' + esc(p.planta + ' · ' + p.desc) + '</option>').join('') +
+      (V.rasc && V.rasc.novo ? '<option selected>' + esc(V.rasc.planta + ' · ' + V.rasc.desc + ' (nova)') + '</option>' : '');
+    const barra = '<div class="lay-barra">' +
+      '<div class="campo"><label for="layPl">Planta</label><select id="layPl"' + (mont ? ' disabled' : '') + '>' + optsPl + '</select></div>' +
+      (ed ? '<div class="lay-modo" role="group" aria-label="Modo"><button type="button" data-modo="ver" class="' + (mont ? '' : 'ativo') + '" aria-pressed="' + !mont + '">Ver</button><button type="button" data-modo="montar" class="' + (mont ? 'ativo' : '') + '" aria-pressed="' + mont + '">Montar</button></div>' : '') +
+      (mont ? '<div class="campo"><label for="layGrade">Quadrícula</label><select id="layGrade">' + [0.1, 0.25, 0.5, 1].map(g => '<option value="' + g + '"' + (g === V.grade ? ' selected' : '') + '>' + fmtM(g) + '</option>').join('') + '</select></div>' +
+        '<button class="btn" type="button" id="layDesf"' + (V.hist.length ? '' : ' disabled') + ' title="Ctrl+Z">Desfazer</button>' +
+        '<button class="btn" type="button" id="layDesc">Descartar</button><button class="btn prim" type="button" id="laySalvar">Salvar</button>' +
+        (V.rasc.novo ? '' : '<button class="btn" type="button" id="layExp">Exportar</button>')
+        : '<div class="campo"><label for="layCor">Colorir por</label><select id="layCor">' + LAY_CORES.map(c => '<option value="' + c[0] + '"' + (c[0] === V.cor ? ' selected' : '') + '>' + c[1] + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label for="layDep">Tipo de depósito</label><select id="layDep"><option value="">Todos</option>' + deps.map(d => '<option' + (d === V.dep ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label for="layAA">Área de armazenamento</label><select id="layAA"><option value="">Todas</option>' + aArms.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === V.aArm ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('') + '</select></div>' +
+        (V.cor === 'mat' ? '<div class="campo" style="min-width:min(320px,100%)"><label for="layMat">Material</label><input type="text" id="layMat" list="dlLay" placeholder="Código ou descrição" value="' + esc(V.mat && C.mapa[V.mat] ? V.mat + ' — ' + C.mapa[V.mat].desc : '') + '">' +
+          '<datalist id="dlLay">' + C.mats.filter(m => temSaldoEnd(m)).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '"></option>').join('') + '</datalist></div>' : '') +
+        (ed ? '<span class="lay-esp"></span><button class="btn" type="button" id="layNova">+ Nova planta</button><button class="btn" type="button" id="layImp">Importar</button><button class="btn" type="button" id="layExp">Exportar</button><button class="btn perigo" type="button" id="layExc">Excluir planta</button>' : '')) +
+      '<span class="lay-esp"></span><div class="lay-zoom" role="group" aria-label="Zoom"><button class="btn peq" type="button" data-zoom="-1" aria-label="Diminuir">−</button><button class="btn peq" type="button" data-zoom="0">Ajustar</button><button class="btn peq" type="button" data-zoom="1" aria-label="Aumentar">+</button></div>' +
+      '</div>';
+    el.innerHTML = cab + barra + '<div class="lay-corpo' + (mont ? ' montar' : '') + '">' + (mont ? '<aside class="lay-pal" id="layPal"></aside>' : '') +
+      '<div class="lay-folha' + (mont ? ' lay-ed' : '') + '" id="layFolha"></div><aside class="lay-lado" id="layLado"></aside></div><div class="lay-legenda" id="layLeg"></div>' +
+      '<p class="nota">' + (mont ? 'Arraste as peças para a folha ou clique para incluir. Selecionada: arraste para mover, puxe o canto para mudar o tamanho; setas movem, R gira 90°, Delete tira do desenho, Ctrl+D duplica. O desenho não altera endereços nem saldos.'
+        : 'Planta ' + esc(P.planta) + ' · ' + fmtM(P.larg) + ' × ' + fmtM(P.comp) + (P.por ? ' · alterada por ' + esc(P.por) + (P.em ? ' em ' + esc(fmtD(P.em)) : '') : '') + '. Clique numa estrutura para ver os níveis.') + '</p>' +
+      '<input type="file" id="layArq" accept=".json,application/json" class="oculto">';
+    ligarLayout(el);
+    if (mont) layPaleta();
+    layDesenhar();
+  }
+
+  function ligarLayout(el) {
+    const V = UI.lay;
+    $('#layPl').onchange = e => { V.planta = e.target.value; V.sel = ''; V.selLoc = ''; renderLayout(); };
+    $$('[data-modo]', el).forEach(b => b.onclick = () => {
+      if (b.dataset.modo === V.modo) return;
+      if (b.dataset.modo === 'montar') { const P = layAtual(); V.rasc = Object.assign(JSON.parse(JSON.stringify(P)), { novo: false, sujo: false }); V.hist = []; V.modo = 'montar'; }
+      else { if (V.rasc && V.rasc.sujo && !confirmar('Descartar as alterações não salvas da planta?')) return; V.rasc = null; V.modo = 'ver'; }
+      V.sel = ''; V.selLoc = ''; renderLayout();
+    });
+    $$('[data-zoom]', el).forEach(b => b.onclick = () => { const z = +b.dataset.zoom; V.zoom = z ? Math.max(0.4, Math.min(6, V.zoom * (z > 0 ? 1.25 : 0.8))) : 1; layDesenhar(); });
+    const ch = (id, fn) => { if ($('#' + id)) $('#' + id).onchange = fn; };
+    ch('layCor', e => { V.cor = e.target.value; renderLayout(); });
+    ch('layDep', e => { V.dep = e.target.value; layDesenhar(); });
+    ch('layAA', e => { V.aArm = e.target.value; layDesenhar(); });
+    ch('layGrade', e => { V.grade = +e.target.value; layDesenhar(); });
+    if ($('#layMat')) $('#layMat').oninput = e => { const m = matDoTexto(e.target.value); if (m || !e.target.value) { V.mat = m ? m.cod : ''; layDesenhar(); } };
+    if ($('#layNova')) $('#layNova').onclick = layNovaPlanta;
+    if ($('#layDesf')) $('#layDesf').onclick = layDesfazer;
+    if ($('#layDesc')) $('#layDesc').onclick = () => {
+      if (V.rasc.sujo && !confirmar('Descartar as alterações não salvas?')) return;
+      const nova = V.rasc.novo; V.rasc = null; V.modo = 'ver'; V.sel = ''; if (nova) V.planta = ''; renderLayout();
+    };
+    if ($('#laySalvar')) $('#laySalvar').onclick = laySalvar;
+    if ($('#layExp')) $('#layExp').onclick = layExportar;
+    if ($('#layImp')) $('#layImp').onclick = () => $('#layArq').click();
+    $('#layArq').onchange = layImportar;
+    if ($('#layExc')) $('#layExc').onclick = async e => {
+      const P = layAtual(); if (!confirmar('Excluir a planta ' + P.planta + '? Só o desenho é apagado; endereços e saldos continuam.')) return;
+      e.target.disabled = true; const r = await enviar('excluirLayout', { planta: P.planta }); e.target.disabled = false;
+      if (!r.ok) { toast(r.erro, 'erro'); return; }
+      toast('Planta ' + P.planta + ' excluída.'); V.planta = ''; V.sel = ''; await recarregar();
+    };
+  }
+
+  /** desenha a folha, o painel do lado e a legenda */
+  function layDesenhar() { laySvg(); layLado(); layLegenda(); }
+
+  function laySvg() {
+    const V = UI.lay, P = layAtual(), F = $('#layFolha');
+    if (!P || !F) return;
+    const mont = V.modo === 'montar', M = 0.7;
+    const W = P.larg + 2 * M, H = P.comp + 2 * M;
+    const fit = Math.max(8, Math.min((F.clientWidth - 4) / W, Math.max(360, window.innerHeight - 260) / H));
+    const e = fit * V.zoom, fs = 12 / e, ctx = layCtx(V);
+    let g = mont ? V.grade : 1; while (g * e < 7) g *= 2;
+    const sel = V.sel;
+    const pecas = P.pecas.slice().sort((a, b) => (a.tipo === 'corredor' ? -1 : 0) - (b.tipo === 'corredor' ? -1 : 0));
+    const corpo = pecas.map(pc => layPecaSvg(pc, V, ctx, fs, pc.id === sel, mont)).join('');
+    F.innerHTML = '<svg id="laySvg" role="img" aria-label="Planta ' + esc(P.planta) + ' vista de cima, ' + P.pecas.length + ' peças" width="' + Math.round(W * e) + '" height="' + Math.round(H * e) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs><pattern id="layGr" width="' + g + '" height="' + g + '" patternUnits="userSpaceOnUse"><path d="M' + g + ' 0H0V' + g + '" fill="none" stroke="#dfe6f2" stroke-width="' + (1 / e) + '"/></pattern>' +
+      '<pattern id="layGr1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#c3cfe4" stroke-width="' + (1 / e) + '"/></pattern>' +
+      '<pattern id="layHach" width="0.2" height="0.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.2" height="0.2" fill="#eef2f8"/><rect width="0.07" height="0.2" fill="#9aa5b8"/></pattern></defs>' +
+      '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="#fff"/>' +
+      (mont ? '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="url(#layGr)"/>' : '') +
+      '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="url(#layGr1)" stroke="#1d1d1b" stroke-width="' + (3 / e) + '" data-fundo="1"/>' +
+      '<text x="' + P.larg / 2 + '" y="' + (-0.25) + '" font-size="' + fs + '" text-anchor="middle" fill="#626261">' + fmtM(P.larg) + '</text>' +
+      '<text x="' + (-0.25) + '" y="' + P.comp / 2 + '" font-size="' + fs + '" text-anchor="middle" fill="#626261" transform="rotate(-90 ' + (-0.25) + ' ' + P.comp / 2 + ')">' + fmtM(P.comp) + '</text>' +
+      corpo + '</svg>';
+    ligarSvg(e);
+  }
+
+  function layPecaSvg(pc, V, ctx, fs, sel, mont) {
+    const T = LAY_TIPOS[pc.tipo] || LAY_TIPOS.corredor, w = pc.w, p = pc.p;
+    const apag = !mont && layApagada(pc, V);
+    const lw = 1 / (12 / fs) ; // 1 px
+    let s = '';
+    if (pc.tipo === 'parede') s = '<rect width="' + w + '" height="' + p + '" fill="#3b3b3b"/>';
+    else if (pc.tipo === 'porta') s = '<rect y="' + (p - w) + '" width="' + w + '" height="' + w + '" fill="transparent"/><rect width="' + w + '" height="' + p + '" fill="#fff" stroke="#0047bb" stroke-width="' + 2 * lw + '"/><path d="M0 ' + p + 'V' + (p - w) + 'A' + w + ' ' + w + ' 0 0 1 ' + w + ' ' + p + '" fill="none" stroke="#0047bb" stroke-width="' + lw + '" stroke-dasharray="' + 4 * lw + ' ' + 3 * lw + '"/>';
+    else if (pc.tipo === 'corredor') s = '<rect width="' + w + '" height="' + p + '" fill="#f7f9fc" stroke="#9aa5b8" stroke-width="' + lw + '" stroke-dasharray="' + 6 * lw + ' ' + 4 * lw + '"/>' + layRot(pc.nome || 'corredor', w, p, fs, '#626261');
+    else if (pc.tipo === 'piso') {
+      const E = layEstrutura(pc), n = E ? E.locs.length : 0;
+      s = '<rect width="' + w + '" height="' + p + '" fill="#fbfcfe" stroke="#626261" stroke-width="' + lw + '" stroke-dasharray="' + 5 * lw + ' ' + 3 * lw + '"/>';
+      if (n) {
+        const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * w / p)))), rows = Math.ceil(n / cols), cw = w / cols, chh = p / rows, pd = Math.min(cw, chh) * 0.06;
+        s += E.locs.map((l, k) => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx), cx = (k % cols) * cw, cy = Math.floor(k / cols) * chh;
+          return '<g data-loc="' + esc(l.cod) + '"><rect x="' + (cx + pd) + '" y="' + (cy + pd) + '" width="' + (cw - 2 * pd) + '" height="' + (chh - 2 * pd) + '" fill="' + f + '" stroke="' + (V.selLoc === l.cod ? '#1d1d1b' : 'rgba(0,0,0,.12)') + '" stroke-width="' + (V.selLoc === l.cod ? 3 : 1) * lw + '"/>' +
+            (cw * 12 / fs > 34 && chh * 12 / fs > 14 ? '<text x="' + (cx + cw / 2) + '" y="' + (cy + chh / 2) + '" font-size="' + fs * 0.85 + '" text-anchor="middle" dominant-baseline="central" fill="' + corTexto(f) + '" pointer-events="none">' + esc(layPartes(l).join('-')) + '</text>' : '') + '</g>'; }).join('');
+      }
+      s += layRot((pc.nome || 'piso') + (n ? '' : pc.dep ? ' · sem endereços' : ' · não ligada'), w, n ? 0 : p, fs, '#626261', n ? -0.6 : 0);
+    } else {
+      const R = layResumo(pc, V, ctx);
+      s = '<rect width="' + w + '" height="' + p + '" fill="' + R.f + '" stroke="#0047bb" stroke-width="' + 1.5 * lw + '"/>';
+      if (pc.tipo === 'portapalete') s += '<path d="M0 0L' + w + ' ' + p + 'M' + w + ' 0L0 ' + p + '" stroke="rgba(0,0,0,.18)" stroke-width="' + lw + '"/>';
+      s += layRot((pc.nome || T.rot) + (R.t ? ' · ' + R.t : ''), w, p, fs, R.f === LAY_HACH ? '#1d1d1b' : corTexto(R.f));
+    }
+    if (sel) s += '<rect x="' + (-2 * lw) + '" y="' + (-2 * lw) + '" width="' + (w + 4 * lw) + '" height="' + (p + 4 * lw) + '" fill="none" stroke="#1d1d1b" stroke-width="' + 2 * lw + '" stroke-dasharray="' + 4 * lw + ' ' + 2 * lw + '" pointer-events="none"/>' +
+      (mont ? '<rect class="lay-alca" data-alca="1" x="' + (w - 5 * lw) + '" y="' + (p - 5 * lw) + '" width="' + 10 * lw + '" height="' + 10 * lw + '" fill="#fff" stroke="#1d1d1b" stroke-width="' + 1.5 * lw + '"/>' : '');
+    return '<g data-pc="' + esc(pc.id) + '" transform="' + layTr(pc) + '"' + (apag ? ' opacity="0.22"' : '') + ' tabindex="0" role="button" aria-label="' + esc((pc.nome || T.rot)) + '">' + s + '</g>';
+  }
+  /** rótulo centrado; some se não cabe */
+  function layRot(txt, w, p, fs, cor, dy) {
+    const px = 12 / fs, cab = Math.floor(w * px / 6.6);
+    if (cab < 3 || (p && p * px < 11)) return '';
+    if (txt.length > cab && txt.indexOf(' · ') > 0) txt = txt.split(' · ')[0]; // não cabe: fica só o nome
+    const t = txt.length > cab ? txt.slice(0, cab - 1) + '…' : txt;
+    return '<text x="' + w / 2 + '" y="' + (p ? p / 2 : (dy || 0) * fs) + '" font-size="' + fs + '" text-anchor="middle" dominant-baseline="central" fill="' + cor + '" pointer-events="none">' + esc(t) + '</text>';
+  }
+
+  function ligarSvg(e) {
+    const V = UI.lay, svg = $('#laySvg'), mont = V.modo === 'montar';
+    if (!svg) return;
+    const toM = (ev, alvo) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform((alvo || svg).getScreenCTM().inverse()); };
+    if (!mont) {
+      svg.onclick = ev => {
+        const lc = ev.target.closest('[data-loc]'), g = ev.target.closest('[data-pc]');
+        if (lc) { V.sel = g ? g.dataset.pc : ''; V.selLoc = lc.dataset.loc; } else if (g) { V.sel = g.dataset.pc; V.selLoc = ''; } else { V.sel = ''; V.selLoc = ''; }
+        laySvg(); layLado();
+      };
+      svg.onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.closest('[data-pc]')) { ev.preventDefault(); V.sel = ev.target.closest('[data-pc]').dataset.pc; V.selLoc = ''; laySvg(); layLado(); } };
+      return;
+    }
+    const snap = v => m3(Math.round(v / V.grade) * V.grade), ctx = layCtx(V), fs = 12 / e;
+    const gDe = id => svg.querySelector('[data-pc="' + CSS.escape(id) + '"]');
+    /** redesenha só a peça (o svg continua o mesmo e o arrasto não se perde) */
+    const trocaG = (pc, sel) => { const g = gDe(pc.id); if (!g) return null; g.insertAdjacentHTML('afterend', layPecaSvg(pc, V, ctx, fs, sel, true)); g.remove(); return gDe(pc.id); };
+    let arr = null;
+    svg.onpointerdown = ev => {
+      const g = ev.target.closest('[data-pc]');
+      if (!g) { if (V.sel) { V.sel = ''; laySvg(); layLado(); } return; }
+      const pc = V.rasc.pecas.find(x => x.id === g.dataset.pc); if (!pc) return;
+      let gg = g;
+      if (V.sel !== pc.id) { const ant = V.rasc.pecas.find(x => x.id === V.sel); V.sel = pc.id; if (ant) trocaG(ant, false); gg = trocaG(pc, true); layLado(); }
+      arr = { pc, g: gg, alca: !!ev.target.closest('[data-alca]'), p0: toM(ev), x0: pc.x, y0: pc.y, moveu: false };
+      try { svg.setPointerCapture(ev.pointerId); } catch (x) { /* sem captura: o arrasto segue enquanto o ponteiro estiver na folha */ }
+      ev.preventDefault();
+    };
+    svg.onpointermove = ev => {
+      if (!arr) return;
+      const pc = arr.pc;
+      if (!arr.moveu) { layHist(); arr.moveu = true; }
+      if (arr.alca) { const lp = toM(ev, arr.g); pc.w = Math.max(V.grade, snap(lp.x)); pc.p = Math.max(Math.min(V.grade, 0.1), snap(lp.y)); arr.g = trocaG(pc, true); return; }
+      const p = toM(ev); pc.x = snap(arr.x0 + p.x - arr.p0.x); pc.y = snap(arr.y0 + p.y - arr.p0.y);
+      arr.g.setAttribute('transform', layTr(pc));
+    };
+    const fim = () => { if (!arr) return; const m = arr.moveu; arr = null; if (m) { V.rasc.sujo = true; laySvg(); layLado(); } };
+    svg.onpointerup = fim; svg.onpointercancel = fim;
+    // soltar peça arrastada da paleta
+    svg.ondragover = ev => ev.preventDefault();
+    svg.ondrop = ev => { ev.preventDefault(); let d = null; try { d = JSON.parse(ev.dataTransfer.getData('text/plain')); } catch (x) { return; } const p = toM(ev); layIncluir(d, snap(p.x), snap(p.y)); };
+  }
+
+  /** paleta: peças e estruturas ainda não desenhadas ("Sem lugar") */
+  function layPaleta() {
+    const V = UI.lay, el = $('#layPal'); if (!el) return;
+    let ocultos = []; try { ocultos = JSON.parse(localStorage.getItem('layOcultos') || '[]'); } catch (e) { ocultos = []; }
+    const usados = {};
+    layPlantas().forEach(p => { if (p.planta !== V.rasc.planta) p.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = p.planta; }); });
+    V.rasc.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = V.rasc.planta; });
+    const grupos = [];
+    C.areas.filter(a => a.ativo).forEach(a => { const g = layGrupos(a.cod), iN = layINiv(a.cod);
+      Object.keys(g).sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true })).forEach(k => { if (!usados[a.cod + '|' + k]) grupos.push({ dep: a.cod, chave: k, n: g[k].length, piso: iN < 0, locs: g[k] }); }); });
+    const vis = grupos.filter(x => !ocultos.includes(x.dep)), nOc = new Set(grupos.filter(x => ocultos.includes(x.dep)).map(x => x.dep)).size;
+    const porDep = {}; vis.forEach(x => (porDep[x.dep] = porDep[x.dep] || []).push(x));
+    el.innerHTML = '<h4>Peças</h4>' + Object.keys(LAY_TIPOS).map(t => '<button type="button" class="lay-peca" draggable="true" data-novo="' + t + '">' + esc(LAY_TIPOS[t].rot) + '</button>').join('') +
+      '<h4 style="margin-top:14px">Sem lugar</h4>' +
+      (Object.keys(porDep).length ? Object.keys(porDep).sort().map(d => '<div class="lay-grp"><div class="lay-grp-cab"><strong>' + esc(d) + '</strong><button type="button" class="lnk" data-ocultar="' + esc(d) + '" title="Esconder este tipo de depósito da lista">esconder</button></div>' +
+        porDep[d].map(x => '<button type="button" class="lay-peca" draggable="true" data-grupo="' + esc(x.dep + '|' + x.chave) + '" title="' + esc(x.locs[0].cod + (x.n > 1 ? ' a ' + x.locs[x.n - 1].cod : '')) + '">' + esc(layNomeGrupo(x.dep, x.chave)) + ' <span class="nota">(' + x.n + (x.piso ? ' no piso' : '') + ')</span></button>').join('') + '</div>').join('')
+        : '<p class="nota">Todas as estruturas já estão desenhadas.</p>') +
+      (nOc ? '<button type="button" class="lnk" id="layMostrar">mostrar escondidos (' + nOc + ')</button>' : '');
+    const dados = b => b.dataset.novo ? { tipo: b.dataset.novo } : (() => { const [dep, chave] = b.dataset.grupo.split('|'); return { grupo: 1, dep, chave }; })();
+    $$('.lay-peca', el).forEach(b => {
+      b.ondragstart = ev => ev.dataTransfer.setData('text/plain', JSON.stringify(dados(b)));
+      b.onclick = () => { const P = V.rasc, n = P.pecas.length; layIncluir(dados(b), m3(Math.min(P.larg - 1, 0.5 + (n % 8) * 0.5)), m3(Math.min(P.comp - 1, 0.5 + (n % 8) * 0.5))); };
+    });
+    $$('[data-ocultar]', el).forEach(b => b.onclick = () => { ocultos.push(b.dataset.ocultar); localStorage.setItem('layOcultos', JSON.stringify(ocultos)); layPaleta(); });
+    if ($('#layMostrar')) $('#layMostrar').onclick = () => { localStorage.removeItem('layOcultos'); layPaleta(); };
+  }
+  function layNovoId() { const ids = new Set(UI.lay.rasc.pecas.map(p => p.id)); let i = UI.lay.rasc.pecas.length + 1; while (ids.has('p' + i)) i++; return 'p' + i; }
+  /** inclui uma peça nova (tipo da paleta) ou uma estrutura ligada (grupo "Sem lugar") */
+  function layIncluir(d, x, y) {
+    const V = UI.lay; layHist();
+    let pc;
+    if (d.grupo) {
+      const ls = layGrupos(d.dep)[d.chave] || [], iN = layINiv(d.dep);
+      if (iN < 0) { const lado = Math.max(1, Math.ceil(Math.sqrt(ls.length))); pc = { tipo: 'piso', w: lado, p: lado }; }
+      else {
+        const E = layEstrutura({ dep: d.dep, chave: d.chave }), larg = Math.max(...E.niveis.map(n => n.locs.length), 1);
+        const tp = C.mapaTP[(ls.find(l => l.tipoPos) || {}).tipoPos];
+        pc = { tipo: 'estante', w: m3(Math.max(0.5, larg * (tp && tp.larg > 0 ? tp.larg : 1))), p: m3(tp && tp.prof > 0 ? tp.prof : 0.5), h: 2 };
+      }
+      Object.assign(pc, { dep: d.dep, chave: d.chave, nome: layNomeGrupo(d.dep, d.chave) });
+    } else { const T = LAY_TIPOS[d.tipo]; pc = { tipo: d.tipo, w: T.w, p: T.p, nome: '' }; if (T.h) pc.h = T.h; }
+    Object.assign(pc, { id: layNovoId(), x: Math.max(0, x), y: Math.max(0, y), rot: 0 });
+    V.rasc.pecas.push(pc); V.rasc.sujo = true; V.sel = pc.id;
+    layPaleta(); layDesenhar(); layAtivaBotoes();
+  }
+  function layHist() { const V = UI.lay; V.hist.push(JSON.stringify({ pecas: V.rasc.pecas, larg: V.rasc.larg, comp: V.rasc.comp, desc: V.rasc.desc })); if (V.hist.length > 60) V.hist.shift(); layAtivaBotoes(); }
+  function layDesfazer() { const V = UI.lay; if (!V.hist.length) return; Object.assign(V.rasc, JSON.parse(V.hist.pop()), { sujo: true }); if (!V.rasc.pecas.some(p => p.id === V.sel)) V.sel = ''; layPaleta(); layDesenhar(); layAtivaBotoes(); }
+  function layAtivaBotoes() { const b = $('#layDesf'); if (b) b.disabled = !UI.lay.hist.length; }
+
+  /** painel do lado: no Ver, vista frontal e detalhe do endereço; no Montar, propriedades da peça ou da sala */
+  function layLado() {
+    const V = UI.lay, el = $('#layLado'), P = layAtual(); if (!el || !P) return;
+    const pc = P.pecas.find(x => x.id === V.sel);
+    if (V.modo === 'montar') return layPropriedades(el, pc);
+    const ctx = layCtx(V);
+    let h = '';
+    if (!pc && !V.selLoc) {
+      const ligadas = P.pecas.filter(p => p.dep), locs = ligadas.reduce((a, p) => a.concat((layEstrutura(p) || { locs: [] }).locs), []);
+      const com = locs.filter(l => (ctx.itens[l.cod] || []).length).length;
+      h = '<h4>' + esc(P.desc || P.planta) + '</h4><div class="lay-kpis">' + [['Estruturas', ligadas.length], ['Endereços desenhados', locs.length], ['Com saldo', com], ['Vazios', locs.length - com]].map(k => '<div><span>' + k[0] + '</span><b>' + qtd(k[1]) + '</b></div>').join('') + '</div>';
+      if (V.cor === 'mat' && ctx.mat) {
+        const des = new Set(locs.map(l => l.cod)), onde = Object.keys(ctx.mat.locs).filter(k => ctx.mat.locs[k] > 1e-9);
+        h += '<p class="nota"><strong>' + esc(ctx.mat.cod) + '</strong> está em ' + onde.length + ' endereço(s)' + (onde.some(k => !des.has(k)) ? '; fora desta planta: ' + esc(onde.filter(k => !des.has(k)).join(', ')) : '') + '.</p>';
+      }
+      h += '<p class="nota">Clique numa estante para ver os níveis, ou numa casa da área de piso para ver o endereço.</p>';
+    } else {
+      if (pc && pc.tipo !== 'piso') {
+        const E = layEstrutura(pc);
+        h += '<h4>' + esc(pc.nome || LAY_TIPOS[pc.tipo].rot) + ' <span class="nota">' + esc(LAY_TIPOS[pc.tipo].rot) + '</span></h4>';
+        if (!E || !E.locs.length) h += '<p class="nota">' + (pc.dep ? 'Nenhum endereço ativo em ' + esc(layNomeGrupo(pc.dep, pc.chave)) + '.' : 'Peça sem endereços ligados.') + '</p>';
+        else h += '<p class="nota">' + esc(E.locs[0].cod + (E.locs.length > 1 ? ' a ' + E.locs[E.locs.length - 1].cod : '')) + ' · ' + E.niveis.length + (E.temNivel ? ' nível(is)' : ' posição(ões)') + '</p><div class="lay-frente" aria-label="Vista frontal">' +
+          E.niveis.slice().reverse().map(n => '<div class="lay-niv">' + n.locs.map(l => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx);
+            const fundo = f === LAY_HACH ? 'repeating-linear-gradient(45deg,#eef2f8 0 6px,#c6cfdd 6px 9px)' : f;
+            return '<button type="button" class="lay-pos' + (V.selLoc === l.cod ? ' sel' : '') + '" data-ploc="' + esc(l.cod) + '" style="background:' + fundo + ';color:' + (f === LAY_HACH ? '#1d1d1b' : corTexto(f)) + '"><b>' + esc(E.temNivel ? n.n : layPartes(l).slice(-1)[0]) + '</b> · ' + esc(layTxtLoc(i, V)) + '</button>'; }).join('') + '</div>').join('') + '</div>';
+      } else if (pc) h += '<h4>' + esc(pc.nome || 'Área de piso') + '</h4>';
+      if (V.selLoc) h += layDetalheEnd(V.selLoc, ctx);
+      else if (pc) h += '<p class="nota">Clique num nível para ver itens, lotes e ocupação.</p>';
+    }
+    el.innerHTML = h;
+    $$('[data-ploc]', el).forEach(b => b.onclick = () => { V.selLoc = b.dataset.ploc; laySvg(); layLado(); });
+    $$('[data-kdx]', el).forEach(b => b.onclick = () => abrirKardex(C.mapa[b.dataset.kdx]));
+    $$('[data-trf]', el).forEach(b => b.onclick = () => layTransferir(b.dataset.trf, V.selLoc));
+  }
+  /** detalhe do endereço: tipo, ocupação, bloqueios, itens e lotes, com atalhos */
+  function layDetalheEnd(cod, ctx) {
+    const l = C.mapaLoc[cod]; if (!l) return '';
+    const i = layInfo(l, ctx), x = i.x, tp = C.mapaTP[l.tipoPos], aa = C.mapaAA ? C.mapaAA[l.aArm] : null, trf = VISIVEL.transferencia() && pode('transferir');
+    const lin = (r, v) => '<div class="lay-lin"><span>' + r + '</span><b>' + v + '</b></div>';
+    return '<div class="lay-end"><h4>' + esc(l.cod) + (l.desc ? ' <span class="nota">' + esc(l.desc) + '</span>' : '') + '</h4>' +
+      lin('Área de armazenamento', esc(l.aArm ? l.aArm + (aa && aa.desc ? ' · ' + aa.desc : '') : '—')) +
+      lin('Tipo de posição', esc(tp ? tp.cod + ' · ' + tp.desc : '—')) +
+      lin('Peso', tp ? fmtMed(x ? x.peso : 0, 'kg') + ' de ' + fmtMed(tp.pesoMax, 'kg') + (x && x.pPeso != null ? ' · ' + Math.round(x.pPeso) + '%' : '') : '—') +
+      lin('Volume', tp ? fmtMed(x ? x.vol : 0, 'm³') + ' de ' + fmtMed(tp.vol, 'm³') + (x && x.pVol != null ? ' · ' + Math.round(x.pVol) + '%' : '') : '—') +
+      (x && x.sem ? lin('Itens sem medida', x.sem) : '') +
+      lin('Bloqueio', l.blEnt || l.blSai ? '<span class="selo zerado">' + (l.blEnt && l.blSai ? 'entrada e saída' : l.blEnt ? 'entrada' : 'saída') + '</span>' + (l.motBloq ? ' ' + esc(l.motBloq) : '') : 'livre') +
+      (i.itens.length ? '<table class="lay-itens"><thead><tr><th>Material</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' + i.itens.sort((a, b) => a.m.cod.localeCompare(b.m.cod)).map(it => {
+        const ls = ((it.m.lotesLoc || {})[cod] || []).filter(z => z.q > 1e-9 && (z.lote || z.val));
+        return '<tr><td><strong>' + esc(it.m.cod) + '</strong><br><span class="nota">' + esc(it.m.desc) + '</span>' + (ls.length ? '<br><span class="nota">' + ls.map(z => esc((z.lote || 's/ lote') + (z.val ? ' · val. ' + fmtD(z.val) : '') + ': ' + qtd(z.q))).join('<br>') + '</span>' : '') + '</td>' +
+          '<td class="num">' + qtd(it.q) + ' ' + esc(it.m.un) + '</td><td class="lay-acoes"><button type="button" class="btn peq" data-kdx="' + esc(it.m.cod) + '">Kardex</button>' + (trf ? '<button type="button" class="btn peq" data-trf="' + esc(it.m.cod) + '">Transferir</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table>'
+        : '<p class="nota">Endereço vazio.</p>') + '</div>';
+  }
+  /** abre a transferência com o material e o endereço de origem já escolhidos */
+  function layTransferir(cod, loc) {
+    const m = C.mapa[cod]; if (!m) return;
+    irPara('transferencia');
+    const i = $('#iMat'); if (!i) { toast('Sem acesso para lançar transferência.', 'erro'); return; }
+    i.value = m.cod + ' — ' + m.desc; i.dispatchEvent(new Event('input'));
+    const s = $('#iLoc'); if (s && [...s.options].some(o => o.value === loc)) { s.value = loc; s.dispatchEvent(new Event('change')); }
+    const q = $('#iQ'); if (q) q.focus();
+  }
+
+  /** Montar: propriedades da peça selecionada ou da sala */
+  function layPropriedades(el, pc) {
+    const V = UI.lay, R = V.rasc;
+    const campo = (id, rot, val, tipo, ext) => '<div class="campo"><label for="' + id + '">' + rot + '</label><input type="' + (tipo || 'number') + '" id="' + id + '" value="' + esc(val) + '"' + (ext || '') + '></div>';
+    if (!pc) {
+      el.innerHTML = '<h4>Sala ' + esc(R.planta) + (R.novo ? ' <span class="nota">(nova, ainda não salva)</span>' : '') + '</h4>' +
+        campo('lpDesc', 'Descrição', R.desc, 'text', ' style="text-transform:uppercase"') + campo('lpLarg', 'Largura da sala (m)', R.larg, 'number', ' step="0.1" min="1"') + campo('lpComp', 'Comprimento da sala (m)', R.comp, 'number', ' step="0.1" min="1"') +
+        '<p class="nota">Clique numa peça para editar. ' + R.pecas.length + ' peça(s) no desenho.</p>';
+      const at = (id, fn) => { $('#' + id).onchange = e => { layHist(); fn(e.target.value); R.sujo = true; laySvg(); }; };
+      at('lpDesc', v => { R.desc = v.trim().toUpperCase(); }); at('lpLarg', v => { R.larg = Math.max(1, Math.min(500, num(v) || R.larg)); }); at('lpComp', v => { R.comp = Math.max(1, Math.min(500, num(v) || R.comp)); });
+      return;
+    }
+    const T = LAY_TIPOS[pc.tipo], E = layEstrutura(pc);
+    let lig = '';
+    if (T.liga) {
+      const deps = C.areas.filter(a => a.ativo && Object.keys(layGrupos(a.cod)).length);
+      const grupos = pc.dep ? Object.keys(layGrupos(pc.dep)).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })) : [];
+      const usados = {}; layPlantas().forEach(p => { if (p.planta !== R.planta) p.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = p.planta; }); });
+      R.pecas.forEach(q => { if (q.dep && q.id !== pc.id) usados[q.dep + '|' + (q.chave || '')] = 'esta planta'; });
+      lig = '<div class="campo-titulo">Endereços ligados</div><div class="campo"><label for="lpDep">Tipo de depósito</label><select id="lpDep"><option value="">— nenhum —</option>' + deps.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === pc.dep ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('') + '</select></div>' +
+        (pc.dep && layINiv(pc.dep) > 0 ? '<div class="campo"><label for="lpCh">Estante</label><select id="lpCh"><option value="">Escolha…</option>' + grupos.map(k => { const u = usados[pc.dep + '|' + k];
+          return '<option value="' + esc(k) + '"' + (k === pc.chave ? ' selected' : '') + (u ? ' disabled' : '') + '>' + esc(layNomeGrupo(pc.dep, k) + (u ? ' (em ' + u + ')' : '')) + '</option>'; }).join('') + '</select></div>' : '') +
+        (E && E.locs.length ? '<p class="nota">' + esc(E.locs[0].cod + (E.locs.length > 1 ? ' a ' + E.locs[E.locs.length - 1].cod : '')) + ' · ' + E.niveis.length + (E.temNivel ? ' nível(is), 01 embaixo' : ' endereço(s)') + '</p>' : pc.dep ? '<p class="nota">Nenhum endereço ativo ligado.</p>' : '');
+    }
+    el.innerHTML = '<h4>' + esc(T.rot) + '</h4>' +
+      campo('lpNome', 'Nome', pc.nome || '', 'text', ' maxlength="30" style="text-transform:uppercase"') +
+      '<div class="lay-2">' + campo('lpW', 'Largura (m)', pc.w, 'number', ' step="0.05" min="0.05"') + campo('lpP', 'Profundidade (m)', pc.p, 'number', ' step="0.05" min="0.05"') + '</div>' +
+      '<div class="lay-2">' + campo('lpX', 'Posição X (m)', pc.x, 'number', ' step="0.05"') + campo('lpY', 'Posição Y (m)', pc.y, 'number', ' step="0.05"') + '</div>' +
+      '<div class="lay-2">' + campo('lpRot', 'Giro (°)', pc.rot || 0, 'number', ' step="15"') + (T.h ? campo('lpH', 'Altura (m)', pc.h || T.h, 'number', ' step="0.1" min="0.1"') : '') + '</div>' + lig +
+      '<div class="lay-bts"><button type="button" class="btn peq" id="lpGira">Girar 90°</button><button type="button" class="btn peq" id="lpDup">Duplicar</button><button type="button" class="btn peq perigo" id="lpExc">Tirar do desenho</button></div>';
+    const at = (id, fn, todo) => { const x = $('#' + id); if (x) x.onchange = e => { layHist(); fn(e.target.value); R.sujo = true; if (todo) { layPaleta(); layDesenhar(); } else laySvg(); }; };
+    at('lpNome', v => { pc.nome = v.trim().toUpperCase().slice(0, 30); });
+    at('lpW', v => { pc.w = Math.max(0.05, m3(num(v)) || pc.w); }); at('lpP', v => { pc.p = Math.max(0.05, m3(num(v)) || pc.p); });
+    at('lpX', v => { pc.x = m3(num(v)); }); at('lpY', v => { pc.y = m3(num(v)); });
+    at('lpRot', v => { pc.rot = ((Math.round(num(v)) % 360) + 360) % 360; }); at('lpH', v => { pc.h = Math.max(0.1, m3(num(v)) || pc.h); });
+    at('lpDep', v => { pc.dep = v; pc.chave = ''; if (v && layINiv(v) <= 0) { pc.chave = ''; if (!pc.nome) pc.nome = v; } }, 1);
+    at('lpCh', v => { pc.chave = v; if (v && (!pc.nome || /^[A-Z0-9_]+-/.test(pc.nome))) pc.nome = layNomeGrupo(pc.dep, v); }, 1);
+    $('#lpGira').onclick = () => layGirar(pc);
+    $('#lpDup').onclick = () => layDuplicar(pc);
+    $('#lpExc').onclick = () => layTirar(pc);
+  }
+  function layGirar(pc) { layHist(); pc.rot = ((pc.rot || 0) + 90) % 360; UI.lay.rasc.sujo = true; laySvg(); layLado(); }
+  function layDuplicar(pc) {
+    const V = UI.lay; layHist();
+    const n = Object.assign({}, pc, { id: layNovoId(), x: m3(pc.x + 0.5), y: m3(pc.y + 0.5) }); delete n.dep; delete n.chave;
+    if (LAY_TIPOS[pc.tipo].liga) n.nome = '';
+    V.rasc.pecas.push(n); V.rasc.sujo = true; V.sel = n.id; layPaleta(); layDesenhar();
+  }
+  function layTirar(pc) { const V = UI.lay; layHist(); V.rasc.pecas = V.rasc.pecas.filter(x => x !== pc); V.rasc.sujo = true; V.sel = ''; layPaleta(); layDesenhar(); }
+  document.addEventListener('keydown', ev => {
+    const V = UI.lay;
+    if (!V || UI.aba !== 'wmsLayout' || V.modo !== 'montar' || !V.rasc || $('#modal .modal')) return;
+    if (ev.target.closest && ev.target.closest('input, select, textarea')) return;
+    const k = ev.key.toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); layDesfazer(); return; }
+    const pc = V.rasc.pecas.find(x => x.id === V.sel); if (!pc) return;
+    const passo = V.grade * (ev.shiftKey ? 4 : 1), mv = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+    if (mv) { ev.preventDefault(); layHist(); pc.x = m3(pc.x + mv[0] * passo); pc.y = m3(pc.y + mv[1] * passo); V.rasc.sujo = true; laySvg(); layLado(); }
+    else if (k === 'delete' || k === 'backspace') { ev.preventDefault(); layTirar(pc); }
+    else if (k === 'r' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); layGirar(pc); }
+    else if ((ev.ctrlKey || ev.metaKey) && k === 'd') { ev.preventDefault(); layDuplicar(pc); }
+  });
+
+  function layLegenda() {
+    const V = UI.lay, el = $('#layLeg'); if (!el) return;
+    if (V.modo === 'montar') { el.innerHTML = ''; return; }
+    const c = (cor, t) => '<span><i style="background:' + cor + '"></i>' + esc(t) + '</span>', ctx = layCtx(V);
+    const hach = 'repeating-linear-gradient(45deg,#eef2f8 0 4px,#9aa5b8 4px 6px)';
+    const L = {
+      saldo: [c('#0047bb', 'Todas com saldo'), c('#7fa6e6', 'Parte com saldo'), c(LAY_VAZIO, 'Vazia')],
+      ocup: [c(LAY_VAZIO, 'Vazio'), c('#b9d3f5', 'Até 50%'), c('#5b8ee0', '50 a 85%'), c('#e0a030', '85 a 100%'), c('#c00000', 'Acima de 100%'), c(hach, 'Com saldo, sem medida ou sem tipo de posição')],
+      aArm: C.areasArm.filter(a => a.ativo).map(a => c(ctx.palA[a.cod], a.cod + ' · ' + a.desc)).concat([c('#9aa5b8', 'Várias'), c(LAY_VAZIO, 'Sem área')]),
+      tipoPos: C.tiposPos.filter(t => t.ativo).map(t => c(ctx.palT[t.cod], t.cod + ' · ' + t.desc)).concat([c('#9aa5b8', 'Vários'), c(LAY_VAZIO, 'Sem tipo')]),
+      bloq: [c('#e0a030', 'Entrada'), c('#c00000', 'Saída'), c('#7a0000', 'Entrada e saída'), c(LAY_VAZIO, 'Livre')],
+      mat: [c('#e0a030', 'Tem o material'), c(LAY_VAZIO, 'Não tem')]
+    }[V.cor] || [];
+    el.innerHTML = L.join('') + (V.cor === 'ocup' ? '<span class="nota">Ocupação = o maior entre peso e volume. Na estante, vale o nível mais cheio.</span>' : '');
+  }
+
+  function layNovaPlanta() {
+    abrirModal('Nova planta', '<div class="form-grade">' +
+      '<div class="campo"><label for="npCod">Código <span class="obr">*</span></label><input type="text" id="npCod" maxlength="12" style="text-transform:uppercase" placeholder="ALMOX"></div>' +
+      '<div class="campo largo"><label for="npDesc">Descrição <span class="obr">*</span></label><input type="text" id="npDesc" style="text-transform:uppercase" placeholder="ALMOXARIFADO PRINCIPAL"></div>' +
+      '<div class="campo"><label for="npL">Largura da sala (m) <span class="obr">*</span></label><input type="number" id="npL" step="0.1" min="1"></div>' +
+      '<div class="campo"><label for="npC">Comprimento da sala (m) <span class="obr">*</span></label><input type="number" id="npC" step="0.1" min="1"></div></div>' +
+      '<p class="nota">Uma planta por local físico; pode juntar vários tipos de depósito. Só é gravada quando você clicar em Salvar.</p><p class="msg erro oculto" id="npErr" aria-live="polite"></p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="npCanc">Cancelar</button><button class="btn prim" type="button" id="npOk">Começar o desenho</button></div>', 'peq');
+    $('#npCanc').onclick = fecharModal;
+    $('#npOk').onclick = () => {
+      const cod = $('#npCod').value.trim().toUpperCase(), desc = $('#npDesc').value.trim().toUpperCase(), l = num($('#npL').value), c = num($('#npC').value);
+      const err = !/^[A-Z0-9_]{2,12}$/.test(cod) ? 'Código: de 2 a 12 letras, números ou _.' : layPlantas().some(p => p.planta === cod) ? 'Já existe a planta ' + cod + '.' : !desc ? 'Informe a descrição.' : !(l >= 1 && l <= 500 && c >= 1 && c <= 500) ? 'Largura e comprimento entre 1 e 500 m.' : '';
+      if (err) { $('#npErr').textContent = err; $('#npErr').classList.remove('oculto'); return; }
+      fecharModal();
+      const V = UI.lay; V.rasc = { planta: cod, desc, larg: l, comp: c, pecas: [], versao: 0, novo: true, sujo: true }; V.hist = []; V.modo = 'montar'; V.planta = cod; V.sel = ''; V.zoom = 1;
+      renderLayout();
+    };
+  }
+  async function laySalvar(e) {
+    const V = UI.lay, R = V.rasc, b = e.target;
+    b.disabled = true;
+    const r = await enviar('salvarLayout', { planta: R.planta, descricao: R.desc, largura: R.larg, comprimento: R.comp, versao: R.versao, novo: !!R.novo,
+      pecas: R.pecas.map(p => { const o = { id: p.id, tipo: p.tipo, x: p.x, y: p.y, w: p.w, p: p.p, rot: p.rot || 0, nome: p.nome || '' }; if (p.h) o.h = p.h; if (p.dep) { o.dep = p.dep; o.chave = p.chave || ''; } return o; }) });
+    b.disabled = false;
+    if (!r.ok) { toast(r.erro, 'erro'); return; }
+    toast('Planta ' + R.planta + ' salva.');
+    V.planta = R.planta; V.rasc = null; V.modo = 'ver'; V.hist = [];
+    await recarregar();
+  }
+  function layExportar() {
+    const P = layAtual(); if (!P) return;
+    const txt = JSON.stringify({ formato: 'wms-tpc-layout', versao: 1, planta: P.planta, descricao: P.desc, largura: P.larg, comprimento: P.comp, pecas: P.pecas }, null, 1);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' })); a.download = 'layout-' + P.planta + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function layImportar(e) {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let d; try { d = JSON.parse(await f.text()); } catch (x) { toast('Arquivo inválido: não é um layout exportado pelo WMS.', 'erro'); return; }
+    if (!d || d.formato !== 'wms-tpc-layout' || !Array.isArray(d.pecas)) { toast('Arquivo inválido: não é um layout exportado pelo WMS.', 'erro'); return; }
+    const ex = layPlantas().find(p => p.planta === String(d.planta || '').toUpperCase());
+    if (!confirmar(ex ? 'Substituir o desenho da planta ' + ex.planta + ' pelo do arquivo (' + d.pecas.length + ' peças)?' : 'Criar a planta ' + d.planta + ' com ' + d.pecas.length + ' peças?')) return;
+    const r = await enviar('salvarLayout', { planta: d.planta, descricao: d.descricao, largura: d.largura, comprimento: d.comprimento, pecas: d.pecas, versao: ex ? ex.versao : 0, novo: !ex });
+    if (!r.ok) { toast(r.erro, 'erro'); return; }
+    toast('Planta ' + r.planta + ' importada.'); UI.lay.planta = r.planta; await recarregar();
+  }
+
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
 
   // ------------------------------------------------------------------ PERFIS DE ACESSO
@@ -6442,7 +6976,7 @@
       { id: 'p', rot: 'Painel', ico: 'painel', itens: biAssuntos().map(a => it('painel/' + a[0], a[1])) },
       { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
       { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
-      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsMateriais', 'Materiais'),
+      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsLayout', 'Layout'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
       { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
@@ -6798,7 +7332,7 @@
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
-    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos
+    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
@@ -6809,7 +7343,7 @@
     fichaEpi: () => (verMod('epi') || verMod('painel')) && C.mats.some(m => m.epi),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
-    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'), wmsHistorico: () => verMod('movimentacoes') || verMod('estoque'),
+    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'), wmsHistorico: () => verMod('movimentacoes') || verMod('estoque'), wmsLayout: () => verMod('estoque'),
     fechamento: () => verMod('fechamento') || pode('fechar'),
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };

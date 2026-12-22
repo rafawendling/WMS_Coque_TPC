@@ -54,6 +54,7 @@ const ABA = {
   AREAS: 'Areas',
   TIPOS_POS: 'TiposPosicao',
   AREAS_ARM: 'AreasArmazenamento',
+  LAYOUTS: 'Layouts',
   ESTRAT: 'EstrategiaMaterial',
   FECH: 'Fechamentos',
   FECH_SALDO: 'FechamentoSaldo',
@@ -132,6 +133,8 @@ const CAB = {
   TiposPosicao: ['Tipo', 'Descrição', 'Altura (m)', 'Largura (m)', 'Profundidade (m)', 'Volume (m³)', 'Peso máximo (kg)', 'Ativo', 'Alterado em', 'Alterado por'],
   // área de armazenamento (ROL, MEC…): subdivisão de um tipo de depósito, define que tipo de material vai em cada endereço
   AreasArmazenamento: ['Área', 'Descrição', 'Tipo de depósito', 'Ativo', 'Alterado em', 'Alterado por'],
+  // layout (planta) de um local físico: medidas da sala e as peças desenhadas (JSON); só desenho, não mexe em endereços nem saldos
+  Layouts: ['Planta', 'Descrição', 'Largura (m)', 'Comprimento (m)', 'Peças', 'Versão', 'Alterado em', 'Alterado por'],
   // estratégia de armazenagem do material (como o "Dados do tipo de depósito" do SAP): uma linha por tipo de depósito, em sequência.
   // "fixo" = regra obrigatória; sem "fixo" = preferência (tenta primeiro com ela, depois sem)
   EstrategiaMaterial: ['Código', 'Seq.', 'Tipo de depósito', 'Área de armazenamento', 'Área fixa', 'Tipo de posição', 'Tipo fixo',
@@ -1156,6 +1159,8 @@ const ACOES = {
   excluirArea: { perm: 'locais', fn: excluirArea_ },
   excluirAreaArm: { perm: 'armazenagem', fn: excluirAreaArm_ },
   excluirTipoPosicao: { perm: 'armazenagem', fn: excluirTipoPosicao_ },
+  salvarLayout: { perm: 'armazenagem', fn: salvarLayout_ },
+  excluirLayout: { perm: 'armazenagem', fn: excluirLayout_ },
   movimentar: { perm: null, fn: movimentar_ },
   importarLancamentos: { perm: 'importar', fn: importarLancamentos_ },
   estornar: { perm: 'estornar', fn: estornar_ },
@@ -1269,6 +1274,7 @@ function dados_(d, eu) {
     areas: ler_(ABA.AREAS),
     tiposPosicao: ler_(ABA.TIPOS_POS),
     areasArm: ler_(ABA.AREAS_ARM),
+    layouts: ler_(ABA.LAYOUTS),
     estrategias: ler_(ABA.ESTRAT),
     fechamentos: ler_(ABA.FECH),
     saldoBase: saldoBase_(),
@@ -3230,6 +3236,66 @@ function excluirTipoPosicao_(d, eu) {
   const nE = ler_(ABA.ESTRAT).filter(function (x) { return String(x['Tipo de posição'] || '').trim().toUpperCase() === tipo; }).length;
   if (nE) erro_('O tipo de posição ' + tipo + ' está em ' + nE + ' linha(s) de estratégia. Tire das estratégias antes.');
   apagarPorChave_(ABA.TIPOS_POS, tipo);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Layout (planta do estoque em 2D): só desenho. As estruturas apontam para os endereços pelo tipo de depósito
+// e pelas partes do código antes do "Nível" (ex.: AL1 + A → AL1-A-01 a AL1-A-06); nada aqui mexe em endereços ou saldos.
+// ---------------------------------------------------------------------------
+const LAYOUT_TIPOS = ['estante', 'portapalete', 'piso', 'corredor', 'parede', 'porta'];
+const LAYOUT_LIGAVEIS = ['estante', 'portapalete', 'piso'];
+/** dados: { planta, descricao, largura, comprimento (m), pecas: [...], versao (a que foi aberta; 0 = nova), novo } */
+function salvarLayout_(d, eu) {
+  const planta = String(d.planta || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_]{2,12}$/.test(planta)) erro_('Código da planta: de 2 a 12 letras, números ou _ (ex.: ALMOX).');
+  const desc = String(d.descricao || '').trim().toUpperCase();
+  if (!desc) erro_('Informe a descrição da planta (ex.: ALMOXARIFADO PRINCIPAL).');
+  const larg = medida_(d.largura, 'Largura da sala', 500), comp = medida_(d.comprimento, 'Comprimento da sala', 500);
+  if (!(larg >= 1) || !(comp >= 1)) erro_('A sala precisa ter pelo menos 1 m de largura e de comprimento.');
+  const lista = Array.isArray(d.pecas) ? d.pecas : [];
+  if (lista.length > 600) erro_('No máximo 600 peças por planta.');
+  const deps = {}; ler_(ABA.AREAS).forEach(function (a) { deps[String(a['Área']).trim().toUpperCase()] = true; });
+  const ligadas = {}, ids = {};
+  const pecas = lista.map(function (p, i) {
+    const rot = 'Peça ' + (i + 1) + ': ';
+    const tipo = String(p.tipo || '');
+    if (LAYOUT_TIPOS.indexOf(tipo) < 0) erro_(rot + 'tipo inválido (' + tipo + ').');
+    const n = function (v, nome, min, max) { const x = Number(v); if (!isFinite(x) || x < min || x > max) erro_(rot + nome + ' fora do limite (' + min + ' a ' + max + ').'); return Math.round(x * 1000) / 1000; };
+    const id = String(p.id || '').slice(0, 20) || ('p' + (i + 1));
+    if (ids[id]) erro_(rot + 'identificador repetido.'); ids[id] = true;
+    const o = { id: id, tipo: tipo, x: n(p.x, 'posição X', -5, larg + 5), y: n(p.y, 'posição Y', -5, comp + 5), w: n(p.w, 'largura', 0.05, 500), p: n(p.p, 'profundidade', 0.05, 500),
+      rot: n(p.rot || 0, 'giro', -360, 360), nome: String(p.nome || '').trim().toUpperCase().slice(0, 30) };
+    if (tipo === 'estante' || tipo === 'portapalete') o.h = n(p.h || 2, 'altura', 0.1, 30);
+    if (LAYOUT_LIGAVEIS.indexOf(tipo) >= 0 && p.dep) {
+      o.dep = String(p.dep).trim().toUpperCase();
+      if (!deps[o.dep]) erro_(rot + 'tipo de depósito ' + o.dep + ' não existe.');
+      o.chave = String(p.chave || '').trim().toUpperCase().slice(0, 40);
+      const k = o.dep + '|' + o.chave;
+      if (ligadas[k]) erro_(rot + (o.chave ? o.dep + '-' + o.chave : o.dep) + ' já está ligado à peça ' + ligadas[k] + '.');
+      ligadas[k] = o.nome || ('peça ' + (i + 1));
+    }
+    return o;
+  });
+  const l = linhaDe_(ABA.LAYOUTS, planta);
+  if (d.novo && l) erro_('Já existe a planta ' + planta + '.');
+  const vAtual = l ? Number(l['Versão']) || 0 : 0;
+  if (l && Number(d.versao || 0) !== vAtual) erro_('A planta ' + planta + ' foi alterada por ' + (l['Alterado por'] || 'outra pessoa') + ' depois que você abriu. Atualize os dados e refaça a alteração.');
+  // a mesma estrutura não pode estar desenhada em duas plantas
+  ler_(ABA.LAYOUTS).forEach(function (x) {
+    if (String(x['Planta']).toUpperCase() === planta) return;
+    let ps = []; try { ps = JSON.parse(x['Peças'] || '[]'); } catch (e) { ps = []; }
+    ps.forEach(function (q) { if (q.dep && ligadas[q.dep + '|' + (q.chave || '')]) erro_((q.chave ? q.dep + '-' + q.chave : q.dep) + ' já está desenhado na planta ' + x['Planta'] + '.'); });
+  });
+  const campos = { 'Descrição': desc, 'Largura (m)': larg, 'Comprimento (m)': comp, 'Peças': JSON.stringify(pecas), 'Versão': vAtual + 1, 'Alterado em': new Date(), 'Alterado por': eu ? eu.nome : '' };
+  if (l) l.gravar(campos); else anexar_(ABA.LAYOUTS, [Object.assign({ 'Planta': planta }, campos)]);
+  return { ok: true, planta: planta, versao: vAtual + 1, pecas: pecas.length };
+}
+/** dados: { planta } — apaga só o desenho */
+function excluirLayout_(d, eu) {
+  const planta = String(d.planta || '').trim().toUpperCase();
+  if (!linhaDe_(ABA.LAYOUTS, planta)) erro_('Planta não encontrada: ' + planta);
+  apagarPorChave_(ABA.LAYOUTS, planta);
   return { ok: true };
 }
 

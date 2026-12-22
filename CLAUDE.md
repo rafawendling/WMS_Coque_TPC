@@ -38,7 +38,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -119,6 +119,19 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   "Painel: visões compartilhadas" (JSON), gravadas pela ação `salvarVisoesPainel` (permissão `config`).
 - O Painel de EPI antigo virou o assunto EPI (`biEPI`); a Ficha de EPI saiu do Painel e foi para Segurança (aba `fichaEpi`, `renderFichaEpi`).
 
+## Layout do estoque (ramo `layout`, só no teste)
+- WMS → **Layout** (aba `wmsLayout`, `renderLayout`, seção LAYOUT do app.js). Ver: acesso ao Estoque. Montar/salvar/excluir: permissão `armazenagem`.
+- Tabela `Layouts` (uma linha por planta = local físico): medidas da sala e `Peças` em JSON (`id, tipo, x, y, w, p, rot, nome`, `h` em estante/porta-palete,
+  `dep` + `chave` nas peças ligadas). Tipos: estante, portapalete, piso, corredor, parede, porta. `Versão` contra edição simultânea.
+  Ações `salvarLayout` / `excluirLayout` no Code.gs (seção Layout). Só desenho: não mexe em endereços nem saldos.
+- Ligação pelos endereços: a parte chamada **Nível** na estrutura do tipo de depósito é a altura (01 embaixo); as partes antes dela formam a `chave`
+  da estante (AL1 + A → AL1-A-01…06; `layGrupos`, `layEstrutura`). Tipo de depósito sem Nível vira área de piso (uma casa por endereço).
+  Endereço novo numa estante já ligada entra sozinho. A mesma estrutura não pode estar em duas peças nem em duas plantas.
+- Cores (`layCorLoc`/`layResumo`): com saldo × vazio, ocupação (maior entre peso e volume; estante = nível mais cheio), área de armazenamento,
+  tipo de posição, bloqueio, material. Detalhe do endereço com Kardex e Transferir (`layTransferir` abre a T01 preenchida).
+- Exportar/Importar (arquivo `layout-<PLANTA>.json`, formato `wms-tpc-layout`) para levar a planta do teste para a produção.
+- Próxima etapa combinada: 3D a partir do mesmo desenho (altura e níveis já gravados).
+
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
 - Sem bibliotecas novas. Já existem só duas: `assets/qr.js` (MIT, embutido) e ZXing (baixado na publicação).
@@ -132,7 +145,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs` (Node 22+).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.
