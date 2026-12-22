@@ -59,6 +59,10 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   `importarLancamentos_`, para E01–E05, T01 (destino) e F02. Bloquear = erro; Avisar = devolve `avisosArmz` e o site reenvia com
   `confirmarArmz` (o aviso vai para a observação). Item sem peso/medidas volta em `semMedida` (só aviso depois de lançar).
   No site: `gravar()` mostra a janela de avisos; `celulaArmzLanc` mostra a ocupação antes → depois na linha do lançamento.
+- Etapa 3 (pronta): estratégia de entrada no site (`planoEstrategia`, seção ESTRATÉGIA DE ENTRADA do app.js): sugere o endereço nas
+  entradas E01/E02/E03/E05 e no destino da transferência e divide a quantidade quando não cabe (mantido o sugerido ao adicionar).
+  Em cada linha: local padrão → endereço com o item (limite %) → vazio; passada estrita e depois só com as regras fixas; desempate
+  da config. `enderecarPendentes` transfere o saldo de SEM_ESTRATEGIA/TRANSITORIO (botão na Transferência). O servidor só confere (etapa 2).
 - Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
 - Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,

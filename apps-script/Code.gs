@@ -2932,7 +2932,7 @@ const ARMZ_MODOS = ['Desligado', 'Avisar', 'Bloquear'];
 const LOCAL_SEM_ESTRATEGIA = 'SEM_ESTRATEGIA', LOCAL_TRANSITORIO = 'TRANSITORIO';
 const ARMZ_DESEMPATE = ['Mais cheia', 'Mais vazia', 'Ordem do endereço'];
 // o que já pode ser ligado (as próximas etapas acrescentam aqui)
-const ARMZ_PRONTO = { 'Armazenagem: checagem de capacidade': true, 'Armazenagem: material fora do tipo de depósito ou da área': true };
+const ARMZ_PRONTO = { 'Armazenagem: checagem de capacidade': true, 'Armazenagem: material fora do tipo de depósito ou da área': true, 'Armazenagem: estratégia de entrada': true };
 
 /** número de medida: '' (vazio) ou > 0 até o máximo */
 function medida_(v, nome, max) {

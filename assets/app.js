@@ -1370,7 +1370,8 @@
         '<div class="itens-add2" style="margin-top:10px"><div class="campo"><label>Local de origem</label>' + selLocal('eOrig', '', {}) + '</div>' +
         '<div class="campo"><label>Local de destino</label>' + selLocal('eDest', '', { soAtivos: true }) + '</div>' +
         '<label class="check" style="min-height:auto"><input type="checkbox" id="ePadrao" checked> Tornar o destino o local padrão dos itens</label>' +
-        '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' : '') +
+        '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' +
+        '<p style="margin-top:10px"><button class="btn" type="button" id="eEnd">Endereçar pendentes (SEM_ESTRATEGIA e TRANSITORIO)</button></p>' : '') +
       '<div id="tItens" style="margin-top:12px"></div>' +
       '</div>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lLimpar">Limpar</button><button class="btn prim" type="button" id="lGravar">Registrar ' + esc(c + ' · ' + MOVS[c][0].toLowerCase()) + '</button></div>';
@@ -1411,6 +1412,11 @@
       if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
       if (c === 'E04') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="HIGIENIZACAO">HIGIENIZACAO</option></select>';
+      else if (SIN_T[t] > 0 && estrLigada() && ['E01', 'E02', 'E03', 'E05'].includes(c)) {
+        const sg = planoEstrategia(m, num($('#iQ').value) || 1, { pend: pendenteLanc(L) });
+        UI.lancSug = { cod: m.cod, local: sg[0].local };
+        $('#iLocBox').innerHTML = selLocal('iLoc', sg[0].local, { soAtivos: true }) + '<span class="nota" id="iSug">' + esc(notaSug(sg)) + '</span>';
+      }
       else if (SIN_T[t] > 0) { const sg = sugerirEndereco(m); $('#iLocBox').innerHTML = selLocal('iLoc', sg.cod, { soAtivos: true }) + (sg.cod ? '<span class="nota">Sugestão: ' + esc(sg.cod) + ' (' + esc(sg.motivo) + ')</span>' : ''); }
       else {
         const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
@@ -1418,12 +1424,33 @@
         $('#iLocBox').innerHTML = com.length ? selLocal('iLoc', pref, { saldoDe: m }) : '<select id="iLoc"><option value="">Sem saldo em nenhum local</option></select>';
       }
       $('#iLoc').onchange = info;
+      if (transf && estrLigada()) sugerirDestino();
       info();
     };
+    /** transferência: destino sugerido pela estratégia (sem a origem) */
+    const sugerirDestino = () => {
+      const m = matDoTexto(iMat.value), o = $('#iLoc') ? $('#iLoc').value : '';
+      if (!m || !o || !$('#iDest')) return;
+      const sg = planoEstrategia(m, num($('#iQ').value) || 1, { excluir: o, pend: pendenteLanc(L) });
+      UI.lancSug = { cod: m.cod, local: sg[0].local, origem: o };
+      $('#iDest').value = sg[0].local; $('#iDest').dispatchEvent(new Event('change', { bubbles: true }));
+      $('#iInfo').dataset.sug = notaSug(sg);
+    };
+    /** quantidade digitada muda a divisão sugerida */
+    if ($('#iQ')) $('#iQ').addEventListener('input', () => {
+      const m = matDoTexto(iMat.value); if (!m || !estrLigada() || !UI.lancSug || UI.lancSug.cod !== m.cod) return;
+      if (transf) { sugerirDestino(); info(); return; }
+      if (!['E01', 'E02', 'E03', 'E05'].includes(c)) return;
+      const manual = $('#iLoc').value !== UI.lancSug.local;
+      const sg = planoEstrategia(m, num($('#iQ').value) || 1, { pend: pendenteLanc(L) });
+      if (!manual) { UI.lancSug.local = sg[0].local; $('#iLoc').value = sg[0].local; }
+      if ($('#iSug')) $('#iSug').textContent = notaSug(sg);
+    });
     const info = () => {
       const m = matDoTexto(iMat.value); if (!m) return;
       const loc = semLocal ? '' : $('#iLoc').value;
-      $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
+      if (loc && transf && estrLigada() && (!UI.lancSug || UI.lancSug.origem !== loc)) { sugerirDestino(); }
+      $('#iInfo').textContent = (transf && $('#iInfo').dataset.sug ? 'Destino pela estratégia: ' + $('#iInfo').dataset.sug + ' · ' : '') + (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
         (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
     };
@@ -1450,6 +1477,7 @@
       toast(n ? n + ' item(ns) de ' + o + ' adicionados. Confira e registre.' : 'O local ' + o + ' não tem saldo.', n ? 'ok' : 'erro');
       renderItensLanc();
     };
+    if ($('#eEnd')) $('#eEnd').onclick = enderecarPendentes;
     $('#lLimpar').onclick = () => { UI.lanc = UI.lancs[tela] = { mov: c, itens: [] }; renderLancar(tela, alvo); };
     $('#lGravar').onclick = e => gravarLanc(e.target, tela, alvo);
   }
@@ -1527,10 +1555,18 @@
       const disp = dispLocal(m.cod, loc);
       if (q > disp + 1e-9) { toast('Saldo insuficiente em ' + loc + ': ' + qtd(Math.max(disp, 0)) + ' ' + m.un + ' disponível (considerando a lista).', 'erro'); return; }
     }
-    L.itens.push(it);
+    // estratégia de entrada: se o endereço sugerido foi mantido, divide a quantidade pelos endereços do plano
+    const destIt = t === 'Transferência' ? it.localDestino : it.local;
+    if (estrLigada() && UI.lancSug && UI.lancSug.cod === m.cod && destIt === UI.lancSug.local && (['E01', 'E02', 'E03', 'E05'].includes(L.mov) || t === 'Transferência')) {
+      const plano = planoEstrategia(m, q, { excluir: t === 'Transferência' ? it.local : '', pend: pendenteLanc(L) });
+      plano.forEach(x => L.itens.push(Object.assign({}, it, t === 'Transferência' ? { localDestino: x.local } : { local: x.local }, { quantidade: x.q })));
+      if (plano.length > 1) toast(m.cod + ' dividido pela estratégia: ' + textoPlano(plano) + '.', 'ok');
+    } else L.itens.push(it);
+    UI.lancSug = null;
     limparLinhaItem(true);
     renderItensLanc();
   }
+  const notaSug = sg => 'Estratégia: ' + (sg.length > 1 ? textoPlano(sg) : sg[0].local) + ' (' + sg[0].motivo + (sg.length > 1 ? '; divide ao adicionar' : '') + ')';
   /** apaga os campos da linha de inclusão de item (material, local, quantidade, valor, lote…) */
   function limparLinhaItem(depoisDeAdicionar) {
     $('#iMat').value = ''; $('#iQ').value = ''; $('#iInfo').textContent = '';
@@ -4519,6 +4555,111 @@
   }
 
 
+  // ------------------------------------------------------------------ ESTRATÉGIA DE ENTRADA (sugestão de endereço, com divisão)
+  const estrLigada = () => C.cfg['Armazenagem: estratégia de entrada'] === 'Sim';
+  /** saldo e ocupação que o lançamento em andamento já vai somar/tirar (para a sugestão considerar as linhas da lista) */
+  function pendenteLanc(L) {
+    const sal = {}, occ = {};
+    const soma = (cod, loc, q) => { const m = C.mapa[cod]; if (!m || !loc) return; sal[cod + '|' + loc] = (sal[cod + '|' + loc] || 0) + q;
+      const o = occ[loc] = occ[loc] || { peso: 0, vol: 0, itens: 0 }; o.peso += q * (m.peso || 0); o.vol += q * (m.vol || 0); if (q > 0) o.itens++; };
+    ((L && L.itens) || []).forEach(i => {
+      if (L.tipo === 'Transferência') { soma(i.codigo, i.local, -i.quantidade); soma(i.codigo, i.localDestino, i.quantidade); }
+      else soma(i.codigo, i.local, (SIN_T[L.tipo] || 0) * i.quantidade);
+    });
+    return { sal, occ };
+  }
+  /**
+   * Plano de endereços para guardar q unidades de m: [{ local, q, motivo }].
+   * Linhas da estratégia em ordem; em cada linha: local padrão → endereço que já tem o item (até o limite %) → endereço vazio.
+   * Duas passadas por linha: primeiro com todas as regras, depois só com as "fixas". Sem estratégia → SEM_ESTRATEGIA; sobra → TRANSITORIO.
+   * opc: { excluir: local de origem (transferência), pend: pendenteLanc(), ctx: estado compartilhado entre vários itens }
+   */
+  function planoEstrategia(m, q, opc) {
+    opc = opc || {};
+    const ctx = opc.ctx || {};
+    ctx.occ = ctx.occ || (() => { const o = ocupacao(), p = (opc.pend && opc.pend.occ) || {}, r = {};
+      new Set(Object.keys(o).concat(Object.keys(p))).forEach(k => { r[k] = { peso: ((o[k] || {}).peso || 0) + ((p[k] || {}).peso || 0), vol: ((o[k] || {}).vol || 0) + ((p[k] || {}).vol || 0), itens: ((o[k] || {}).itens || 0) + ((p[k] || {}).itens || 0) }; });
+      return r; })();
+    ctx.sal = ctx.sal || {};
+    const salDe = loc => { const k = m.cod + '|' + loc; if (!(k in ctx.sal)) ctx.sal[k] = (m.locs[loc] || 0) + ((opc.pend && opc.pend.sal[k]) || 0); return ctx.sal[k]; };
+    const ls = (C.estrat[m.cod] || []).filter(l => !l.ignorar);
+    if (!ls.length) return [{ local: 'SEM_ESTRATEGIA', q, motivo: 'material sem estratégia' }];
+    const inteiro = Math.abs(q - Math.round(q)) < 1e-9;
+    const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
+    const cmpCod = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true });
+    const pct = (l) => { const tp = C.mapaTP[l.tipoPos], o = ctx.occ[l.cod] || { peso: 0, vol: 0 }; if (!tp) return 0; return Math.max(tp.pesoMax ? o.peso / tp.pesoMax : 0, tp.vol ? o.vol / tp.vol : 0); };
+    const ordena = arr => arr.sort((a, b) => des === 'Ordem do endereço' ? cmpCod(a.cod, b.cod) : des === 'Mais vazia' ? pct(a) - pct(b) || cmpCod(a.cod, b.cod) : pct(b) - pct(a) || cmpCod(a.cod, b.cod));
+    /** quanto do item ainda cabe no endereço (limite % só quando o endereço já tem o item) */
+    const cabe = (l, lim) => {
+      const tp = C.mapaTP[l.tipoPos]; if (!tp) return Infinity;
+      if (m.alt > 0 && !cabeMedidas(m, tp)) return 0;
+      const o = ctx.occ[l.cod] || { peso: 0, vol: 0 }, f = (lim || 100) / 100;
+      let c = Infinity;
+      if (m.peso > 0 && tp.pesoMax > 0) c = Math.min(c, (tp.pesoMax * f - o.peso) / m.peso);
+      if (m.vol > 0 && tp.vol > 0) c = Math.min(c, (tp.vol * f - o.vol) / m.vol);
+      c = Math.max(c, 0);
+      return inteiro && c !== Infinity ? Math.floor(c + 1e-9) : c;
+    };
+    const plano = [];
+    let resta = q;
+    const guarda = (l, qq, motivo) => {
+      if (!(qq > 1e-9)) return;
+      plano.push({ local: l.cod, q: Math.round(qq * 1000) / 1000, motivo });
+      const o = ctx.occ[l.cod] = ctx.occ[l.cod] || { peso: 0, vol: 0, itens: 0 };
+      o.peso += qq * (m.peso || 0); o.vol += qq * (m.vol || 0); o.itens = (o.itens || 0) + 1;
+      ctx.sal[m.cod + '|' + l.cod] = salDe(l.cod) + qq; resta -= qq;
+    };
+    ls.forEach((ln, i) => {
+      [true, false].forEach(estrito => {
+        if (resta <= 1e-9) return;
+        const cand = C.locais.filter(l => endArmz(l) && !l.blEnt && l.cod !== opc.excluir && l.area === ln.tipoDeposito &&
+          (!ln.areaArm || !(estrito || ln.areaFixa) || l.aArm === ln.areaArm) && (!ln.tipoPos || !(estrito || ln.tipoFixo) || l.tipoPos === ln.tipoPos));
+        const noDep = () => C.locais.filter(l => l.area === ln.tipoDeposito && salDe(l.cod) > 1e-9);
+        const podeNovo = () => !ln.nMax || !(estrito || ln.nMaxFixo) || noDep().length < ln.nMax;
+        const qMaxResta = () => ln.qtdMax ? Math.max(ln.qtdMax - noDep().reduce((s, l) => s + salDe(l.cod), 0), 0) : Infinity;
+        const rot = 'linha ' + (i + 1) + (estrito ? '' : ' (sem as regras não fixas)');
+        const tenta = (lista, motivo, lim) => ordena(lista).forEach(l => {
+          if (resta <= 1e-9) return;
+          const tem = salDe(l.cod) > 1e-9;
+          if (!tem && !podeNovo()) return;
+          guarda(l, Math.min(resta, cabe(l, tem ? lim : 100), qMaxResta()), rot + ' · ' + motivo);
+        });
+        const padrao = cand.filter(l => l.cod === m.local);
+        tenta(padrao, 'local padrão', ln.limite);
+        if (!ln.vazia) tenta(cand.filter(l => l.cod !== m.local && salDe(l.cod) > 1e-9), 'já tem o item', ln.limite);
+        tenta(cand.filter(l => l.cod !== m.local && !((ctx.occ[l.cod] || {}).itens > 0) && salDe(l.cod) <= 1e-9), 'posição vazia', 100);
+      });
+    });
+    if (resta > 1e-9) plano.push({ local: 'TRANSITORIO', q: Math.round(resta * 1000) / 1000, motivo: 'sem espaço pela estratégia' });
+    return plano;
+  }
+  const textoPlano = p => p.map(x => x.local + ' (' + qtd(x.q) + ')').join(' + ');
+
+  /** WMS → Transferência: saldo parado em SEM_ESTRATEGIA e TRANSITORIO, com o destino sugerido pela estratégia */
+  function enderecarPendentes() {
+    const patr = new Set((C.unidades || []).map(u => u.cod));
+    const ctx = {}, linhas = [];
+    C.mats.filter(m => !patr.has(m.cod)).forEach(m => ['SEM_ESTRATEGIA', 'TRANSITORIO'].forEach(o => {
+      const q = m.locs[o] || 0; if (!(q > 1e-9)) return;
+      const p = planoEstrategia(m, q, { excluir: o, ctx }), uteis = p.filter(x => !['SEM_ESTRATEGIA', 'TRANSITORIO'].includes(x.local));
+      linhas.push({ m, o, q, p, uteis });
+    }));
+    if (!linhas.length) { toast('Não há saldo em SEM_ESTRATEGIA nem em TRANSITORIO.', 'ok'); return; }
+    abrirModal('Endereçar pendentes', '<p class="nota">Saldo parado em SEM_ESTRATEGIA e TRANSITORIO, com o destino sugerido pela estratégia de cada material. Gera um documento de transferência (T01).</p>' +
+      '<table class="tab-simples"><thead><tr><th></th><th>Material</th><th>Está em</th><th class="num">Qtd.</th><th>Destino sugerido</th></tr></thead><tbody>' +
+      linhas.map((r, i) => '<tr><td>' + (r.uteis.length ? '<input type="checkbox" data-epl="' + i + '" checked aria-label="Selecionar">' : '') + '</td><td><strong>' + esc(r.m.cod) + '</strong> ' + esc(r.m.desc) + '</td><td>' + esc(r.o) + '</td><td class="num">' + qtd(r.q) + ' ' + esc(r.m.un) + '</td><td>' +
+        (r.uteis.length ? esc(textoPlano(r.uteis)) + (r.uteis.length < r.p.length ? ' <span class="nota">(o resto fica onde está: sem espaço)</span>' : '') : '<span class="selo repor">' + (r.p[0].local === 'SEM_ESTRATEGIA' ? 'cadastre a estratégia' : 'sem espaço pela estratégia') + '</span>') + '</td></tr>').join('') +
+      '</tbody></table><div class="rodape-form"><button class="btn" type="button" id="epCanc">Cancelar</button><button class="btn prim" type="button" id="epOk">Transferir os selecionados</button></div>');
+    $('#epCanc').onclick = fecharModal;
+    $('#epOk').onclick = async e => {
+      const itens = [];
+      $$('[data-epl]').forEach(c => { if (!c.checked) return; const r = linhas[+c.dataset.epl]; r.uteis.forEach(x => itens.push({ codigo: r.m.cod, quantidade: x.q, local: r.o, localDestino: x.local })); });
+      if (!itens.length) { toast('Selecione pelo menos um item.', 'erro'); return; }
+      const r = await gravar('movimentar', { mov: 'T01', tipo: 'Transferência', data: hojeStr(), justificativa: 'Endereçamento pela estratégia de armazenagem', itens }, e.target, r => 'Documento ' + r.documento + ': ' + itens.length + ' transferência(s) para os endereços da estratégia.');
+      if (r) fecharModal();
+    };
+  }
+
   // ------------------------------------------------------------------ ARMAZENAGEM (tipos de posição, áreas de armazenamento, medidas, pendências e configuração)
   // Medidas gravadas sempre em metros, quilos e m³; na tela, cada campo tem a sua unidade (m, cm, mm / kg, g).
   const UN_MED = { len: [['m', 1], ['cm', 0.01], ['mm', 0.001]], peso: [['kg', 1], ['g', 0.001]] };
@@ -4963,15 +5104,15 @@
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
     ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material']
   ];
-  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área'];
+  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área', 'Armazenagem: estratégia de entrada'];
   function htmlAdmArmz() {
     const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
     const nSem = C.mats.filter(m => m.ativo && !(C.estrat[m.cod] || []).some(l => !l.ignorar)).length;
     return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
       ARMZ_CHAVES.map((c, i) => { const n = c[0].replace('Armazenagem: ', ''), v = C.cfg[c[0]] || c[1];
         return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td>' +
-          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + ['Desligado', 'Avisar', 'Bloquear'].map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
-          '</td><td class="nota">' + (ARMZ_PRONTO_CLI.includes(c[0]) ? 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.' : 'chega numa próxima etapa') + '</td></tr>'; }).join('') +
+          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + (c[1] === 'Não' ? ['Não', 'Sim'] : ['Desligado', 'Avisar', 'Bloquear']).map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
+          '</td><td class="nota">' + (!ARMZ_PRONTO_CLI.includes(c[0]) ? 'chega numa próxima etapa' : c[1] === 'Não' ? 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.' : 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.') + '</td></tr>'; }).join('') +
       '</tbody></table><p class="nota">Valem nas entradas, no destino da transferência e na devolução de empréstimo. Inventário e estorno ficam fora. Locais especiais e endereços sem tipo de posição não entram na conta da capacidade; item sem peso ou medidas só gera aviso depois de lançar.</p></div>' +
       '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
       '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +
