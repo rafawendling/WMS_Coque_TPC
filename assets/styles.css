@@ -567,3 +567,33 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 }
 @media (min-width: 901px) { .menu-fundo.ativo { display: block; position: fixed; inset: 0; z-index: 30; background: transparent; } }
 @media print { .menu, .cabeca, .menu-fundo { display: none !important; } }
+
+/* ---------- Cadastros: lista × ficha ---------- */
+.barra-lista { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.barra-lista .lf-dica { margin-left: auto; }
+.painel.ficha { border-top: 4px solid var(--blue-2728); padding: 0 20px 0; margin-top: 4px; }
+.ficha-cab { display: flex; align-items: center; gap: 16px; padding: 14px 0 12px; border-bottom: 1px solid var(--gray-100); margin-bottom: 4px; flex-wrap: wrap; }
+.ficha-tit small { display: block; font-size: 11.5px; color: var(--gray-500); text-transform: uppercase; letter-spacing: .05em; }
+.ficha-tit b { font-family: var(--display); font-size: 18px; color: var(--blue-2728); }
+.ficha-atalhos { position: sticky; top: var(--cab-h); z-index: 5; display: flex; gap: 0; flex-wrap: wrap; background: #fff; border-bottom: 1px solid #d7dfee; margin: 0 -20px 6px; padding: 0 20px; }
+.ficha-atalhos button { border: 0; border-bottom: 3px solid transparent; background: none; padding: 10px 12px; cursor: pointer; font-weight: 600; color: var(--ink-700); font-size: 13px; }
+.ficha-atalhos button:hover { color: var(--blue-2728); border-bottom-color: var(--blue-2728); }
+.ficha-sec { padding: 10px 0 14px; border-bottom: 1px dashed #d7dfee; }
+.ficha-sec > h4, .ficha-sec > .ficha-sec-tit { margin: 4px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--blue-2728); font-weight: 700; }
+.ficha-sec > .ficha-sec-tit .nota { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.ficha-rodape { position: sticky; bottom: 0; z-index: 5; background: #fff; margin: 12px -20px 0 !important; padding: 12px 20px !important; border-top: 1px solid #d7dfee; box-shadow: 0 -6px 16px rgba(0, 30, 80, .06); }
+.ficha-cab .cod-quadro { margin-left: auto; }
+.ficha-sec > .ficha-sec-tit { border-top: 0; padding-top: 0; }
+
+/* ---------- Telas de operação: documento (cabeçalho, itens, rodapé fixo) ---------- */
+.tela-doc .doc-tit { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--blue-2728); font-weight: 700; }
+.tela-doc > h3.doc-tit-itens { margin: 18px 0 8px !important; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--blue-2728); }
+.tela-doc > .painel { border-top: 3px solid var(--blue-2728); }
+.doc-rodape { position: sticky; bottom: 0; z-index: 5; background: #fff; margin: 16px 0 0 !important; padding: 12px 16px; border: 1px solid #d7dfee; box-shadow: 0 -6px 16px rgba(0, 30, 80, .06); }
+.ficha-cab.doc-voltar { border-bottom: 0; padding-top: 0; }
+@media (max-width: 600px) {
+  .topo img.logo { display: none; }
+  .topo-inner { gap: 8px; padding: 6px 8px; }
+  .topo .acoes { gap: 6px; }
+  .migalhas { font-size: 13px; } .migalhas .mp { display: none; }
+}

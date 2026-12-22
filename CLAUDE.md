@@ -84,6 +84,21 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,
   Pessoas, Equipes, Checklists, Centros de custo e Famílias.
 
+## Casca de sistema (ramo `visual-sistema`, só no teste)
+- `index.html`: `.cabeca` (faixa de teste + barra de cima fina com ☰, migalhas, Ir para, sino e menu do usuário) e `#app.casca`
+  com `aside#menu` (árvore gerada em JS) + `.conteudo` (main + rodapé). Não existe mais `nav.abas`.
+- app.js, seção MENU EM ÁRVORE E NAVEGAÇÃO: `estruturaMenu()` (grupos Consultar, Lançar, WMS, Segurança, Cadastros, Gestão),
+  rotas `aba` ou `aba/sub` (`SUBROTA`: cadastros, administracao, wmsEnderecos, ferramentas/equipamentos/epc), `irRota()`,
+  `sincronizarNav()` (hash + menu + migalhas a cada desenho), Ir para (Ctrl+K), recentes no localStorage por usuário.
+  O menu recolhe para ícones; "Fixar menu aberto" fica no localStorage. Tela inicial: `inicio` (`renderInicio`: recentes e atalhos em cards).
+- As sub-abas de Cadastros, Administração, Endereços e Ferramentas/EPC/Equip. viraram itens do menu (as telas só mostram o título).
+- Cadastros em LISTA × FICHA: `listaFicha(el, redesenhar)` roda no fim de `renderCadastros`/`renderAdmin` e trabalha sobre o HTML
+  de sempre: o 1º painel "Novo…/Editar…" vira a ficha (tela cheia, Voltar, rodapé fixo, seções com atalhos no material: `secoesFicha`),
+  a tabela `#tCad`/`#tAdm` é a lista; outros painéis viram botões que abrem em janela (`barraLista`). Novo salvo volta à lista.
+- Operação: `ajustarApos()` embrulha `renderLancar` (`estiloDocumento`: dados do documento, itens, rodapé fixo), `renderRequisicao`
+  (com aprovação: lista + "Nova solicitação" em `modoDocumento`), `renderFerramentas` ("+ Novo empréstimo" e vista `novo` como documento),
+  `renderInventario` ("+ Abrir inventário") e `renderFechamento` (fechar e arquivar em janela).
+
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
 - Sem bibliotecas novas. Já existem só duas: `assets/qr.js` (MIT, embutido) e ZXing (baixado na publicação).

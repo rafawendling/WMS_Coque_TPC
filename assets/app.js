@@ -1037,7 +1037,7 @@
       if (dvi.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: 'Solicitar devolução: ' + dvi.length + ' ' + (dvi.length > 1 ? A.itens : A.item) + ' com inspeção/calibração vencida',
         det: dvi.slice(0, 2).map(e => e.pat + ' · ' + (e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa)).join(' — ') + (dvi.length > 2 ? '…' : ''), ir: a, acao: 'Ver' });
     });
-    if (exigeAprovacao()) { pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
+    if (exigeAprovacao()) { const pend = pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
       if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
       const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
       if (apr.length) L.push({ cls: 'azul', ic: 'pacote', tit: apr.length + (apr.length > 1 ? ' solicitações aprovadas para atender' : ' solicitação aprovada para atender'), det: apr.slice(0, 2).map(x => x.num + ' · ' + (x.pessoa || x.solicitante)).join(' — '), ir: 'requisicao', acao: 'Atender' });
@@ -4172,7 +4172,7 @@
     if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
     renderCadastrosCore(el, subs);
     if (!gravaMod(CAD_MOD[UI.cad])) somenteLeitura(el);
-    edicaoEmJanela(el, renderCadastros);
+    listaFicha(el, renderCadastros);
   }
   function renderCadastrosCore(el, subs) {
     const sub = UI.cad;
@@ -5628,7 +5628,7 @@
 
     if (UI.adm === 'perfis') ligarPerfis(el);
     else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
-    edicaoEmJanela(el, renderAdmin);
+    listaFicha(el, renderAdmin);
   }
   // ---- Admin. → Tamanhos de etiqueta
   function amostrasEtq(tipo) {
@@ -5755,10 +5755,15 @@
   const SUBROTA = {
     cadastros: [() => UI.cad, v => { UI.cad = v; }],
     administracao: [() => UI.adm, v => { UI.adm = v; }],
+    ferramentas: [() => UI.ferrs.ferramentas.vista || 'abertos', v => { UI.ferrs.ferramentas.vista = v; }],
+    equipamentos: [() => UI.ferrs.equipamentos.vista || 'abertos', v => { UI.ferrs.equipamentos.vista = v; }],
+    epc: [() => UI.ferrs.epc.vista || 'abertos', v => { UI.ferrs.epc.vista = v; }],
     wmsEnderecos: [() => (UI.locV || {}).vista || 'enderecos', v => { UI.locV = UI.locV || { vista: 'enderecos', area: '' }; UI.locV.vista = v; }]
   };
   const CAD_ROT = { cas: 'CAs (EPI)', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' };
   const ADM_ROT = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['etiquetas', 'Tamanhos de etiqueta', 'config'], ['importar', 'Importação de lançamentos', 'importacao']];
+  const EMP_ROT = [['abertos', 'Empréstimos em aberto'], ['unidades', 'Unidades / patrimônio'], ['inspecoes', 'Inspeções'], ['faltas', 'Conjuntos incompletos']];
+  const empFilhos = (a, it) => EMP_ROT.map(x => it(a + '/' + x[0], x[1])).concat([Object.assign(it(a + '/novo', 'Novo empréstimo'), { oculto: 1 })]);
   const LOC_ROT = [['enderecos', 'Endereços'], ['areas', 'Tipos de depósito'], ['areasArm', 'Áreas de armazenamento'], ['tiposPos', 'Tipos de posição'], ['pend', 'Pendências e importação']];
   /** estrutura do menu: grupo { id, rot, ico, itens } ou item solto { r (rota), rot, ico }; item pode ter filhos */
   function estruturaMenu() {
@@ -5767,10 +5772,10 @@
       { r: 'inicio', rot: 'Início', ico: 'inicio' },
       { r: 'painel', rot: 'Painel', ico: 'painel' },
       { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
-      { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas'), it('equipamentos', 'Equip. de apoio')] },
+      { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
       { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
-      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC'), it('higienizacao', 'Higienização'), it('quimicos', 'Químicos e FDS')] },
+      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
       { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
     ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
@@ -5819,7 +5824,7 @@
             const fs = i.filhos && i.filhos.length > 1 ? i.filhos : null;
             const ati = fs ? i.r === base : i.r === atual || i.r === base;
             return '<button type="button" class="m-item m-sub' + (ati && !fs ? ' ativo' : '') + (ati && fs ? ' tem-ativo' : '') + '" data-r="' + (fs ? fs[0].r : i.r) + '"><span class="rot">' + esc(i.rot) + '</span></button>' +
-              (fs && ati ? '<div class="m-netos">' + fs.map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div>' : '');
+              (fs && ati ? '<div class="m-netos">' + fs.filter(f => !f.oculto).map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div>' : '');
           }).join('') + '</div></div>';
       }).join('') + '</nav>';
     $('#menuIn').innerHTML = html;
@@ -5869,7 +5874,7 @@
   }
   function atualizarMigalhas() {
     const cam = caminhoRota(rotaAtual());
-    $('#migalhas').innerHTML = cam.length ? cam.map((x, i) => i === cam.length - 1 ? '<b>' + esc(x) + '</b>' : esc(x)).join('<span class="sep">›</span>') : 'Controle de estoque · Almoxarifado';
+    $('#migalhas').innerHTML = cam.length ? cam.map((x, i) => i === cam.length - 1 ? '<b>' + esc(x) + '</b>' : '<span class="mp">' + esc(x) + '<span class="sep">›</span></span>').join('') : 'Controle de estoque · Almoxarifado';
     document.title = (TESTE ? '[TESTE] ' : '') + (cam.length ? cam[cam.length - 1] + ' · ' : '') + 'Almox TPC';
   }
   /** abre "aba" ou "aba/sub" */
@@ -5885,6 +5890,182 @@
     window.scrollTo(0, 0);
   }
 
+  /** Cadastro em duas telas: LISTA (consulta + barra de ações) e FICHA (o registro em tela cheia, com Voltar e Salvar).
+   *  Funciona sobre o HTML que cada cadastro já monta: o 1º painel "Novo…/Editar…" é a ficha; a tabela (#tCad/#tAdm) é a lista;
+   *  outros painéis viram botões na barra da lista. */
+  function listaFicha(el, redesenhar) {
+    const chave = rotaAtual();
+    const filhos = [...el.children];
+    const formP = filhos.find(x => x.classList.contains('painel') && /^(Novo|Nova|Editar)\b/.test(((x.querySelector('h3') || {}).textContent || '').trim()));
+    const tab = filhos.find(x => /^t(Cad|Adm)$/.test(x.id));
+    if (!formP || !tab) return;
+    const extras = filhos.filter(x => x.classList.contains('painel') && x !== formP);
+    const h2 = filhos.find(x => x.matches('h2.secao'));
+    const nLin = $$('tbody tr[data-i]', tab).length;
+    const F = UI.fichaNova;
+    if (F && F.chave === chave && !UI.edit && nLin > F.n) UI.fichaNova = null; // salvou um novo: volta para a lista
+    const ficha = !!UI.edit || (UI.fichaNova && UI.fichaNova.chave === chave);
+    const h3 = formP.querySelector('h3'), titulo = h3 ? h3.textContent.trim() : '';
+    const voltar = () => { UI.edit = null; UI.fichaNova = null; fecharModal(); redesenhar(); window.scrollTo(0, 0); };
+    if (!ficha) {
+      UI.fichaNova = null;
+      formP.remove();
+      const podeGravar = !el.querySelector('.aviso-leitura') && !formP.querySelector('[disabled].btn.prim');
+      barraLista(tab, 'prepend', podeGravar ? [['+ ' + titulo, () => { UI.edit = null; UI.fichaNova = { chave, n: nLin }; redesenhar(); window.scrollTo(0, 0); }, 1]] : [], extras);
+      return;
+    }
+    // ficha
+    tab.remove(); extras.forEach(x => x.remove());
+    filhos.filter(x => x.matches('p.nota') && /Clique numa linha/.test(x.textContent)).forEach(x => x.remove());
+    if (h2) h2.classList.add('oculto');
+    formP.classList.add('ficha');
+    if (h3) h3.remove();
+    const cab = document.createElement('div'); cab.className = 'ficha-cab';
+    cab.innerHTML = '<button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(h2 ? h2.textContent : '') + '</small><b>' + esc(titulo) + '</b></div>';
+    formP.prepend(cab);
+    $('[data-lf="voltar"]', cab).onclick = voltar;
+    const quadro = formP.querySelector('.cod-quadro');
+    if (quadro) { const tm = quadro.closest('.topo-mat'); cab.appendChild(quadro); if (tm && !tm.textContent.trim()) tm.remove(); }
+    const rod = [...formP.children].filter(x => x.classList.contains('rodape-form')).pop();
+    if (rod) {
+      rod.classList.add('ficha-rodape');
+      // "Cancelar edição" / "Novo …" (limpar) passam a fechar a ficha
+      $$('button', rod).forEach(b => { if (/^(Cancelar|Novo|Nova|Limpar)/.test(b.textContent.trim()) && !b.classList.contains('prim')) { b.textContent = 'Cancelar'; b.onclick = voltar; } });
+      if (!$$('button', rod).some(b => b.textContent.trim() === 'Cancelar')) { const c = document.createElement('button'); c.type = 'button'; c.className = 'btn'; c.textContent = 'Cancelar'; c.onclick = voltar; rod.prepend(c); }
+    }
+    secoesFicha(formP, cab);
+  }
+  /** barra de ações de uma lista: botões [rótulo, ação, principal?] + painéis auxiliares que abrem em janela */
+  function barraLista(ref, onde, botoes, paineis) {
+    paineis = (paineis || []).filter(Boolean);
+    const barra = document.createElement('div'); barra.className = 'barra-lista';
+    barra.innerHTML = botoes.map((b, i) => '<button type="button" class="btn' + (b[2] ? ' prim' : '') + '" data-lb="' + i + '">' + esc(b[0]) + '</button>').join('') +
+      paineis.map((x, i) => '<button type="button" class="btn" data-lf="x' + i + '">' + esc(((x.querySelector('h3, summary') || {}).textContent || 'Mais opções').trim()) + '</button>').join('');
+    if (!barra.children.length) return null;
+    if (onde === 'prepend') ref.prepend(barra); else if (onde === 'after') ref.after(barra); else ref.before(barra);
+    $$('[data-lb]', barra).forEach(x => x.onclick = botoes[+x.dataset.lb][1]);
+    const chave = rotaAtual();
+    paineis.forEach(x => x.classList.add('oculto'));
+    const colocar = (x, caixa) => { const hx = x.querySelector('h3, summary'); if (x.tagName === 'DETAILS') x.open = true; if (hx) hx.style.display = 'none'; x.classList.remove('oculto'); caixa.replaceChildren(x); };
+    $$('[data-lf^="x"]', barra).forEach(b => b.onclick = () => {
+      const i = +b.dataset.lf.slice(1), x = paineis[i], hx = x.querySelector('h3, summary');
+      abrirModal(hx ? hx.textContent.trim() : '', '<div data-lfx="1"></div>');
+      colocar(x, $('#modal [data-lfx]'));
+      UI.lfExtra = { chave, i }; UI.aoFecharModal = () => { UI.lfExtra = null; };
+    });
+    // a tela foi redesenhada com a janela aberta: põe o painel novo na janela
+    const caixa = $('#modal [data-lfx]');
+    if (UI.lfExtra && UI.lfExtra.chave === chave && caixa && paineis[UI.lfExtra.i]) colocar(paineis[UI.lfExtra.i], caixa);
+    return barra;
+  }
+  /** mostra só o painel do documento (ex.: nova solicitação, novo empréstimo), com Voltar em cima e o rodapé fixo embaixo */
+  function modoDocumento(el, formP, sub, titulo, voltar) {
+    [...el.children].forEach(x => { if (x !== formP && x.tagName !== 'DATALIST') x.classList.add('oculto'); });
+    formP.classList.add('ficha');
+    const h3 = formP.querySelector(':scope > h3'); if (h3) h3.remove();
+    const cab = document.createElement('div'); cab.className = 'ficha-cab';
+    cab.innerHTML = '<button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(sub) + '</small><b>' + esc(titulo) + '</b></div>';
+    formP.prepend(cab);
+    $('[data-lf="voltar"]', cab).onclick = () => { voltar(); window.scrollTo(0, 0); };
+    const rod = [...formP.querySelectorAll('.rodape-form')].pop(); if (rod) rod.classList.add('ficha-rodape');
+  }
+  /** telas de lançamento: cabeçalho do documento, itens e rodapé fixo com Gravar */
+  function estiloDocumento(el) {
+    const rod = [...el.children].find(x => x.classList.contains('rodape-form'));
+    const pain = [...el.children].filter(x => x.classList.contains('painel'));
+    if (!rod || !pain.length) return;
+    el.classList.add('tela-doc');
+    rod.classList.add('doc-rodape');
+    if (!pain[0].querySelector(':scope > .doc-tit')) pain[0].insertAdjacentHTML('afterbegin', '<h4 class="doc-tit">Dados do documento</h4>');
+    const hi = [...el.children].find(x => x.tagName === 'H3' && /^Itens/.test(x.textContent.trim())); if (hi) hi.classList.add('doc-tit-itens');
+  }
+  // as telas de operação se redesenham sozinhas: o ajuste visual vai junto de cada desenho
+  const ajustarApos = (f, aj) => function () { const r = f.apply(this, arguments); try { aj.apply(this, arguments); } catch (e) { console.error(e); } return r; };
+  renderLancar = ajustarApos(renderLancar, (tela, alvo) => { const el = alvo || $('#aba-' + tela); if (el) estiloDocumento(el); });
+  renderRequisicao = ajustarApos(renderRequisicao, () => {
+    const el = $('#aba-requisicao'); if (!exigeAprovacao()) return;
+    const formP = [...el.children].find(x => x.classList.contains('painel') && /Nova solicitação/.test((x.querySelector('h3') || {}).textContent || ''));
+    const n = C.solicitacoes.length;
+    if (UI.reqNova && n > UI.reqNova.n) UI.reqNova = null; // enviou: volta para a lista
+    if (!formP) return;
+    if (UI.reqNova) return modoDocumento(el, formP, 'Requisição de material', 'Nova solicitação', () => { UI.reqNova = null; renderRequisicao(); });
+    formP.remove();
+    barraLista([...el.children].find(x => x.matches('p.nota')) || el.firstElementChild, 'after', [['+ Nova solicitação', () => { UI.reqNova = { n }; renderRequisicao(); window.scrollTo(0, 0); }, 1]]);
+  });
+  renderFerramentas = ajustarApos(renderFerramentas, () => {
+    const el = $('#aba-' + UI.aba); if (!el || !ABA_EMP[UI.aba]) return;
+    const F = UI.ferr, sub = el.querySelector(':scope > .sub-abas'), temNovo = sub && sub.querySelector('[data-fv="novo"]');
+    if (sub) sub.remove();
+    if (F.vista === 'abertos' && temNovo) barraLista(el.querySelector(':scope > .filtros') || el.querySelector(':scope > .kpis'), 'before', [['+ Novo empréstimo', () => { F.vista = 'novo'; renderFerramentas(); sincronizarNav(); window.scrollTo(0, 0); }, 1]]);
+    if (F.vista === 'novo') {
+      const kp = el.querySelector(':scope > .kpis'); if (kp) kp.classList.add('oculto');
+      const h2 = el.querySelector(':scope > h2.secao');
+      const cab = document.createElement('div'); cab.className = 'ficha-cab doc-voltar';
+      cab.innerHTML = '<button type="button" class="btn">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(h2 ? h2.textContent : '') + '</small><b>Novo empréstimo</b></div>';
+      if (h2) { h2.classList.add('oculto'); h2.after(cab); } else el.prepend(cab);
+      cab.querySelector('button').onclick = () => { F.vista = 'abertos'; renderFerramentas(); sincronizarNav(); window.scrollTo(0, 0); };
+      el.classList.add('tela-doc');
+      const rod = [...el.querySelectorAll('.rodape-form')].pop(); if (rod) rod.classList.add('doc-rodape');
+    }
+  });
+  renderFechamento = ajustarApos(renderFechamento, () => {
+    const el = $('#aba-fechamento'); const ps = [...el.children].filter(x => x.classList.contains('painel'));
+    const t = el.querySelector(':scope > #tFech');
+    if (ps.length && t) barraLista(t, 'before', [], ps);
+  });
+  renderInventario = ajustarApos(renderInventario, () => {
+    const el = $('#aba-inventario'), ks = [...el.children];
+    const hAbrir = ks.find(x => x.matches('h2.secao') && /Abrir inventário/.test(x.textContent));
+    if (!hAbrir) return;
+    const pAbrir = hAbrir.nextElementSibling; if (!pAbrir || !pAbrir.classList.contains('painel')) return;
+    const andamento = ks.find(x => x.classList.contains('painel')), sinal = andamento && andamento !== pAbrir ? andamento.textContent : '';
+    if (UI.invNovo && UI.invNovo.sinal !== sinal) UI.invNovo = null; // abriu: volta para a lista
+    if (UI.invNovo) { hAbrir.remove(); pAbrir.insertAdjacentHTML('afterbegin', '<h3>Abrir inventário</h3>'); return modoDocumento(el, pAbrir, 'Inventário', 'Abrir inventário', () => { UI.invNovo = null; renderInventario(); }); }
+    hAbrir.remove(); pAbrir.remove();
+    barraLista(el.querySelector(':scope > h2.secao') || el.firstElementChild, 'after', [['+ Abrir inventário', () => { UI.invNovo = { sinal }; renderInventario(); window.scrollTo(0, 0); }, 1]]);
+  });
+  /** seções com atalhos na ficha do material (move os campos que já existem, sem mudar ids nem eventos) */
+  function secoesFicha(formP, cab) {
+    if (!formP.querySelector('#cDesc') || !formP.querySelector('#cUn')) return;
+    const grade = formP.querySelector('.form-grade'); if (!grade) return;
+    const campo = id => { const x = formP.querySelector('#' + id); return x && (x.closest('.campo') || x.closest('.marcas') || x); };
+    const SEC = [
+      ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
+      ['EPI / CA', ['cCA', 'caRes']],
+      ['Estoque e reposição', ['cLocal', 'cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
+      ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
+    ];
+    const frag = document.createDocumentFragment(), chips = [];
+    SEC.forEach(([nome, ids], i) => {
+      const els = [...new Set(ids.map(campo).filter(Boolean))];
+      if (!els.length) return;
+      const sec = document.createElement('section'); sec.className = 'ficha-sec'; sec.id = 'fs' + i;
+      sec.innerHTML = '<h4>' + esc(nome) + '</h4><div class="form-grade ' + esc(grade.className.replace('form-grade', '')) + '"></div>';
+      els.forEach(x => sec.lastChild.appendChild(x));
+      frag.appendChild(sec); chips.push([sec.id, nome, sec]);
+    });
+    const resto = [...grade.children], cls = grade.className;
+    grade.replaceWith(frag);
+    // o que sobrou: antes do 1º título vai para "Dados gerais"; cada .campo-titulo (Armazenagem, Estratégia…) abre uma seção
+    let alvo = chips[0] && chips[0][2].lastChild;
+    resto.forEach(x => {
+      if (x.classList.contains('campo-titulo')) {
+        const sec = document.createElement('section'); sec.className = 'ficha-sec'; sec.id = 'fs' + chips.length;
+        sec.innerHTML = '<div class="' + esc(cls) + '"></div>';
+        sec.prepend(x); x.classList.add('ficha-sec-tit');
+        const ult = chips.length ? chips[chips.length - 1][2] : null;
+        (ult || formP.querySelector('.ficha-cab')).after(sec);
+        chips.push([sec.id, (x.firstChild && x.firstChild.textContent || 'Mais').trim(), sec]); alvo = sec.lastChild; return;
+      }
+      if (alvo) alvo.appendChild(x);
+    });
+    const nav = document.createElement('div'); nav.className = 'ficha-atalhos';
+    nav.innerHTML = chips.map(c => '<button type="button" data-fs="' + c[0] + '">' + esc(c[1]) + '</button>').join('');
+    cab.after(nav);
+    $$('[data-fs]', nav).forEach(b => b.onclick = () => { const s = document.getElementById(b.dataset.fs); if (s) window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY - (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cab-h')) || 60) - 60, behavior: 'smooth' }); });
+    // seções que ficaram vazias de propósito (campos ocultos, ex.: só ferramentas) somem
+    $$('.ficha-sec', formP).forEach(s => { const g = s.querySelector('.form-grade'); if (g && [...g.children].every(x => x.classList.contains('oculto'))) { s.classList.add('oculto'); const b = $('[data-fs="' + s.id + '"]', nav); if (b) b.classList.add('oculto'); } });
+  }
   // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
   function renderInicio() {
     const el = $('#aba-inicio'), L = folhas(), porR = {}; L.forEach(x => { porR[x.r] = x; });
