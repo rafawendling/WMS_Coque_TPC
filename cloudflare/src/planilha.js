@@ -6,6 +6,9 @@ import { doBanco, paraBanco, DataSP } from './gas.js';
 const TRANSITORIAS = ['Saldo', 'SaldoPorLocal', 'LogEdicoes', 'CargaInicial', 'Destinos'];
 const q = n => '"' + String(n).replace(/"/g, '""') + '"';
 let ESQUEMA = null; // { tabela: [colunas] } (cache por instância do Worker)
+// Cada instância guarda o esquema em memória. Quando uma instância acrescenta colunas, grava Controle.esquema;
+// as outras comparam no carregamento e recarregam o esquema (senão leem a tabela sem as colunas novas).
+let ESQ_VER = null;
 
 // tabelas criadas depois da migração inicial (criadas sozinhas na primeira leitura)
 const NOVAS_TABELAS = {
@@ -117,6 +120,12 @@ export class Planilha {
     naoCarregar.forEach(n => { p.abas[n] = new Aba(n, esq[n].slice(), [], [], { soAnexar: true }); });
     res[res.length - 1].results.forEach(r => { p.ctrlDados.set(r.chave, { v: r.valor, e: r.expira }); });
     p.versao = (p.ctrlDados.get('versao') || { v: '0' }).v;
+    const ver = (p.ctrlDados.get('esquema') || { v: '' }).v;
+    if (ver !== ESQ_VER) {
+      const primeira = ESQ_VER === null;
+      ESQ_VER = ver;
+      if (!opc._esqRecarregado && !primeira) { await esquema(db, true); return Planilha.carregar(db, Object.assign({}, opc, { _esqRecarregado: true })); }
+    }
     return p;
   }
   constructor(db) {
@@ -169,7 +178,16 @@ export class Planilha {
   /** Grava. Lança {conflito:true} se outro usuário gravou desde a leitura. */
   async gravar() {
     const db = this.db, { cmds, novasColunas } = this.comandos();
-    if (novasColunas.length) { await db.batch(novasColunas.map(([t, c]) => db.prepare('ALTER TABLE ' + q(t) + ' ADD COLUMN ' + q(c)))); await esquema(db, true); return this.gravar(); }
+    if (novasColunas.length) {
+      // uma a uma: se outra instância já criou a coluna, segue
+      for (const [t, c] of novasColunas) {
+        try { await db.prepare('ALTER TABLE ' + q(t) + ' ADD COLUMN ' + q(c)).run(); }
+        catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; }
+      }
+      ESQ_VER = String(Date.now());
+      await db.prepare('INSERT INTO Controle (chave, valor) VALUES (\'esquema\', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor').bind(ESQ_VER).run();
+      await esquema(db, true); return this.gravar();
+    }
     const ctrl = [];
     this.ctrlMudou.forEach((x, k) => {
       ctrl.push(x === null ? db.prepare('DELETE FROM Controle WHERE chave = ?').bind(k)

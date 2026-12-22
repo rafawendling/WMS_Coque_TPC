@@ -3788,6 +3788,8 @@
     $('#loOk').onclick = () => {
       const m = mudados(['loDesc', 'loAtivo', 'loTP', 'loAArm', 'loBlE', 'loBlS', 'loMot']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
+      const semMotivo = lista.filter(l => ('loBlE' in m ? m.loBlE === '1' : l.blEnt) || ('loBlS' in m ? m.loBlS === '1' : l.blSai)).some(l => !('loMot' in m ? m.loMot.trim() : l.motBloq));
+      if (('loBlE' in m || 'loBlS' in m || 'loMot' in m) && semMotivo) { toast('Informe o motivo do bloqueio.', 'erro'); if ($('#loMot')) $('#loMot').focus(); return; }
       gravarLote('Editar endereços', lista, 'salvarLocal', l => {
         const d = { codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo };
         if ('loTP' in m) d.tipoPos = m.loTP;
@@ -4487,7 +4489,7 @@
           bloqEnt: $('#lcBlE').checked, bloqSai: $('#lcBlS').checked, motivoBloq: $('#lcMot').value.trim() }
         : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim(), areaArm: $('#lcNAArm').value, tipoPos: $('#lcNTP').value };
       if (!E && !a) { toast('Escolha o tipo de depósito.', 'erro'); return; }
-      if (E && (dados.bloqEnt || dados.bloqSai) && !dados.motivoBloq) { toast('Informe o motivo do bloqueio.', 'erro'); return; }
+      if (E && (dados.bloqEnt || dados.bloqSai) && !dados.motivoBloq) { toast('Informe o motivo do bloqueio.', 'erro'); $('#lcMot').focus(); return; }
       if (!E && dados.partes.some(x => !x)) { toast('Preencha ' + a.est.map(x => x.nome).join(', ') + '.', 'erro'); return; }
       if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
     };
@@ -4689,7 +4691,7 @@
       '<div class="campo-titulo">Bloqueios</div>' +
       '<label class="check"><input type="checkbox" id="lcBlE"' + (E.blEnt ? ' checked' : '') + '> Bloqueio de entrada</label>' +
       '<label class="check"><input type="checkbox" id="lcBlS"' + (E.blSai ? ' checked' : '') + '> Bloqueio de saída</label>' +
-      '<div class="campo largo"><label for="lcMot">Motivo do bloqueio</label><input type="text" id="lcMot" value="' + esc(E.motBloq) + '" placeholder="Ex.: estante em manutenção"></div>';
+      '<div class="campo largo"><label for="lcMot">Motivo do bloqueio <span class="nota">(obrigatório com bloqueio)</span></label><input type="text" id="lcMot" value="' + esc(E.motBloq) + '" placeholder="Ex.: estante em manutenção"></div>';
   }
 
   /** Tipos de posição, áreas de armazenamento e pendências (WMS → Endereços) */
