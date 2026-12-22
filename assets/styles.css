@@ -705,3 +705,23 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .lay-cv.arrasto { cursor: grabbing; }
 .lay-cv:focus-visible { outline: 3px solid var(--blue-2728); outline-offset: -3px; }
 .lay-sub { margin: -4px 0 6px; font-size: 11px; }
+
+/* ---------- WMS · Tarefas de estoque ---------- */
+.tar-barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 6px; }
+.tar-barra input[type=search] { flex: 1 1 240px; max-width: 420px; }
+.tar-vistas { flex-wrap: wrap; }
+.tar-vistas button { padding: 7px 12px; }
+.tar-n { font-weight: 400; opacity: .8; }
+.tar-grupo { background: var(--white); border: 1px solid #d7dfee; margin-top: 14px; }
+.tar-cab { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: flex-start; padding: 10px 12px; background: var(--wave); border-bottom: 1px solid #d7dfee; }
+.tar-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 10px 12px 12px; }
+.tar-card { border: 1px solid #d7dfee; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.tar-card.minha { border-color: var(--blue-2728); box-shadow: inset 3px 0 0 var(--blue-2728); }
+.tar-l1 { display: flex; justify-content: space-between; gap: 6px; }
+.tar-mat { font-size: 14px; }
+.tar-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.tar-cab .tar-acoes { margin-top: 0; }
+.tar-conf { border: 1px solid #d7dfee; padding: 10px 12px; margin-top: 10px; }
+.tar-conf .form-grade { margin-top: 8px; }
+.tar-err { color: var(--red); margin: 4px 0 0; min-height: 0; }
+@media (max-width: 600px) { .tar-grade { grid-template-columns: 1fr; padding: 8px; } .tar-cab { padding: 8px; } }

@@ -12,6 +12,10 @@ let ESQ_VER = null;
 
 // tabelas criadas depois da migração inicial (criadas sozinhas na primeira leitura)
 const NOVAS_TABELAS = {
+  // tarefas de estoque (requisição com reserva de saldo e confirmação pelo almoxarife)
+  Tarefas: ['Nº', 'Criada em', 'Criada por', 'Requisição', 'Movimento', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Validade', 'Entrada do lote',
+    'Quantidade', 'Retirar por', 'Destino', 'Status', 'Responsável', 'Pegou em', 'Confirmada em', 'Confirmada por', 'Qtd confirmada',
+    'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento'],
   Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
   Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por'],
   // FDS dos produtos químicos (o arquivo fica em FdsPartes, fora da "planilha") e o código do link público de cada material

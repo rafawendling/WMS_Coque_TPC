@@ -132,6 +132,9 @@
   const podeTela = tela => TELAS[tela].codigos.some(podeMov);
   const podeLancar = () => Object.keys(TELAS).some(podeTela);
   const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
+  // tarefas de estoque (modelo EWM): a requisição reserva o saldo e o almoxarife confirma a tarefa (WMS → Tarefas)
+  const TAR_ABERTA = ['Aguardando aprovação', 'Aberta', 'Em execução'];
+  const tarefasLig = () => !!(C && C.cfg['Armazenagem: tarefas na requisição (S01)'] === 'Sim');
   // tipo da família (Cadastros → Famílias): Consumo, EPI, EPC, Ferramenta ou Equipamento de apoio. Sem tipo: pelo nome (regra antiga).
   const TIPOS_FAM = ['Consumo', 'EPI', 'Acessório de EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
   let MAPA_FAM = {};
@@ -485,6 +488,24 @@
       });
     });
     lotesAlerta.sort((a, b) => a.validade.localeCompare(b.validade));
+    // tarefas de estoque: o que está reservado (disponível = saldo − reservado), igual ao reservarTarefas_ do Code.gs
+    const tarefas = (DB.tarefas || []).map(t => ({
+      num: t['Nº'], criada: t['Criada em'], criadaPor: t['Criada por'] || '', rq: t['Requisição'] || '', mov: t['Movimento'] || 'S01', cod: t['Código'],
+      desc: t['Material'] || (mapa[t['Código']] || {}).desc || '', un: t['Unidade'] || (mapa[t['Código']] || {}).un || '', loc: String(t['Local'] || '').trim().toUpperCase(),
+      lote: String(t['Lote'] || ''), val: dataStr(t['Validade']), ent: dataStr(t['Entrada do lote']), q: num(t['Quantidade']), pessoa: t['Retirar por'] || '',
+      destCod: t['Destino'] || '', dest: (ccDe(t['Destino']) || { nome: t['Destino'] }).nome, status: t['Status'] || '', resp: t['Responsável'] || '', pegou: t['Pegou em'] || '',
+      confEm: t['Confirmada em'] || '', confPor: t['Confirmada por'] || '', qc: t['Qtd confirmada'] === '' || t['Qtd confirmada'] == null ? null : num(t['Qtd confirmada']),
+      motivo: t['Motivo da diferença'] || '', doc: t['Documento'] || '', obs: t['Observação'] || '', cancEm: t['Cancelada em'] || '', cancPor: t['Cancelada por'] || '',
+      motCanc: t['Motivo do cancelamento'] || '', aberta: TAR_ABERTA.includes(t['Status'])
+    })).sort((a, b) => String(a.num).localeCompare(String(b.num)));
+    mats.forEach(it => { it.res = 0; it.resLocs = {}; it.locsDisp = it.locs; it.lotesLocDisp = it.lotesLoc || {}; it.disp = it.saldo; });
+    tarefas.filter(t => t.aberta && t.q > 0).forEach(t => {
+      const it = mapa[t.cod]; if (!it) return;
+      if (it.locsDisp === it.locs) { it.locsDisp = Object.assign({}, it.locs); it.lotesLocDisp = JSON.parse(JSON.stringify(it.lotesLoc || {})); }
+      it.res = r3(it.res + t.q); it.resLocs[t.loc] = r3((it.resLocs[t.loc] || 0) + t.q);
+      it.locsDisp[t.loc] = r3((it.locsDisp[t.loc] || 0) - t.q); it.disp = r3(it.saldo - it.res);
+      lotesTirar({ lotesLoc: it.lotesLocDisp }, t.loc, t.q, t.ent ? { lote: t.lote, val: t.val, ent: t.ent } : null, {});
+    });
 
 
     const invs = (DB.inventarios || []).map(i => ({
@@ -603,7 +624,7 @@
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
       return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
-    C = { estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { tarefas, estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -1614,9 +1635,13 @@
     });
     if (exigeAprovacao()) { const pend = pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
       if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
-      const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
+      const comTar = new Set(C.tarefas.map(t => t.rq));
+      const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada' && !comTar.has(x.num)) : [];
       if (apr.length) L.push({ cls: 'azul', ic: 'pacote', tit: apr.length + (apr.length > 1 ? ' solicitações aprovadas para atender' : ' solicitação aprovada para atender'), det: apr.slice(0, 2).map(x => x.num + ' · ' + (x.pessoa || x.solicitante)).join(' — '), ir: 'requisicao', acao: 'Atender' });
     }
+    const tAb = pode('tarefas') ? C.tarefas.filter(t => t.status === 'Aberta' || (t.status === 'Em execução' && t.resp === C.eu.nome)) : [];
+    if (tAb.length) { const rqs = [...new Set(tAb.map(t => t.rq))];
+      L.push({ cls: 'azul', ic: 'pacote', tit: tAb.length + (tAb.length > 1 ? ' tarefas de estoque para executar' : ' tarefa de estoque para executar'), det: rqs.slice(0, 3).join(' — ') + (rqs.length > 3 ? '…' : ''), ir: 'wmsTarefas', acao: 'Executar' }); }
     const inv = (st, ok) => ok ? C.invAbertos.filter(i => st.includes(i.status)) : [];
     const cont = inv(['Em contagem', 'Recontagem'], pode('contar'));
     if (cont.length) L.push({ cls: 'azul', ic: 'inv', tit: cont.length + (cont.length > 1 ? ' inventários para contar' : ' inventário para contar'), det: cont.map(i => i.id + ' · ' + (i.status === 'Recontagem' ? '2ª contagem' : '1ª contagem')).join(' — '), ir: 'inventario', acao: 'Contar' });
@@ -1659,11 +1684,11 @@
     let lista = C.locais.filter(l => !opc.soAtivos || l.ativo || l.cod === valor);
     if (opc.saldoDe) {
       const it = opc.saldoDe;
-      lista = Object.keys(it.locs).filter(k => it.locs[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
+      lista = Object.keys(locsD(it)).filter(k => locsD(it)[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
     }
     const vazio = opc.todos != null ? '<option value="">' + esc(opc.todos) + '</option>' : '<option value="">Selecione…</option>';
     return '<select id="' + id + '">' + vazio + lista.map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === valor ? ' selected' : '') + '>' +
-      esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — saldo ' + qtd(opc.saldoDe.locs[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
+      esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — ' + ((opc.saldoDe.resLocs || {})[l.cod] ? 'disp. ' : 'saldo ') + qtd(locsD(opc.saldoDe)[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
   }
 
   function colsEstoque() {
@@ -1674,6 +1699,9 @@
       { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join('<br>') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Saldo total', num: 1, k: r => r.saldo,
         h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
+      ...(tarefasLig() || C.tarefas.some(x => x.aberta) ? [
+        { t: 'Reservado', num: 1, k: r => r.res || 0, h: r => r.res > 0 ? '<span class="q-menos" data-dica="Reservado por tarefas de estoque abertas">' + qtd(r.res) + '</span>' : '<span class="nota">0</span>', csv: r => r.res || 0 },
+        { t: 'Disponível', num: 1, k: r => r.disp, h: r => qtd(r.disp), csv: r => r.disp }] : []),
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
       { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
@@ -1731,11 +1759,12 @@
       '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
       '<div class="kpis" style="margin-top:0">' +
       kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, Object.keys(it.locs).length ? Object.keys(it.locs).length + (Object.keys(it.locs).length > 1 ? ' locais' : ' local') + ' com saldo' : 'sem saldo em nenhum local', it.sit === 'Zerado' ? 'alerta' : '') +
+      (it.res > 0 ? kpi('Reservado em tarefas', qtd(it.res) + ' ' + it.un, 'disponível ' + qtd(it.disp) + ' ' + it.un + ' (WMS → Tarefas)', '') : '') +
       kpi('Último custo', brl(it.cm), (it.uc > 0 ? (fmtD(it.ucData) || '') + (it.ucOrigem ? ' · ' + it.ucOrigem : '') : it.baseCusto) + ' · valor ' + brl(it.valor) + ' · médio ' + brl(it.cmMedio), '') +
       kpi('Consumo médio', it.consDia ? qtd(Math.round(it.consDia * 100) / 100) + ' /dia' : '—', 'últimos ' + C.janela + ' dias', '') +
       kpi('Mín. · Máx. · Ponto', qtd(it.min) + ' · ' + qtd(it.max) + ' · ' + qtd(it.ponto), 'prazo de reposição ' + it.prazo + ' dias', '') +
       '</div>' +
-      '<p><strong style="color:var(--blue-2728)">Locais com saldo:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
+      '<p><strong style="color:var(--blue-2728)">Locais com saldo:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + (it.resLocs && it.resLocs[k] ? ' · reservado ' + qtd(it.resLocs[k]) : '') + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
       lotes +
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
       (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
@@ -2108,8 +2137,8 @@
       }
       else if (SIN_T[t] > 0) { const sg = sugerirEndereco(m); $('#iLocBox').innerHTML = selLocal('iLoc', sg.cod, { soAtivos: true }) + (sg.cod ? '<span class="nota">Sugestão: ' + esc(sg.cod) + ' (' + esc(sg.motivo) + ')</span>' : ''); }
       else {
-        const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
-        let pref = m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
+        const com = Object.keys(locsD(m)).filter(k => locsD(m)[k] > 1e-9);
+        let pref = locsD(m)[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
         const pl = MOV_SUG_SAIDA.includes(c) ? planoSaida(m, num($('#iQ').value) || 1) : null;
         if (pl && pl.ctl && pl.partes.length) pref = pl.partes[0].loc;
         UI.saiSug = pl && pl.ctl ? { cod: m.cod, loc: pref } : null;
@@ -2220,7 +2249,7 @@
   /** Saldo do material no local, já descontando/somando o que está na lista do lançamento em andamento. */
   function dispLocal(cod, loc) {
     const m = C.mapa[cod];
-    let q = (m && m.locs[loc]) || 0;
+    let q = (m && locsD(m)[loc]) || 0;
     const sin = SIN_T[UI.lanc.tipo];
     UI.lanc.itens.forEach(i => {
       if (i.codigo !== cod) return;
@@ -2232,6 +2261,9 @@
 
   // ---- saldo por lote no lançamento (WMS etapa 4)
   const loteLig = () => C.cfg['Armazenagem: saldo por lote e validade'] === 'Sim';
+  // saldo disponível (sem o reservado pelas tarefas de estoque) para as saídas e transferências
+  const locsD = m => (m && m.locsDisp) || (m && m.locs) || {};
+  const lotesD = m => (m && m.lotesLocDisp) || (m && m.lotesLoc) || {};
   const modoVenc = () => C.cfg['Armazenagem: saída de lote vencido'] || 'Bloquear';
   const fmtCurto = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(2, 4) : '';
   const textoLote = (l, hoje) => (l.lote || 's/ lote') + (l.val ? ' · val ' + fmtCurto(l.val) + (hoje && l.val < hoje ? ' VENCIDO' : '') : '') + (l.ent ? ' · entrou ' + fmtCurto(l.ent) : '') + ' · saldo ' + qtd(l.q);
@@ -2261,9 +2293,9 @@
   }
   /** lotes do endereço para a sugestão: com saldo por lote, os da lista; sem, os do histórico menos o que já está na lista */
   function lotesSug(m, loc, cru) {
-    if (cru) return ((m.lotesLoc || {})[loc] || []).filter(l => l.q > 1e-9).map(l => Object.assign({}, l));
+    if (cru) return (lotesD(m)[loc] || []).filter(l => l.q > 1e-9).map(l => Object.assign({}, l));
     if (loteLig()) return dispLotes(m.cod, loc);
-    const it = { lotesLoc: { [loc]: ((m.lotesLoc || {})[loc] || []).map(l => Object.assign({}, l)) } };
+    const it = { lotesLoc: { [loc]: (lotesD(m)[loc] || []).map(l => Object.assign({}, l)) } };
     UI.lanc.itens.forEach(i => { if (i.codigo === m.cod && i.local === loc) lotesTirar(it, loc, i.quantidade, null, {}); });
     return it.lotesLoc[loc].filter(l => l.q > 1e-9);
   }
@@ -2272,7 +2304,7 @@
     opc = opc || {};
     const ctl = ctlSaida(m), hoje = opc.hoje || UI.lanc.data || C.hoje, pular = modoVenc() !== 'Liberar', cands = [];
     if (!ctl) return { ctl: '', partes: [], falta: q };
-    Object.keys(m.lotesLoc || {}).forEach(loc => {
+    Object.keys(lotesD(m)).forEach(loc => {
       const lc = C.mapaLoc[loc];
       if (LOC_FORA_SAIDA.includes(loc) || !lc || lc.blSai || invTrava(m, loc)) return;
       lotesSug(m, loc, opc.cru).forEach(l => { if (!(pular && l.val && l.val < hoje)) cands.push(Object.assign({ loc }, l)); });
@@ -2293,7 +2325,7 @@
   /** lotes do material no endereço, descontando o que já está na lista do lançamento */
   function dispLotes(cod, loc) {
     const m = C.mapa[cod]; if (!m) return [];
-    const ls = ((m.lotesLoc || {})[loc] || []).map(l => Object.assign({}, l));
+    const ls = (lotesD(m)[loc] || []).map(l => Object.assign({}, l));
     const transf = UI.lanc.tipo === 'Transferência', sin = SIN_T[UI.lanc.tipo];
     UI.lanc.itens.forEach(i => {
       if (i.codigo !== cod || !i.entradaLote) return;
@@ -2435,7 +2467,7 @@
     let total = 0;
     // saldo no local depois de cada linha (na ordem da lista)
     const sim = {};
-    const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (C.mapa[cod].locs[loc] || 0); return k; };
+    const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (locsD(C.mapa[cod])[loc] || 0); return k; };
     // armazenagem: ocupação do destino antes → depois e estratégia (quando algum controle está ligado)
     const az = ['E01', 'E02', 'E03', 'E05', 'T01', 'F02'].includes(L.mov) && armzLigado() ? { occ: ocupacao(), add: {} } : null;
     box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">' + (transf ? 'Origem → destino' : 'Local') + '</th><th class="sem-ordem num">Quantidade</th>' +
@@ -2507,8 +2539,11 @@
   // ------------------------------------------------------------------ REQUISIÇÃO (com ou sem aprovação)
   function renderRequisicao() {
     const el = $('#aba-requisicao');
-    if (!exigeAprovacao()) { if (podeTela('requisicao') || verMod('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
-    const S = C.solicitacoes, Q = UI.solic;
+    if (!exigeAprovacao() && !tarefasLig()) { if (podeTela('requisicao') || verMod('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
+    const S = C.solicitacoes, Q = UI.solic, tar = tarefasLig(), aprovLig = exigeAprovacao();
+    const tarDe = n => C.tarefas.filter(t => t.rq === n);
+    const podeCriar = pode('solicitar') || (tar && pode('saida'));
+    const reservaDe = (n, cod) => tarDe(n).filter(t => t.aberta && t.cod === cod).reduce((a, t) => a + t.q, 0);
     const pend = S.filter(s => s.status === 'Pendente'), aprov = S.filter(s => s.status === 'Aprovada');
     const hist = S.filter(s => !['Pendente', 'Aprovada'].includes(s.status)).slice(0, 60);
     const podeCanc = s => s.solicitante === C.eu.nome || pode('aprovar');
@@ -2523,9 +2558,11 @@
         '<td>' + esc(s.pessoa) + '<br><span class="nota">' + esc(s.dest) + '</span></td><td>' + itensTxt(s) + (s.obs ? '<br><span class="nota">Obs.: ' + esc(s.obs) + '</span>' : '') + '</td><td>' + acoes(s) + '</td></tr>').join('') +
       '</tbody></table></div>' : '<div class="vazio">' + vazio + '</div>');
     el.innerHTML = '<h2 class="secao">Requisição de material</h2>' +
-      '<p class="nota">Aprovação ligada: quem precisa pede → o aprovador aprova (pode reduzir quantidades) → o almoxarifado atende e o sistema grava a saída S01 com o mesmo número RQ. ' +
-      'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>' +
-      (pode('solicitar') ? '<div class="painel"><h3>Nova solicitação</h3><div class="form-grade">' +
+      (tar ? '<p class="nota">Tarefas ligadas: a requisição reserva o saldo e vira tarefas de separação para o almoxarifado (WMS → Tarefas)' + (aprovLig ? ', liberadas depois da aprovação (o aprovador pode reduzir quantidades)' : '') +
+        '. A saída S01 é gravada com o mesmo número RQ quando a tarefa é confirmada.</p>'
+        : '<p class="nota">Aprovação ligada: quem precisa pede → o aprovador aprova (pode reduzir quantidades) → o almoxarifado atende e o sistema grava a saída S01 com o mesmo número RQ. ' +
+      'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>') +
+      (podeCriar ? '<div class="painel"><h3>' + (tar ? 'Nova requisição' : 'Nova solicitação') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Retirar por <span class="obr">*</span></label>' + selPessoas('sPessoa', Q.pessoa) + '</div>' +
         '<div class="campo"><label>Centro de custo <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="sObs" value="' + esc(Q.obs || '') + '"></div></div>' +
@@ -2533,18 +2570,23 @@
         '<div class="campo"><label>Quantidade</label><input type="number" id="sQ" min="0" step="any"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div>' +
         '<div class="info-saldo" id="sInfo"></div><div id="sItens" style="margin-top:10px">' + (Q.itens.length ? '<div class="tab-wrap"><table><tbody>' + Q.itens.map((i, k) => {
           const m = C.mapa[i.codigo];
-          return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td><td class="nota">saldo ' + qtd(m.saldo) + '</td><td><button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></td></tr>';
+          return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td><td class="nota">' + (m.res > 0 ? 'disponível ' + qtd(m.disp) : 'saldo ' + qtd(m.saldo)) + '</td><td><button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum item.</div>') + '</div>' +
-        '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">Enviar solicitação</button></div></div>' : '') +
-      tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
-        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') +
-      tab('Aprovadas · aguardando atendimento', aprov, s => '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> <button class="btn peq" type="button" data-separar="' + esc(s.num) + '">Lista de separação</button> ' : '') +
+        '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">' + (tar ? 'Criar requisição' : 'Enviar solicitação') + '</button></div></div>' : '') +
+      (aprovLig || pend.length ? tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
+        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') : '') +
+      tab(tar ? 'Em separação · aguardando o almoxarifado' : 'Aprovadas · aguardando atendimento', aprov, s => tarDe(s.num).length ? (() => {
+        const ts = tarDe(s.num), feitas = ts.filter(t => t.status === 'Concluída').length, vivas = ts.filter(t => t.status !== 'Cancelada').length;
+        return (s.aprovador ? '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' : '') + '<span class="selo maximo">Tarefas: ' + feitas + ' de ' + vivas + ' concluída(s)</span><br>' +
+          (verMod('tarefas') ? '<button class="btn peq prim" type="button" data-vertar="' + esc(s.num) + '">Ver tarefas</button> ' : '') +
+          (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : '');
+      })() : '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> <button class="btn peq" type="button" data-separar="' + esc(s.num) + '">Lista de separação</button> ' : '') +
         (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nada para atender.') +
       tab('Histórico recente', hist, s => '<span class="selo ' + (corSt[s.status] || '') + '">' + esc(s.status) + '</span>' + (s.aprovador ? '<br><span class="nota">' + esc(s.aprovador) + '</span>' : '') +
         (s.motivo ? '<br><span class="nota">' + esc(s.motivo) + '</span>' : '') + (s.atendPor ? '<br><span class="nota">atendida por ' + esc(s.atendPor) + ' · ' + esc(s.doc) + '</span>' : ''), 'Sem histórico.');
     const guarda = () => { if ($('#sPessoa')) { Q.pessoa = $('#sPessoa').value; Q.dest = $('#sDest').value; Q.obs = $('#sObs').value; } };
     if ($('#sAdd')) {
-      $('#sMat').oninput = () => { const m = matDoTexto($('#sMat').value); $('#sInfo').textContent = m ? 'Saldo ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') : ''; };
+      $('#sMat').oninput = () => { const m = matDoTexto($('#sMat').value); $('#sInfo').textContent = m ? 'Saldo ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') + (m.res > 0 ? ' · reservado ' + qtd(m.res) + ' · disponível ' + qtd(m.disp) : '') : ''; };
       const add = () => {
         const m = matDoTexto($('#sMat').value), q = num($('#sQ').value);
         if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
@@ -2557,11 +2599,13 @@
       $('#sEnviar').onclick = async e => {
         guarda();
         if (!Q.pessoa || !Q.dest || !Q.itens.length) { toast('Preencha quem retira, o centro de custo e pelo menos um item.', 'erro'); return; }
-        const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => 'Solicitação ' + r.numero + ' enviada para aprovação.');
+        const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => r.tarefas ?
+          'Requisição ' + r.numero + ' criada: ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' de separação' + (r.aprovacao ? ', liberadas depois da aprovação.' : ' para o almoxarifado.') : 'Solicitação ' + r.numero + ' enviada para aprovação.');
         if (r) { UI.solic = { itens: [] }; renderRequisicao(); }
       };
     }
     const achar = n => S.find(s => s.num === n);
+    $$('[data-vertar]', el).forEach(b => b.onclick = () => { UI.tar = { vista: 'abertas', busca: b.dataset.vertar }; irRota('wmsTarefas'); });
     $$('[data-scanc]', el).forEach(b => b.onclick = async () => {
       const motivo = window.prompt('Cancelar a solicitação ' + b.dataset.scanc + '? Motivo (opcional):', '');
       if (motivo === null) return;
@@ -2571,7 +2615,7 @@
       const s = achar(b.dataset.decidir);
       abrirModal('Analisar solicitação ' + s.num, '<p>Pedido por <strong>' + esc(s.solicitante) + '</strong> · retirar por ' + esc(s.pessoa) + ' · ' + esc(s.dest) + (s.obs ? '<br><span class="nota">' + esc(s.obs) + '</span>' : '') + '</p>' +
         '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Pedido</th><th class="sem-ordem num">Saldo</th><th class="sem-ordem num">Aprovar</th></tr></thead><tbody>' +
-        s.itens.map((i, k) => { const m = C.mapa[i.codigo] || { saldo: 0 }; return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.q) + ' ' + esc(i.un) + '</td><td class="num">' + qtd(m.saldo) + '</td>' +
+        s.itens.map((i, k) => { const m = C.mapa[i.codigo] || { saldo: 0 }; return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.q) + ' ' + esc(i.un) + '</td><td class="num">' + (m.res > 0 ? qtd((m.disp || 0) + reservaDe(s.num, i.codigo)) + ' <span class="nota">disp.</span>' : qtd(m.saldo)) + '</td>' +
           '<td class="num"><input type="number" data-apr="' + k + '" min="0" max="' + i.q + '" step="any" value="' + i.q + '" style="width:90px"></td></tr>'; }).join('') + '</tbody></table></div>' +
         '<div class="campo" style="margin-top:10px"><label>Comentário (obrigatório para rejeitar)</label><textarea id="dMot"></textarea></div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="dCanc">Fechar</button><button class="btn perigo" type="button" id="dRej">Rejeitar</button><button class="btn prim" type="button" id="dApr">Aprovar</button></div>');
@@ -2632,6 +2676,104 @@
         if (r) fecharModal();
       };
     });
+  }
+
+  // ------------------------------------------------------------------ TAREFAS DE ESTOQUE (WMS → Tarefas)
+  // A requisição gera uma tarefa por endereço/lote e reserva o saldo; o almoxarife pega, confirma (pode separar menos) e a confirmação
+  // grava o S01 com o nº da requisição. Servidor: pegarTarefas / confirmarTarefas (módulo tarefas) e cancelarTarefas (especial cancelarTarefa).
+  const TAR_VISTAS = [['abertas', 'Abertas', t => t.status === 'Aberta' || t.status === 'Em execução'], ['minhas', 'Comigo', t => t.status === 'Em execução' && t.resp === C.eu.nome],
+    ['aprov', 'Aguardando aprovação', t => t.status === 'Aguardando aprovação'], ['feitas', 'Concluídas', t => t.status === 'Concluída'], ['canc', 'Canceladas', t => t.status === 'Cancelada']];
+  const TAR_COR = { 'Aberta': 'maximo', 'Em execução': 'repor', 'Aguardando aprovação': 'inativo', 'Concluída': 'ok', 'Cancelada': 'zerado' };
+  const hm = s => { const t = String(s || ''); return t ? fmtD(t) + ' ' + t.slice(11, 16) : ''; };
+  const textoLoteTar = t => t.lote || t.val ? ' · lote ' + (t.lote || 's/ lote') + (t.val ? ' · vence ' + fmtCurto(t.val) : '') : '';
+  function renderTarefas() {
+    const el = $('#aba-wmsTarefas'), V = UI.tar = UI.tar || { vista: 'abertas', busca: '' };
+    const grava = gravaMod('tarefas'), cancela = pode('cancelarTarefa');
+    const vis = TAR_VISTAS.find(x => x[0] === V.vista) || TAR_VISTAS[0];
+    const b = norm(V.busca);
+    const lista = C.tarefas.filter(vis[2]).filter(t => !b || norm([t.rq, t.num, t.cod, t.desc, t.loc, t.pessoa, t.dest, t.resp, t.lote].join(' ')).includes(b));
+    const grupos = {}; lista.forEach(t => { (grupos[t.rq] = grupos[t.rq] || []).push(t); });
+    const rqs = Object.keys(grupos).sort((a, b2) => ['feitas', 'canc'].includes(V.vista) ? b2.localeCompare(a) : a.localeCompare(b2));
+    const solDe = rq => C.solicitacoes.find(s => s.num === rq);
+    const exec = t => t.status === 'Aberta' || t.status === 'Em execução';
+    const card = t => '<div class="tar-card' + (t.resp === C.eu.nome && t.status === 'Em execução' ? ' minha' : '') + '">' +
+      '<div class="tar-l1"><span class="selo t-saida">Separação · ' + esc(t.mov) + '</span><span class="selo ' + (TAR_COR[t.status] || '') + '">' + esc(t.status) + '</span></div>' +
+      '<div class="tar-mat"><strong>' + esc(t.cod) + '</strong> ' + esc(t.desc) + '</div>' +
+      '<div class="tar-de">De: <strong>' + esc(t.loc) + '</strong>' + esc(textoLoteTar(t)) + '</div>' +
+      '<div class="tar-q">' + (t.status === 'Concluída' ? 'Separado <strong>' + qtd(t.qc) + '</strong> de ' + qtd(t.q) + ' ' + esc(t.un) + (t.motivo ? ' <span class="selo repor">' + esc(t.motivo) + '</span>' : '') :
+        'Qtd: <strong>' + qtd(t.q) + ' ' + esc(t.un) + '</strong>' + (t.aberta ? ' <span class="nota">reservado</span>' : '')) + '</div>' +
+      '<div class="nota">' + esc(t.num) + (t.resp ? ' · com ' + esc(t.resp) : '') +
+        (t.status === 'Concluída' ? ' · confirmada ' + esc(hm(t.confEm)) + ' por ' + esc(t.confPor) : t.status === 'Cancelada' ? ' · cancelada por ' + esc(t.cancPor) + ': ' + esc(t.motCanc) : '') + '</div>' +
+      (grava && exec(t) ? '<div class="tar-acoes">' + (t.status === 'Em execução' && t.resp === C.eu.nome ? '<button class="btn peq" type="button" data-tsolta="' + esc(t.num) + '">Devolver à fila</button>' :
+        t.status === 'Aberta' ? '<button class="btn peq" type="button" data-tpega="' + esc(t.num) + '">Pegar</button>' : '') +
+        '<button class="btn peq prim" type="button" data-tconf="' + esc(t.num) + '">Confirmar</button></div>' : '') + '</div>';
+    el.innerHTML = '<h2 class="secao">WMS · Tarefas de estoque</h2>' +
+      (!tarefasLig() ? '<p class="msg erro" style="box-shadow:none">As tarefas na requisição estão desligadas (WMS → Estratégia). Ainda dá para concluir ou cancelar as que ficaram abertas.</p>' :
+        '<p class="nota">Cada requisição gera uma tarefa por endereço/lote e o saldo fica reservado. Pegue a tarefa, separe o material e confirme: a confirmação grava a saída S01 com o número da requisição.</p>') +
+      '<div class="tar-barra"><div class="lay-modo tar-vistas" role="group" aria-label="Filtro">' + TAR_VISTAS.map(x => { const n = C.tarefas.filter(x[2]).length;
+        return '<button type="button" data-tvista="' + x[0] + '" class="' + (x[0] === vis[0] ? 'ativo' : '') + '" aria-pressed="' + (x[0] === vis[0]) + '">' + x[1] + ' <span class="tar-n">' + n + '</span></button>'; }).join('') + '</div>' +
+      '<input type="search" id="tBusca" placeholder="Buscar requisição, material, endereço, pessoa…" value="' + esc(V.busca) + '"></div>' +
+      (rqs.length ? rqs.map(rq => {
+        const ts = grupos[rq].slice().sort((a, b2) => a.loc.localeCompare(b2.loc, 'pt-BR', { numeric: true }) || a.num.localeCompare(b2.num)), t0 = ts[0], s = solDe(rq);
+        const ab = ts.filter(exec), abNum = ab.map(t => t.num).join(',');
+        return '<div class="tar-grupo"><div class="tar-cab"><div><strong>' + esc(rq) + '</strong> · ' + esc(t0.pessoa) + ' · ' + esc(t0.dest) +
+          '<br><span class="nota">criada ' + esc(hm(t0.criada)) + ' por ' + esc(t0.criadaPor) + (s && s.obs ? ' · ' + esc(s.obs) : '') + ' · ' + ts.length + (ts.length > 1 ? ' tarefas' : ' tarefa') + '</span></div>' +
+          '<div class="tar-acoes">' + (ab.length ? '<button class="btn peq" type="button" data-timp="' + esc(rq) + '">Imprimir</button>' : '') +
+          (grava && ab.some(t => t.status === 'Aberta') ? '<button class="btn peq" type="button" data-tpega="' + esc(ab.filter(t => t.status === 'Aberta').map(t => t.num).join(',')) + '">Pegar todas</button>' : '') +
+          (grava && ab.length > 1 ? '<button class="btn peq prim" type="button" data-tconf="' + esc(abNum) + '">Confirmar todas</button>' : '') +
+          (cancela && ts.some(t => t.aberta) ? '<button class="btn peq perigo" type="button" data-tcanc="' + esc(ts.filter(t => t.aberta).map(t => t.num).join(',')) + '">Cancelar</button>' : '') + '</div></div>' +
+          '<div class="tar-grade">' + ts.map(card).join('') + '</div></div>';
+      }).join('') : '<div class="vazio">Nenhuma tarefa ' + (vis[0] === 'abertas' ? 'aberta' : 'nesta lista') + (b ? ' com essa busca' : '') + '.</div>');
+    $$('[data-tvista]', el).forEach(x => x.onclick = () => { V.vista = x.dataset.tvista; renderTarefas(); });
+    $('#tBusca').oninput = e => { V.busca = e.target.value; const p = e.target.selectionStart; renderTarefas(); const n = $('#tBusca'); n.focus(); try { n.setSelectionRange(p, p); } catch (x) { } };
+    const nums = x => x.split(',').filter(Boolean);
+    $$('[data-tpega]', el).forEach(x => x.onclick = () => gravar('pegarTarefas', { numeros: nums(x.dataset.tpega) }, x, 'Tarefa(s) com você.'));
+    $$('[data-tsolta]', el).forEach(x => x.onclick = () => gravar('pegarTarefas', { numeros: nums(x.dataset.tsolta), soltar: true }, x, 'Tarefa devolvida à fila.'));
+    $$('[data-tconf]', el).forEach(x => x.onclick = () => confirmarTarefasUI(nums(x.dataset.tconf).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean)));
+    $$('[data-tcanc]', el).forEach(x => x.onclick = async () => {
+      const motivo = window.prompt('Cancelar ' + nums(x.dataset.tcanc).length + ' tarefa(s)? O saldo reservado volta a ficar disponível. Motivo:', '');
+      if (motivo === null) return;
+      if (!motivo.trim()) { toast('Informe o motivo do cancelamento.', 'erro'); return; }
+      await gravar('cancelarTarefas', { numeros: nums(x.dataset.tcanc), motivo: motivo.trim() }, x, 'Tarefa(s) cancelada(s).');
+    });
+    $$('[data-timp]', el).forEach(x => x.onclick = () => {
+      const ts = C.tarefas.filter(t => t.rq === x.dataset.timp && (t.status === 'Aberta' || t.status === 'Em execução'));
+      imprimirSeparacao(x.dataset.timp, ts[0].pessoa + ' · ' + ts[0].dest, [], ts.map(t => ({ loc: t.loc, m: C.mapa[t.cod] || { cod: t.cod, desc: t.desc, un: t.un }, q: t.q, saldo: (C.mapa[t.cod] || { locs: {} }).locs[t.loc] || 0,
+        lote: t.lote || t.val ? (t.lote || 's/ lote') + (t.val ? ' · val ' + fmtCurto(t.val) : '') : '', tarefa: t.num })));
+    });
+  }
+  /** confirmação de uma ou mais tarefas da mesma requisição: quantidade separada, motivo da diferença e leitura do endereço (opcional) */
+  function confirmarTarefasUI(ts) {
+    if (!ts.length) return;
+    ts = ts.slice().sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }));
+    const rq = ts[0].rq;
+    abrirModal('Confirmar ' + (ts.length > 1 ? ts.length + ' tarefas' : 'tarefa ' + ts[0].num) + ' · ' + rq,
+      '<p>Entregar para <strong>' + esc(ts[0].pessoa) + '</strong> · ' + esc(ts[0].dest) + '. A confirmação grava a saída <strong>S01 · ' + esc(rq) + '</strong> com a data de hoje.</p>' +
+      ts.map((t, k) => '<div class="tar-conf"><div><strong>' + esc(t.num) + '</strong> · <strong>' + esc(t.cod) + '</strong> ' + esc(t.desc) + '<br><span class="nota">De ' + esc(t.loc) + esc(textoLoteTar(t)) + ' · tarefa de ' + qtd(t.q) + ' ' + esc(t.un) + '</span></div>' +
+        '<div class="form-grade"><div class="campo"><label for="tcEnd' + k + '">Endereço lido (opcional)</label><input type="text" id="tcEnd' + k + '" data-scan="1" placeholder="' + esc(t.loc) + '" autocomplete="off"></div>' +
+        '<div class="campo"><label for="tcQ' + k + '">Qtd separada (' + esc(t.un) + ')</label><input type="number" id="tcQ' + k + '" min="0" max="' + t.q + '" step="any" value="' + t.q + '"></div>' +
+        '<div class="campo oculto" id="tcMb' + k + '"><label for="tcM' + k + '">Motivo da diferença</label><select id="tcM' + k + '"><option value="">Selecione…</option>' +
+          '<option value="Pedido menor">Pedido menor (volta ao disponível)</option><option value="Falta no endereço">Falta no endereço (bloqueia para inventário)</option></select></div></div>' +
+        '<p class="nota tar-err" id="tcE' + k + '" aria-live="polite"></p></div>').join('') +
+      '<div class="campo" style="margin-top:10px"><label for="tcObs">Observação</label><input type="text" id="tcObs" maxlength="500"></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="tcCanc">Cancelar</button><button class="btn prim" type="button" id="tcOk">Confirmar e gerar S01</button></div>');
+    const ajusta = k => { const q = num($('#tcQ' + k).value); $('#tcMb' + k).classList.toggle('oculto', !(q < ts[k].q - 1e-9)); $('#tcE' + k).textContent = ''; };
+    ts.forEach((t, k) => { $('#tcQ' + k).oninput = () => ajusta(k); $('#tcEnd' + k).oninput = () => { $('#tcE' + k).textContent = ''; }; $('#tcM' + k).onchange = () => { $('#tcE' + k).textContent = ''; }; });
+    $('#tcCanc').onclick = fecharModal;
+    $('#tcOk').onclick = async e => {
+      let ruim = false;
+      const itens = ts.map((t, k) => {
+        const q = $('#tcQ' + k).value === '' ? NaN : num($('#tcQ' + k).value), end = $('#tcEnd' + k).value.trim().toUpperCase(), mot = $('#tcM' + k).value, err = $('#tcE' + k);
+        if (end && end !== t.loc) { err.textContent = 'Endereço lido (' + end + ') não é o da tarefa (' + t.loc + ').'; ruim = true; }
+        else if (!(q >= 0) || q > t.q + 1e-9) { err.textContent = 'Informe de 0 a ' + qtd(t.q) + ' ' + t.un + '.'; ruim = true; }
+        else if (q < t.q - 1e-9 && !mot) { err.textContent = 'Separou menos que a tarefa: escolha o motivo da diferença.'; ruim = true; }
+        return { numero: t.num, quantidade: q, motivo: q < t.q - 1e-9 ? mot : '' };
+      });
+      if (ruim) return;
+      const r = await gravar('confirmarTarefas', { itens, observacao: $('#tcObs').value.trim() }, e.target,
+        r => (r.documento ? 'Confirmado. Saída S01 · ' + r.documento + ' gravada.' : 'Tarefa(s) encerrada(s) sem saída.') + (r.bloqueados && r.bloqueados.length ? ' Endereço bloqueado para inventário: ' + r.bloqueados.join(', ') + '.' : ''));
+      if (r) fecharModal();
+    };
   }
 
   // ------------------------------------------------------------------ CONJUNTOS E FOTOS DE FERRAMENTAS
@@ -4239,10 +4381,10 @@
     return livre ? { cod: livre.cod, motivo: 'endereço vazio' + (livre.area === area ? ' na área da família' : '') } : { cod: '', motivo: '' };
   }
   // lista de separação: endereços com saldo de cada item (maior saldo primeiro)
-  function imprimirSeparacao(doc, para, itens) {
+  function imprimirSeparacao(doc, para, itens, prontas) {
     const w = window.open('', '_blank');
     if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
-    const linhas = [];
+    const linhas = prontas ? prontas.slice() : []; // prontas: linhas das tarefas de estoque (endereço e lote já definidos)
     itens.forEach(i => {
       const m = C.mapa[i.codigo]; if (!m) return;
       const pl = ctlSaida(m) ? planoSaida(m, i.q, { cru: true }) : null;
@@ -4263,7 +4405,7 @@
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Separação ' + esc(doc) + '</title><style>@page{size:A4;margin:10mm}body{font-family:Raleway,Arial,sans-serif;font-size:10pt;color:#1d1d1b}' +
       'h1{font-size:14pt;color:#0047bb;margin:0}table{width:100%;border-collapse:collapse;margin-top:8px}th{background:#0047bb;color:#fff;text-align:left;padding:4px}td{border-bottom:1px solid #ccc;padding:6px 4px}td.n{text-align:right}td.q{width:22mm;border:1px solid #999}</style></head><body>' +
       '<h1>Lista de separação · ' + esc(doc) + '</h1><p>' + esc(para) + ' · ordenada por endereço</p><table><thead><tr><th>Endereço</th><th>Código</th><th>Material</th><th>Separar</th><th>UN</th><th>Saldo no endereço</th><th>Separado</th></tr></thead><tbody>' +
-      linhas.map(l => '<tr><td><strong>' + esc(l.loc) + '</strong></td><td>' + esc(l.m.cod) + '</td><td>' + esc(l.m.desc) + (l.lote ? '<br><small>Lote ' + esc(l.lote) + '</small>' : '') + '</td><td class="n"><strong>' + qtd(l.q) + '</strong></td><td>' + esc(l.m.un) + '</td><td class="n">' + qtd(l.saldo) + '</td><td class="q"></td></tr>').join('') +
+      linhas.map(l => '<tr><td><strong>' + esc(l.loc) + '</strong></td><td>' + esc(l.m.cod) + (l.tarefa ? '<br><small>' + esc(l.tarefa) + '</small>' : '') + '</td><td>' + esc(l.m.desc) + (l.lote ? '<br><small>Lote ' + esc(l.lote) + '</small>' : '') + '</td><td class="n"><strong>' + qtd(l.q) + '</strong></td><td>' + esc(l.m.un) + '</td><td class="n">' + qtd(l.saldo) + '</td><td class="q"></td></tr>').join('') +
       '</tbody></table><p style="margin-top:14px">Separado por: ______________________ Data: ___/___/______</p><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>');
     w.document.close();
   }
@@ -6024,13 +6166,15 @@
     ['Armazenagem: lote obrigatório na entrada', 'Não', 'Material que controla validade exige o número do lote na entrada'],
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
     ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
-    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material']
+    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material'],
+    ['Armazenagem: tarefas na requisição (S01)', 'Não', 'A requisição reserva o saldo e gera tarefas de separação; a baixa (S01) sai na confirmação da tarefa']
   ];
   const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área', 'Armazenagem: estratégia de entrada',
     'Armazenagem: saldo por lote e validade', 'Armazenagem: saída de lote vencido', 'Armazenagem: lote obrigatório na entrada',
-    'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)'];
+    'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Armazenagem: tarefas na requisição (S01)'];
   const ARMZ_OPCOES = { 'Armazenagem: saída de lote vencido': ['Bloquear', 'Avisar', 'Liberar'] };
   const ARMZ_NOTAS = {
+    'Armazenagem: tarefas na requisição (S01)': 'Sim: a requisição (com ou sem aprovação) separa o saldo como reservado; o almoxarife pega e confirma em WMS → Tarefas. Separou menos: "Pedido menor" libera o resto; "Falta no endereço" bloqueia o endereço para inventário. Só desliga sem tarefa aberta.',
     'Armazenagem: estratégia de entrada': 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.',
     'Armazenagem: saldo por lote e validade': 'Sim: na saída e na transferência escolhe-se o lote (sugere o que vence primeiro; sem validade, o que entrou antes) e a quantidade é dividida entre lotes. Inventário conta por lote.',
     'Armazenagem: saída de lote vencido': 'Bloquear: não sai (só descarte e transferência). Avisar: mostra e deixa lançar (fica na observação). Liberar: sem conferência. Vale com o saldo por lote ligado.',
@@ -7220,7 +7364,7 @@
       { id: 'p', rot: 'Painel', ico: 'painel', itens: biAssuntos().map(a => it('painel/' + a[0], a[1])) },
       { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
       { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
-      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsLayout', 'Layout'), it('wmsMateriais', 'Materiais'),
+      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('wmsTarefas', 'Tarefas'), it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsLayout', 'Layout'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
       { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
@@ -7576,13 +7720,14 @@
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
-    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout
+    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout, wmsTarefas: renderTarefas
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
     inicio: () => true, painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
-    requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
+    requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : tarefasLig() ? verMod('requisicao') || pode('solicitar') : verMod('requisicao'),
+    wmsTarefas: () => verMod('tarefas') && (tarefasLig() || C.tarefas.length > 0),
     ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
     fichaEpi: () => (verMod('epi') || verMod('painel')) && C.mats.some(m => m.epi),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),

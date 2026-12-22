@@ -19,6 +19,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - Seções do app.js: `grep -n "^  // ------" assets/app.js` (PAINEL, PAINEL · EPI, FICHA DE EPI, SINO, ESTOQUE,
   MOVIMENTAÇÕES, LANÇAR, REQUISIÇÃO, CONJUNTOS, FERRAMENTAS, CHECKLIST, QUÍMICOS E FDS, ETIQUETAS, GERADOR ÚNICO DE
   ETIQUETAS, ASSINATURA, IMPORTAÇÃO, INVENTÁRIO, FECHAMENTO, CADASTROS, ADMINISTRAÇÃO, PERFIS DE ACESSO).
+- Tarefas de estoque (WMS → Tarefas): Code.gs seção "Tarefas de estoque" (aba `Tarefas`; a reserva entra em `contexto_` por `reservarTarefas_`); app.js seção TAREFAS DE ESTOQUE.
 - Seções do Code.gs: `grep -n "^// [A-ZÁ-Ú]" apps-script/Code.gs`. Ações da API: objeto `ACOES` (cada ação tem `perm` e `fn`).
 
 ## Mapa dos arquivos

@@ -77,7 +77,7 @@
   }
   function varrer(raiz) {
     (raiz.querySelectorAll ? raiz : document).querySelectorAll('input[type=text],input[type=search],input:not([type]),select').forEach(el => {
-      if (el.tagName === 'SELECT' ? (SELECTS.has(el.id) || el.dataset.scan) : CAMPOS.has(el.id)) decorar(el);
+      if (el.tagName === 'SELECT' ? (SELECTS.has(el.id) || el.dataset.scan) : (CAMPOS.has(el.id) || el.dataset.scan)) decorar(el);
     });
   }
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) varrer(n.parentNode || n); }))).observe(document.body, { childList: true, subtree: true });

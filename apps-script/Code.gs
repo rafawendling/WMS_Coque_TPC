@@ -41,6 +41,7 @@ const ABA = {
   CAS: 'CAs',
   ASSINATURAS: 'Assinaturas',
   SOLIC: 'Solicitacoes',
+  TAREFAS: 'Tarefas',
   FERR: 'Ferramentas',
   FDS: 'FDS',
   FDS_LINKS: 'FdsLinks',
@@ -161,6 +162,10 @@ const CAB = {
   AlertasEmail: ['Nome', 'E-mail', 'Alerta imediato', 'Resumo diário', 'Ativo'],
   Solicitacoes: ['Nº', 'Criada em', 'Solicitante', 'Retirar por', 'Destino', 'Itens', 'Observação', 'Status', 'Aprovador',
     'Decidida em', 'Motivo da decisão', 'Atendida por', 'Atendida em', 'Documento'],
+  // tarefas de estoque (modelo EWM): a requisição reserva o saldo e o almoxarife confirma a tarefa, que gera a baixa
+  Tarefas: ['Nº', 'Criada em', 'Criada por', 'Requisição', 'Movimento', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Validade', 'Entrada do lote',
+    'Quantidade', 'Retirar por', 'Destino', 'Status', 'Responsável', 'Pegou em', 'Confirmada em', 'Confirmada por', 'Qtd confirmada',
+    'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento'],
   // uma linha por unidade física de ferramenta (patrimônio). Situação gravada: Disponível | Em manutenção | Baixada (Emprestada vem dos movimentos)
   Ferramentas: ['Patrimônio', 'Código', 'Material', 'Nº de série', 'Marca / modelo', 'Local', 'Situação', 'Observação',
     'Cadastrado em', 'Cadastrado por', 'Situação alterada em', 'Situação alterada por', 'Motivo da situação',
@@ -314,6 +319,7 @@ const MODULOS = [
   ['entradas', 'Lançar', 'Entradas', ['consultar'], ['entrada', 'devolucao'], 'LG'],
   ['requisicao', 'Lançar', 'Requisição (atender / lançar S01)', ['consultar'], ['saida'], 'LG'],
   ['solicitacoes', 'Lançar', 'Solicitação de material', ['consultar'], ['solicitar'], 'LG'],
+  ['tarefas', 'Lançar', 'Tarefas de estoque (executar)', ['consultar'], ['tarefas'], 'LG', 'requisicao'],
 
   ['descarte', 'Lançar', 'Descarte', ['consultar'], ['descartar'], 'LG'],
   ['transferencia', 'Lançar', 'Transferência', ['consultar'], ['transferir'], 'LG'],
@@ -343,7 +349,8 @@ const ESPECIAIS = [
   ['aprovarInventario', 'Aprovar ajuste de inventário'],
   ['estornar', 'Estornar lançamentos'],
   ['fechar', 'Fechar e reabrir período'],
-  ['liberarAtraso', 'Liberar empréstimo com atraso']
+  ['liberarAtraso', 'Liberar empréstimo com atraso'],
+  ['cancelarTarefa', 'Cancelar tarefas de estoque']
 ];
 const ADMIN = 'Administrador';
 // Perfis da versão anterior: só para criar a aba Perfis na primeira vez
@@ -531,6 +538,7 @@ const CONFIG_PADRAO = [
   ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Sim = na saída, o sistema sugere o lote e o endereço pelo controle de saída do material'],
   ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Desligado, Avisar ou Bloquear: requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
   ['Armazenagem: estratégia de entrada', 'Não', 'Sim = na entrada e na transferência, o sistema sugere o endereço pela estratégia de cada material (sem estratégia: SEM_ESTRATEGIA; sem espaço: TRANSITORIO)'],
+  ['Armazenagem: tarefas na requisição (S01)', 'Não', 'Sim = a requisição reserva o saldo e gera tarefas de separação; a baixa (S01) acontece quando o almoxarife confirma a tarefa (WMS → Tarefas)'],
   ['Armazenagem: desempate da estratégia', 'Mais cheia', 'Mais cheia, Mais vazia ou Ordem do endereço: qual endereço escolher quando vários servem no mesmo nível']
 ];
 const CONFIG_EDITAVEIS = CONFIG_PADRAO.map(function (l) { return l[0]; });
@@ -1164,7 +1172,10 @@ const ACOES = {
   movimentar: { perm: null, fn: movimentar_ },
   importarLancamentos: { perm: 'importar', fn: importarLancamentos_ },
   estornar: { perm: 'estornar', fn: estornar_ },
-  solicitar: { perm: 'solicitar', fn: solicitar_ },
+  solicitar: { perm: null, fn: solicitar_ }, // solicitar, ou saida com as tarefas ligadas (conferido na função)
+  pegarTarefas: { perm: 'tarefas', fn: pegarTarefas_ },
+  confirmarTarefas: { perm: 'tarefas', fn: confirmarTarefas_ },
+  cancelarTarefas: { perm: 'cancelarTarefa', fn: cancelarTarefas_ },
   decidirSolicitacao: { perm: 'aprovar', fn: decidirSolicitacao_ },
   cancelarSolicitacao: { perm: 'solicitar', fn: cancelarSolicitacao_ },
   atenderSolicitacao: { perm: 'saida', fn: atenderSolicitacao_ },
@@ -1225,7 +1236,7 @@ function doPost(e) {
   try { lock.waitLock(20000); } catch (err) { return json_({ ok: false, erro: 'Planilha ocupada. Tente de novo em alguns segundos.' }); }
   try {
     const r = acao.fn(dados, eu, req.token);
-    if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
+    if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'confirmarTarefas', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
       atualizarAbaSaldo();
       try { verificarAlertas_(); } catch (errEmail) { console.error('Alerta por e-mail: ' + errEmail); }
     }
@@ -1287,6 +1298,8 @@ function dados_(d, eu) {
     usuarios: pode('ver:usuarios') ? ler_(ABA.USUARIOS).map(publicoUsuario_) : [],
     destinatarios: pode('ver:alertas') ? ler_(ABA.DEST_EMAIL) : [],
     solicitacoes: ['solicitar', 'aprovar', 'saida'].some(pode) ? ler_(ABA.SOLIC) : [],
+    // tarefas: as abertas e as fechadas nos últimos 60 dias (o saldo reservado é calculado no site a partir delas)
+    tarefas: (function () { const lim = fmtData_(new Date(Date.now() - 60 * 864e5)); return ler_(ABA.TAREFAS).filter(function (t) { return TAREFA_ABERTA.indexOf(t['Status']) >= 0 || dataStr_(t['Confirmada em'] || t['Cancelada em'] || t['Criada em']) >= lim; }); })(),
     ferramentas: ler_(ABA.FERR),
     inspecoes: ler_(ABA.INSP),
     frentes: ler_(ABA.FRENTES),
@@ -1319,7 +1332,8 @@ function proximoNum_(lista, campo) {
 // ---------------------------------------------------------------------------
 // Movimentações
 // ---------------------------------------------------------------------------
-function contexto_() {
+/** opcoes.ignorar: nº das tarefas cuja reserva não conta (as que estão sendo confirmadas) */
+function contexto_(opcoes) {
   const movs = ler_(ABA.MOV);
   const est = estado_(movs);
   const saldo = {}, cm = {};
@@ -1331,10 +1345,12 @@ function contexto_() {
   const mats = mapaMateriais_();
   Object.keys(mats).forEach(function (k) { cm[k] = custoUnit_(mats[k], est[k], cas); });
   const cfg = config_(), loteOn = loteLigado_(cfg);
-  return { movs: movs, mats: mats, locais: locais, saldo: saldo, cm: cm, cas: cas, ccs: ler_(ABA.CC), fimFechado: fimFechado_(), invAbertos: invAbertos_(),
+  const ctx = { movs: movs, mats: mats, locais: locais, saldo: saldo, cm: cm, cas: cas, ccs: ler_(ABA.CC), fimFechado: fimFechado_(), invAbertos: invAbertos_(),
     cfg: cfg, loteOn: loteOn, lotes: loteOn ? lotes_(movs) : null, avisosLote: [], fixos: fixosDe_(),
     // sugestão de saída sem saldo por lote: lotes calculados só para conferir a ordem por endereço
     lotesSug: !loteOn && ordemAtiva_(cfg) ? lotes_(movs) : null };
+  reservarTarefas_(ctx, (opcoes || {}).ignorar);
+  return ctx;
 }
 
 /**
@@ -1578,7 +1594,8 @@ function validarGrupos_(grupos, eu, ctx) {
       }
       const disp = sl[local] || 0;
       if (sinal < 0 || transf) {
-        if (q > disp + 1e-9) err('Saldo insuficiente de ' + nome + ' em ' + local + ': saldo ' + arred_(Math.max(disp, 0)) + ' ' + mat['Unidade'] + ', solicitado ' + q + '.');
+        const resv = ((ctx.reserva || {})[it.codigo] || {})[local] || 0;
+        if (q > disp + 1e-9) err('Saldo insuficiente de ' + nome + ' em ' + local + ': ' + (resv > 0 ? 'disponível ' : 'saldo ') + arred_(Math.max(disp, 0)) + ' ' + mat['Unidade'] + (resv > 0 ? ' (' + resv + ' reservado em tarefas)' : '') + ', solicitado ' + q + '.');
         sl[local] = arred_(disp - q);
         if (transf) sl[it.localDestino] = arred_((sl[it.localDestino] || 0) + q);
       } else {
@@ -1828,8 +1845,9 @@ function validarChecklists_(g, c, ctx, err) {
  * O responsável é sempre o usuário logado.
  */
 function movimentar_(d, eu, token, interno) {
-  const ctx = contexto_();
+  const ctx = contexto_({ ignorar: interno ? d._ignorarTarefas : null });
   const c = resolverMov_(d, ctx);
+  if (c === 'S01' && !interno && tarefasReqLig_(ctx.cfg)) erro_('As tarefas de estoque estão ligadas: a requisição é criada na tela Requisição e a baixa sai pela confirmação da tarefa (WMS → Tarefas).');
   if (c === 'S01' && !interno && sim_(config_()['Requisição exige aprovação'])) erro_('A requisição exige aprovação: crie uma solicitação na tela Requisição.');
   const erros = validarGrupos_([d], eu, ctx);
   if (erros.length) erro_(erros[0]);
@@ -2068,7 +2086,10 @@ function solicitacao_(numero) {
 
 /** dados: { pessoa, destino, observacao, itens: [{ codigo, quantidade }] } */
 function solicitar_(d, eu) {
-  if (!sim_(config_()['Requisição exige aprovação'])) erro_('A aprovação de requisição está desligada. Lance direto em Requisição (S01).');
+  const cfg = config_(), aprov = sim_(cfg['Requisição exige aprovação']), tar = tarefasReqLig_(cfg);
+  if (!aprov && !tar) erro_('A aprovação de requisição está desligada. Lance direto em Requisição (S01).');
+  const pode = function (p) { return eu.permissoes.indexOf(p) >= 0; };
+  if (!pode('solicitar') && !(tar && pode('saida'))) erro_('Seu perfil (' + eu.perfil + ') não tem permissão para esta ação.');
   if (!String(d.pessoa || '').trim()) erro_('Informe quem vai retirar o material.');
   d.pessoa = String(d.pessoa).trim().toUpperCase();
   if (!String(d.destino || '').trim()) erro_('Informe o centro de custo.');
@@ -2084,13 +2105,16 @@ function solicitar_(d, eu) {
     if (ehEntregaEPI_(m['Família'])) erro_('EPI e acessório de EPI não entram na requisição: são entregues na tela Entrega de EPI (S02).');
     const q = num_(it.quantidade);
     if (!(q > 0)) erro_('Quantidade inválida para ' + it.codigo);
-    return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], q: q, aprovada: null };
+    return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], q: q, aprovada: aprov ? null : q };
   });
   if (!itens.length) erro_('Inclua pelo menos um item.');
   const numero = proximosDocs_(ler_(ABA.MOV)).novo(MOV.S01[3]);
+  // com tarefas: reserva o saldo agora (antes de gravar a solicitação: sem saldo disponível, nada é gravado)
+  const plano = tar ? planejarTarefas_(itens.map(function (i) { return { codigo: i.codigo, quantidade: i.q }; }), contexto_()) : null;
   SpreadsheetApp.getActive().getSheetByName(ABA.SOLIC).appendRow([numero, new Date(), eu.nome, d.pessoa, d.destino, JSON.stringify(itens),
-    String(d.observacao || '').slice(0, 500), 'Pendente', '', '', '', '', '', '']);
-  return { ok: true, numero: numero };
+    String(d.observacao || '').slice(0, 500), aprov ? 'Pendente' : 'Aprovada', '', aprov ? '' : new Date(), aprov ? '' : 'Sem aprovação (tarefas)', '', '', '']);
+  if (plano) criarTarefas_(plano, { requisicao: numero, pessoa: d.pessoa, destino: d.destino, observacao: d.observacao, status: aprov ? 'Aguardando aprovação' : 'Aberta' }, eu);
+  return { ok: true, numero: numero, tarefas: plano ? plano.length : 0, aprovacao: aprov };
 }
 
 /** dados: { numero, aprovar: true|false, motivo, itens: [{ codigo, aprovada }] } */
@@ -2100,6 +2124,7 @@ function decidirSolicitacao_(d, eu) {
   if (!d.aprovar) {
     if (!String(d.motivo || '').trim()) erro_('Informe o motivo da rejeição.');
     s.gravar({ 'Status': 'Rejeitada', 'Aprovador': eu.nome, 'Decidida em': new Date(), 'Motivo da decisão': d.motivo });
+    cancelarTarefasDaReq_(s['Nº'], 'Requisição rejeitada', eu);
     return { ok: true, status: 'Rejeitada' };
   }
   const ajuste = {}; (d.itens || []).forEach(function (i) { ajuste[i.codigo] = num_(i.aprovada); });
@@ -2110,6 +2135,7 @@ function decidirSolicitacao_(d, eu) {
   });
   if (!s.itens.some(function (i) { return i.aprovada > 0; })) erro_('Nenhum item aprovado. Para negar tudo, use Rejeitar.');
   s.gravar({ 'Status': 'Aprovada', 'Aprovador': eu.nome, 'Decidida em': new Date(), 'Motivo da decisão': d.motivo || '', 'Itens': JSON.stringify(s.itens) });
+  liberarTarefasAprovadas_(s['Nº'], s.itens, eu);
   return { ok: true, status: 'Aprovada' };
 }
 
@@ -2118,13 +2144,19 @@ function cancelarSolicitacao_(d, eu) {
   const s = solicitacao_(d.numero);
   if (['Pendente', 'Aprovada'].indexOf(s['Status']) < 0) erro_('Só dá para cancelar solicitação pendente ou aprovada.');
   if (s['Solicitante'] !== eu.nome && eu.permissoes.indexOf('aprovar') < 0) erro_('Só quem pediu ou um aprovador pode cancelar.');
-  s.gravar({ 'Status': 'Cancelada', 'Motivo da decisão': ('Cancelada por ' + eu.nome + (d.motivo ? ': ' + d.motivo : '')) });
+  const mot = 'Cancelada por ' + eu.nome + (d.motivo ? ': ' + d.motivo : '');
+  cancelarTarefasDaReq_(s['Nº'], 'Requisição cancelada' + (d.motivo ? ': ' + d.motivo : ''), eu);
+  // parte já entregue pelas tarefas: fica como atendida (parcial)
+  const feitas = ler_(ABA.TAREFAS).filter(function (t) { return String(t['Requisição']) === String(s['Nº']) && t['Status'] === 'Concluída' && num_(t['Qtd confirmada']) > 0; });
+  if (feitas.length) s.gravar({ 'Status': 'Atendida', 'Motivo da decisão': mot, 'Atendida por': feitas[feitas.length - 1]['Confirmada por'], 'Atendida em': new Date(), 'Documento': s['Nº'] + ' (parcial)' });
+  else s.gravar({ 'Status': 'Cancelada', 'Motivo da decisão': mot });
   return { ok: true };
 }
 
 /** dados: { numero, data, observacao, itens: [{ codigo, quantidade, local }] } — o almoxarifado entrega e gera o S01. */
 function atenderSolicitacao_(d, eu) {
   const s = solicitacao_(d.numero);
+  if (tarefasDe_(s['Nº']).length) erro_('A requisição ' + s['Nº'] + ' é atendida pelas tarefas de estoque (WMS → Tarefas).');
   if (s['Status'] !== 'Aprovada') erro_('Só solicitação aprovada pode ser atendida (esta está ' + String(s['Status']).toLowerCase() + ').');
   const aprov = {}; s.itens.forEach(function (i) { aprov[i.codigo] = (aprov[i.codigo] || 0) + num_(i.aprovada); });
   const usado = {};
@@ -2141,6 +2173,209 @@ function atenderSolicitacao_(d, eu) {
   const parcial = s.itens.some(function (i) { return (usado[i.codigo] || 0) < num_(i.aprovada) - 1e-9; });
   s.gravar({ 'Status': 'Atendida', 'Atendida por': eu.nome, 'Atendida em': new Date(), 'Documento': s['Nº'] + (parcial ? ' (parcial)' : '') });
   return { ok: true, documento: s['Nº'], ids: r.ids, parcial: parcial };
+}
+
+// ---------------------------------------------------------------------------
+// Tarefas de estoque (modelo EWM, etapa 1: requisição S01)
+// Requisição → tarefas de separação (uma por endereço/lote) que reservam o saldo (disponível = saldo − reservado)
+// → o almoxarife confirma (pode separar menos: "Pedido menor" libera; "Falta no endereço" bloqueia o endereço para inventário)
+// → a confirmação grava o S01 com o número da requisição. Status: Aguardando aprovação | Aberta | Em execução | Concluída | Cancelada
+// ---------------------------------------------------------------------------
+const TAREFA_ABERTA = ['Aguardando aprovação', 'Aberta', 'Em execução'];
+const MOTIVOS_DIF = ['Pedido menor', 'Falta no endereço'];
+function tarefasReqLig_(cfg) { return String((cfg || config_())['Armazenagem: tarefas na requisição (S01)'] || 'Não') === 'Sim'; }
+function tarefasAbertas_() { return ler_(ABA.TAREFAS).filter(function (t) { return TAREFA_ABERTA.indexOf(t['Status']) >= 0; }); }
+function tarefasDe_(rq) { return ler_(ABA.TAREFAS).filter(function (t) { return String(t['Requisição']).toUpperCase() === String(rq || '').toUpperCase(); }); }
+function loteTarefa_(t) {
+  const ent = dataStr_(t['Entrada do lote']);
+  return ent ? { lote: String(t['Lote'] || '').trim(), val: dataStr_(t['Validade']), ent: ent } : null;
+}
+/** tira do saldo (e dos lotes) do contexto o que está reservado pelas tarefas abertas */
+function reservarTarefas_(ctx, ignorar) {
+  const ig = {}; (ignorar || []).forEach(function (n) { ig[String(n).toUpperCase()] = 1; });
+  tarefasAbertas_().forEach(function (t) {
+    if (ig[String(t['Nº']).toUpperCase()]) return;
+    const cod = t['Código'], loc = String(t['Local'] || '').trim().toUpperCase(), q = num_(t['Quantidade']);
+    if (!cod || !loc || !(q > 0)) return;
+    const sl = ctx.saldo[cod] = ctx.saldo[cod] || {};
+    sl[loc] = arred_((sl[loc] || 0) - q);
+    const rs = (ctx.reserva = ctx.reserva || {})[cod] = (ctx.reserva[cod] || {});
+    rs[loc] = arred_((rs[loc] || 0) + q);
+    const L = ctx.lotes || ctx.lotesSug;
+    if (L) lotesTirar_(L, cod, loc, q, ctx.lotes ? loteTarefa_(t) : null, { forcar: true });
+  });
+}
+/**
+ * Escolhe de onde sai cada item (sugestão de saída: FIFO/FEFO/LIFO do material; sem controle: vence primeiro / entrou antes),
+ * só no saldo disponível. Fora: locais de sistema, endereços bloqueados para saída, em inventário e lotes vencidos (se bloqueia).
+ * Devolve [{ codigo, local, lote, val, ent, q }]; sem saldo disponível suficiente, para com erro.
+ */
+function planejarTarefas_(itens, ctx) {
+  const tot = {}, ordem = [];
+  itens.forEach(function (i) { if (!(i.codigo in tot)) { tot[i.codigo] = 0; ordem.push(i.codigo); } tot[i.codigo] = arred_(tot[i.codigo] + num_(i.quantidade)); });
+  if (!ctx.unid) ctx.unid = unidades_(ctx.movs);
+  const comPatr = {}; Object.keys(ctx.unid).forEach(function (p) { comPatr[ctx.unid[p].codigo] = true; });
+  const hoje = fmtData_(new Date()), libVenc = String(ctx.cfg['Armazenagem: saída de lote vencido'] || 'Bloquear') === 'Liberar';
+  let todos = null;
+  const out = [], erros = [];
+  ordem.forEach(function (cod) {
+    const mat = ctx.mats[cod], q = tot[cod];
+    if (!mat) { erros.push('Material não encontrado: ' + cod); return; }
+    if (comPatr[cod]) { erros.push(cod + ' é ferramenta com patrimônio: use o empréstimo (F01), não a requisição.'); return; }
+    let Lcod;
+    if (ctx.loteOn) Lcod = (ctx.lotes || {})[cod] || {};
+    else {
+      // sem saldo por lote: um "lote" por endereço com o saldo disponível; a data de entrada mais antiga decide a ordem
+      if (!todos) todos = lotes_(ctx.movs);
+      Lcod = {};
+      Object.keys(ctx.saldo[cod] || {}).forEach(function (loc) {
+        const s = ctx.saldo[cod][loc]; if (!(s > 1e-9)) return;
+        const ls = ((todos[cod] || {})[loc] || []).filter(function (l) { return l.q > 1e-9; }).sort(ordemLotes_);
+        Lcod[loc] = [{ lote: '', val: '', ent: ls.length ? ls.map(function (l) { return l.ent; }).sort()[0] : '', q: s }];
+      });
+    }
+    const p = planoSaida_(Lcod, cod, q, ctlSaida_(mat, ctx.cfg), ctx, mat['Família'], ctx.loteOn && !libVenc ? hoje : '');
+    if (p.falta > 1e-9) {
+      const disp = arred_(q - p.falta);
+      erros.push('Saldo disponível insuficiente de ' + cod + ' (' + mat['Descrição'] + '): pedido ' + q + ', disponível ' + disp + ' ' + mat['Unidade'] + '.');
+      return;
+    }
+    p.partes.forEach(function (x) { out.push({ codigo: cod, desc: mat['Descrição'], un: mat['Unidade'], local: x.loc, lote: ctx.loteOn ? x.lote : '', val: ctx.loteOn ? x.val : '', ent: ctx.loteOn ? x.ent : '', q: x.q }); });
+  });
+  if (erros.length) erro_(erros.join(' | '));
+  return out;
+}
+function criarTarefas_(plano, cab, eu) {
+  let n = 0;
+  ler_(ABA.TAREFAS).forEach(function (t) { const k = parseInt(String(t['Nº'] || '').split('-')[1], 10); if (k > n) n = k; });
+  const agora = new Date();
+  anexar_(ABA.TAREFAS, plano.map(function (p) {
+    return { 'Nº': 'TA-' + String(++n).padStart(6, '0'), 'Criada em': agora, 'Criada por': eu.nome, 'Requisição': cab.requisicao, 'Movimento': 'S01',
+      'Código': p.codigo, 'Material': p.desc, 'Unidade': p.un, 'Local': p.local, 'Lote': p.lote || '', 'Validade': p.val ? parseData_(p.val) : '',
+      'Entrada do lote': p.ent ? parseData_(p.ent) : '', 'Quantidade': p.q, 'Retirar por': cab.pessoa, 'Destino': cab.destino, 'Status': cab.status,
+      'Observação': String(cab.observacao || '').slice(0, 500) };
+  }));
+}
+/** linhas da aba Tarefas com função para gravar campos (todas de uma vez) */
+function linhasTarefas_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.TAREFAS);
+  const vals = sh.getDataRange().getValues(), cab = vals[0];
+  return vals.slice(1).map(function (l, k) {
+    const o = {}; cab.forEach(function (c, j) { o[c] = l[j]; });
+    o.gravar = function (campos) { Object.keys(campos).forEach(function (c) { const j = cab.indexOf(c); if (j >= 0) { sh.getRange(k + 2, j + 1).setValue(campos[c]); o[c] = campos[c]; } }); };
+    return o;
+  });
+}
+function cancelarTarefasDaReq_(rq, motivo, eu) {
+  linhasTarefas_().forEach(function (t) {
+    if (String(t['Requisição']) !== String(rq) || TAREFA_ABERTA.indexOf(t['Status']) < 0) return;
+    t.gravar({ 'Status': 'Cancelada', 'Cancelada em': new Date(), 'Cancelada por': eu.nome, 'Motivo do cancelamento': motivo });
+  });
+}
+/** aprovação: reduz as tarefas ao aprovado (a partir das últimas) e libera para o almoxarifado */
+function liberarTarefasAprovadas_(rq, itens, eu) {
+  const ts = linhasTarefas_().filter(function (t) { return String(t['Requisição']) === String(rq) && t['Status'] === 'Aguardando aprovação'; });
+  if (!ts.length) return;
+  const aprov = {}; itens.forEach(function (i) { aprov[i.codigo] = arred_((aprov[i.codigo] || 0) + num_(i.aprovada)); });
+  const usado = {};
+  ts.forEach(function (t) {
+    const cod = t['Código'], q = num_(t['Quantidade']), resta = arred_((aprov[cod] || 0) - (usado[cod] || 0));
+    if (resta <= 1e-9) { t.gravar({ 'Status': 'Cancelada', 'Cancelada em': new Date(), 'Cancelada por': eu.nome, 'Motivo do cancelamento': 'Reduzida na aprovação' }); return; }
+    const fica = Math.min(q, resta);
+    usado[cod] = arred_((usado[cod] || 0) + fica);
+    t.gravar(fica < q - 1e-9 ? { 'Status': 'Aberta', 'Quantidade': arred_(fica), 'Observação': ('Reduzida na aprovação (era ' + q + '). ' + String(t['Observação'] || '')).slice(0, 500) } : { 'Status': 'Aberta' });
+  });
+}
+/** fecha a requisição quando não sobra tarefa aberta: Atendida (ou parcial) ou Cancelada (nada entregue) */
+function fecharReqDasTarefas_(rq) {
+  const ts = tarefasDe_(rq);
+  if (!ts.length || ts.some(function (t) { return TAREFA_ABERTA.indexOf(t['Status']) >= 0; })) return;
+  let s; try { s = solicitacao_(rq); } catch (e) { return; }
+  if (['Pendente', 'Aprovada'].indexOf(s['Status']) < 0) return;
+  const feitas = ts.filter(function (t) { return t['Status'] === 'Concluída' && num_(t['Qtd confirmada']) > 0; });
+  if (!feitas.length) { s.gravar({ 'Status': 'Cancelada', 'Motivo da decisão': 'Nenhuma tarefa entregue' }); return; }
+  const aprov = {}; s.itens.forEach(function (i) { aprov[i.codigo] = arred_((aprov[i.codigo] || 0) + num_(i.aprovada != null ? i.aprovada : i.q)); });
+  const ent = {}; feitas.forEach(function (t) { ent[t['Código']] = arred_((ent[t['Código']] || 0) + num_(t['Qtd confirmada'])); });
+  const parcial = Object.keys(aprov).some(function (c) { return (ent[c] || 0) < aprov[c] - 1e-9; });
+  const ult = feitas.slice().sort(function (a, b) { return String(fmtData_(a['Confirmada em'], true)).localeCompare(String(fmtData_(b['Confirmada em'], true))); }).pop();
+  s.gravar({ 'Status': 'Atendida', 'Atendida por': ult['Confirmada por'], 'Atendida em': new Date(), 'Documento': rq + (parcial ? ' (parcial)' : '') });
+}
+function tarefasPorNum_(nums) {
+  const pedidas = {}; (nums || []).forEach(function (n) { pedidas[String(n).trim().toUpperCase()] = 1; });
+  if (!Object.keys(pedidas).length) erro_('Escolha pelo menos uma tarefa.');
+  const ts = linhasTarefas_().filter(function (t) { return pedidas[String(t['Nº']).toUpperCase()]; });
+  Object.keys(pedidas).forEach(function (n) { if (!ts.some(function (t) { return String(t['Nº']).toUpperCase() === n; })) erro_('Tarefa não encontrada: ' + n); });
+  return ts;
+}
+/** dados: { numeros: [], soltar } — o almoxarife pega a tarefa para si (Em execução) ou devolve para a fila */
+function pegarTarefas_(d, eu) {
+  const ts = tarefasPorNum_(d.numeros);
+  ts.forEach(function (t) {
+    if (['Aberta', 'Em execução'].indexOf(t['Status']) < 0) erro_('A tarefa ' + t['Nº'] + ' está ' + String(t['Status']).toLowerCase() + '.');
+    if (!d.soltar && t['Status'] === 'Em execução' && t['Responsável'] && t['Responsável'] !== eu.nome) erro_('A tarefa ' + t['Nº'] + ' já está com ' + t['Responsável'] + '.');
+  });
+  ts.forEach(function (t) { t.gravar(d.soltar ? { 'Status': 'Aberta', 'Responsável': '', 'Pegou em': '' } : { 'Status': 'Em execução', 'Responsável': eu.nome, 'Pegou em': new Date() }); });
+  return { ok: true, n: ts.length };
+}
+/**
+ * dados: { itens: [{ numero, quantidade, motivo }], observacao, confirmarArmz }
+ * Todas da mesma requisição. Quantidade menor que a da tarefa exige o motivo (Pedido menor | Falta no endereço).
+ * Grava o S01 (documento = nº da requisição) com o endereço e o lote da tarefa, na data de hoje.
+ */
+function confirmarTarefas_(d, eu) {
+  const pedidos = d.itens || [];
+  const ts = tarefasPorNum_(pedidos.map(function (i) { return i.numero; }));
+  const rq = String(ts[0]['Requisição']);
+  const porNum = {}; pedidos.forEach(function (i) { porNum[String(i.numero).trim().toUpperCase()] = i; });
+  const itensMov = [], fim = [];
+  ts.forEach(function (t) {
+    if (String(t['Requisição']) !== rq) erro_('Confirme tarefas de uma requisição por vez.');
+    if (t['Status'] === 'Aguardando aprovação') erro_('A tarefa ' + t['Nº'] + ' aguarda a aprovação da requisição ' + rq + '.');
+    if (['Aberta', 'Em execução'].indexOf(t['Status']) < 0) erro_('A tarefa ' + t['Nº'] + ' está ' + String(t['Status']).toLowerCase() + '.');
+    const p = porNum[String(t['Nº']).toUpperCase()], q = num_(t['Quantidade']), qc = p.quantidade === '' || p.quantidade == null ? q : num_(p.quantidade);
+    if (!(qc >= 0) || qc > q + 1e-9) erro_('Quantidade da tarefa ' + t['Nº'] + ': de 0 a ' + q + ' ' + t['Unidade'] + '.');
+    const mot = qc < q - 1e-9 ? String(p.motivo || '').trim() : '';
+    if (qc < q - 1e-9 && MOTIVOS_DIF.indexOf(mot) < 0) erro_('Tarefa ' + t['Nº'] + ': separou ' + qc + ' de ' + q + ' ' + t['Unidade'] + '. Informe o motivo da diferença (' + MOTIVOS_DIF.join(' ou ') + ').');
+    if (qc > 1e-9) {
+      const it = { codigo: t['Código'], quantidade: arred_(qc), local: String(t['Local']).trim().toUpperCase() };
+      const lt = loteTarefa_(t);
+      if (lt) { it.lote = lt.lote; it.validade = lt.val; it.entradaLote = lt.ent; }
+      itensMov.push(it);
+    }
+    fim.push({ t: t, qc: arred_(qc), mot: mot });
+  });
+  let s = null; try { s = solicitacao_(rq); } catch (e) { s = null; }
+  const t0 = ts[0];
+  let r = { ok: true, ids: [] };
+  if (itensMov.length) {
+    r = movimentar_({ mov: 'S01', documento: rq, requisicao: rq, data: fmtData_(new Date()), pessoa: t0['Retirar por'], destino: t0['Destino'],
+      observacao: String(d.observacao || (s && s['Observação']) || '').slice(0, 500), itens: itensMov, confirmarArmz: d.confirmarArmz,
+      _ignorarTarefas: ts.map(function (t) { return t['Nº']; }) }, Object.assign({}, eu, { permissoes: eu.permissoes.concat(['saida']) }), null, true); // quem executa tarefas baixa o S01
+    if (!r.ok) return r; // avisos (lote vencido / fora da ordem): o site confirma e reenvia
+  }
+  const agora = new Date(), bloquear = {};
+  fim.forEach(function (f) {
+    f.t.gravar({ 'Status': 'Concluída', 'Qtd confirmada': f.qc, 'Confirmada em': agora, 'Confirmada por': eu.nome, 'Motivo da diferença': f.mot,
+      'Documento': f.qc > 0 ? rq : '', 'Responsável': f.t['Responsável'] || eu.nome });
+    if (f.mot === 'Falta no endereço') bloquear[String(f.t['Local']).trim().toUpperCase()] = (bloquear[String(f.t['Local']).trim().toUpperCase()] || []).concat(f.t['Nº']);
+  });
+  // falta no endereço: bloqueia a saída do endereço até o inventário conferir (WMS → Endereços libera)
+  Object.keys(bloquear).forEach(function (loc) {
+    const l = linhaDe_(ABA.LOCAIS, loc); if (!l) return;
+    l.gravar({ 'Bloqueio de saída': 'Sim', 'Motivo do bloqueio': ('Falta na tarefa ' + bloquear[loc].join(', ') + ' (' + dataBR_(fmtData_(agora)) + '): conferir no inventário. ' + (sim_(l['Bloqueio de saída']) ? String(l['Motivo do bloqueio'] || '') : '')).trim().slice(0, 300) });
+  });
+  fecharReqDasTarefas_(rq);
+  return { ok: true, documento: itensMov.length ? rq : '', ids: r.ids, bloqueados: Object.keys(bloquear) };
+}
+/** dados: { numeros: [], motivo } — libera a reserva; a requisição fecha quando não sobra tarefa aberta */
+function cancelarTarefas_(d, eu) {
+  if (!String(d.motivo || '').trim()) erro_('Informe o motivo do cancelamento.');
+  const ts = tarefasPorNum_(d.numeros);
+  ts.forEach(function (t) { if (TAREFA_ABERTA.indexOf(t['Status']) < 0) erro_('A tarefa ' + t['Nº'] + ' está ' + String(t['Status']).toLowerCase() + '.'); });
+  const rqs = {};
+  ts.forEach(function (t) { t.gravar({ 'Status': 'Cancelada', 'Cancelada em': new Date(), 'Cancelada por': eu.nome, 'Motivo do cancelamento': String(d.motivo).trim().slice(0, 300) }); rqs[t['Requisição']] = 1; });
+  Object.keys(rqs).forEach(fecharReqDasTarefas_);
+  return { ok: true, n: ts.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -3398,7 +3633,7 @@ const ARMZ_DESEMPATE = ['Mais cheia', 'Mais vazia', 'Ordem do endereço'];
 // o que já pode ser ligado (as próximas etapas acrescentam aqui)
 const ARMZ_PRONTO = { 'Armazenagem: checagem de capacidade': true, 'Armazenagem: material fora do tipo de depósito ou da área': true, 'Armazenagem: estratégia de entrada': true,
   'Armazenagem: saldo por lote e validade': true, 'Armazenagem: saída de lote vencido': true, 'Armazenagem: lote obrigatório na entrada': true,
-  'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': true, 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)': true };
+  'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': true, 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)': true, 'Armazenagem: tarefas na requisição (S01)': true };
 const LOTE_VENCIDO_MODOS = ['Bloquear', 'Avisar', 'Liberar'];
 
 /** número de medida: '' (vazio) ou > 0 até o máximo */
@@ -3619,6 +3854,10 @@ function salvarConfigArmazenagem_(d, eu) {
     }
     out[k] = v;
   });
+  if (out['Armazenagem: tarefas na requisição (S01)'] === 'Não' && tarefasReqLig_()) {
+    const ab = tarefasAbertas_().length;
+    if (ab) erro_('Há ' + ab + ' tarefa(s) de estoque abertas. Confirme ou cancele (WMS → Tarefas) antes de desligar as tarefas na requisição.');
+  }
   return salvarConfig_({ parametros: out });
 }
 
@@ -3755,6 +3994,9 @@ function abrirInventario_(d, eu) {
   });
   if (semLocal.length) erro_('Sem saldo e sem endereço fixo: ' + semLocal.join(', ') + '. Informe um endereço fixo na estratégia do material (é onde ele será contado) ou use o inventário por item.');
   if (!itens.length) erro_('Nenhum material neste filtro (local / família).');
+  // tarefa de estoque aberta no mesmo material e endereço: confirmar ou cancelar antes de inventariar
+  const tAb = tarefasAbertas_().filter(function (t) { return itens.some(function (x) { return x.cod === t['Código'] && x.loc === String(t['Local']).trim().toUpperCase(); }); });
+  if (tAb.length) erro_('Há tarefas de estoque abertas nestes itens: ' + tAb.slice(0, 8).map(function (t) { return t['Nº'] + ' (' + t['Código'] + ' em ' + t['Local'] + ')'; }).join(', ') + (tAb.length > 8 ? '…' : '') + '. Confirme ou cancele em WMS → Tarefas antes de abrir o inventário.');
   const id = 'I' + String(proximoNum_(ler_(ABA.INV), 'ID')).padStart(6, '0');
   anexar_(ABA.INV, [{ 'ID': id, 'Data': data, 'Responsável': eu.nome, 'Família': familia, 'Itens contados': 0, 'Observação': String(d.observacao || '').trim(),
     'Registrado em': new Date(), 'Locais': locSel.length ? locSel.join(', ') : 'Todos', 'Status': 'Em contagem', 'Tipo': tipo, 'Materiais': matSel.join(', ') }]);
@@ -4175,7 +4417,7 @@ function arquivarPeloMenu() {
 
 /** Abas de dados: só o dono da planilha edita (o site grava pelo script, que roda como o dono). */
 const ABAS_PROTEGIDAS = ['Movimentacoes', 'MovArquivo', 'Materiais', 'Locais', 'Areas', 'CentrosCusto', 'CentrosCustoHist', 'Pessoas', 'Familias', 'CAs',
-  'Inventarios', 'InventarioItens', 'Solicitacoes', 'Ferramentas', 'Fechamentos', 'FechamentoSaldo', 'FechamentoConsumo', 'SaldoAbertura', 'Arquivamentos',
+  'Inventarios', 'InventarioItens', 'Solicitacoes', 'Tarefas', 'Ferramentas', 'Fechamentos', 'FechamentoSaldo', 'FechamentoConsumo', 'SaldoAbertura', 'Arquivamentos',
   'Saldo', 'SaldoPorLocal', 'Config', 'AlertasEmail', 'Assinaturas', 'LogEdicoes'];
 function protegerAbas_() {
   const ss = SpreadsheetApp.getActive();

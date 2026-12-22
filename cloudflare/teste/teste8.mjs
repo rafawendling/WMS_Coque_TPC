@@ -1,0 +1,118 @@
+// Tarefas de estoque, etapa 1: requisição reserva o saldo e a confirmação da tarefa baixa o S01
+// (node cloudflare/teste/teste8.mjs, depois de gerar.mjs)
+import { readFileSync } from 'node:fs';
+import { d1Falso } from './d1fake.mjs';
+import worker from '../src/index.js';
+import { Planilha } from '../src/planilha.js';
+import { criarApp } from '../src/codigo.gen.js';
+import { ambienteGAS } from '../src/gas.js';
+const DB = d1Falso(); DB.raw.exec(readFileSync(new URL('../migrations/0001_esquema.sql', import.meta.url), 'utf8'));
+const env = { DB, AMBIENTE: 'Testes', ASSETS: { fetch: () => new Response('') } }, ctx = { waitUntil() {} };
+{ const pl = await Planilha.carregar(DB, {}); const app = criarApp(ambienteGAS(pl, pl.ctrl, [])); app.configurarPlanilha(); app.salvarUsuario_({ usuario: 'admin', nome: 'Admin', perfil: 'Administrador', senha: 'segredo1', trocarSenha: false }, { nome: 'T' }); await pl.gravar(); }
+const post = async (acao, dados, token) => (await worker.fetch(new Request('https://x/api', { method: 'POST', body: JSON.stringify({ acao, dados, token }) }), env, ctx)).json();
+const T = (await post('login', { usuario: 'admin', senha: 'segredo1' })).token;
+let falhas = 0;
+const ok = (nome, r, esperaOk = true, trecho) => {
+  const passou = !!r.ok === esperaOk && (!trecho || String(r.erro || '').includes(trecho));
+  if (!passou) falhas++;
+  console.log((passou ? 'ok   ' : 'FALHA') + ' ' + nome + (r.erro ? ' → ' + r.erro : '') + (!passou && !r.erro ? ' ' + JSON.stringify(r).slice(0, 300) : ''));
+};
+const v = (cond, extra) => ({ ok: !!cond, extra });
+const p = (acao, dados) => post(acao, dados, T);
+const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const dados = () => p('dados', {});
+const tarefas = async rq => (await dados()).tarefas.filter(t => !rq || t['Requisição'] === rq);
+const sol = async rq => (await dados()).solicitacoes.find(s => s['Nº'] === rq);
+const cfg = (k, val) => p('salvarConfigArmazenagem', { parametros: { ['Armazenagem: ' + k]: val } });
+
+await p('salvarArea', { area: 'DEP', descricao: 'Dep', tipo: 'Armazenagem', estrutura: [{ nome: 'Rua', digitos: 3 }, { nome: 'Box', digitos: 2 }] });
+await p('gerarEnderecos', { area: 'DEP', faixas: [{ de: '1', ate: '1' }, { de: 'a', ate: 'c' }] });
+await p('salvarFamilia', { familia: 'GERAL', prefixo: 'GER' });
+await p('salvarCentroCusto', { nome: 'MANUTENÇÃO' });
+const COD = (await p('salvarMaterial', { descricao: 'PARAFUSO', familia: 'GERAL', unidade: 'UN' })).codigo;
+const A = 'DEP-001-A', B = 'DEP-001-B', C = 'DEP-001-C';
+const ent = (data, q, loc, cod, extra) => p('movimentar', { mov: 'E02', data, itens: [Object.assign({ codigo: cod || COD, quantidade: q, local: loc, valorUnitario: 1 }, extra || {})] });
+await ent('2026-12-01', 10, A); await ent('2026-12-10', 5, B);
+const req = (q, extra) => p('solicitar', Object.assign({ pessoa: 'joao', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: q }] }, extra || {}));
+
+ok('solicitar sem tarefas e sem aprovação', await req(1), false, 'desligada');
+ok('liga tarefas na requisição', await cfg('tarefas na requisição (S01)', 'Sim'));
+ok('S01 direto bloqueado', await p('movimentar', { mov: 'S01', data: hoje, pessoa: 'JOAO', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: 1, local: A }] }), false, 'tarefas de estoque estão ligadas');
+let r = await req(12); ok('requisição de 12 cria tarefas', r);
+const RQ = r.numero;
+let ts = await tarefas(RQ);
+ok('duas tarefas: 10 em A (entrou antes) e 2 em B', v(ts.length === 2 && ts[0]['Local'] === A && +ts[0]['Quantidade'] === 10 && ts[1]['Local'] === B && +ts[1]['Quantidade'] === 2 && ts.every(t => t['Status'] === 'Aberta'), ts));
+ok('requisição aprovada sem aprovação', v((await sol(RQ))['Status'] === 'Aprovada'));
+ok('sem saldo disponível para outra de 4', await req(4), false, 'disponível 3');
+ok('transferência não usa o reservado', await p('movimentar', { mov: 'T01', data: hoje, itens: [{ codigo: COD, quantidade: 4, local: B, localDestino: C }] }), false, 'Saldo insuficiente');
+ok('transferência do disponível', await p('movimentar', { mov: 'T01', data: hoje, itens: [{ codigo: COD, quantidade: 3, local: B, localDestino: C }] }));
+ok('pegar tarefa', await p('pegarTarefas', { numeros: [ts[0]['Nº']] }));
+ok('confirmar a menos sem motivo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8 }] }), false, 'motivo');
+ok('confirmar mais que a tarefa', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 11 }] }), false, 'de 0 a 10');
+r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Pedido menor' }] }); ok('confirma 8 (pedido menor)', r);
+let d = await dados();
+let s01 = d.movimentacoes.filter(m => m['Cód. mov.'] === 'S01' && m['Documento'] === RQ);
+ok('S01 com o nº da requisição, de A', v(s01.length === 1 && +s01[0]['Quantidade'] === 8 && s01[0]['Local'] === A && s01[0]['Requisição / Pedido'] === RQ, s01));
+ok('requisição continua aprovada (tarefa aberta)', v(d.solicitacoes.find(s => s['Nº'] === RQ)['Status'] === 'Aprovada'));
+ok('confirmar de novo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Pedido menor' }] }), false, 'concluída');
+r = await p('confirmarTarefas', { itens: [{ numero: ts[1]['Nº'], quantidade: 0, motivo: 'Falta no endereço' }] }); ok('falta no endereço', r);
+d = await dados();
+const locB = d.locais.find(l => l['Código'] === B);
+ok('endereço B bloqueado para saída', v(locB['Bloqueio de saída'] === 'Sim' && /TA-/.test(locB['Motivo do bloqueio']), locB));
+const sR = d.solicitacoes.find(s => s['Nº'] === RQ);
+ok('requisição atendida (parcial)', v(sR['Status'] === 'Atendida' && /parcial/.test(sR['Documento']), sR));
+ok('libera B', await p('salvarLocal', { codigo: B, descricao: '', ativo: true, bloqEnt: false, bloqSai: false }));
+
+// cancelamento de tarefa (saldo agora: A 2, B 2, C 3)
+r = await req(2); const RQ2 = r.numero; ts = await tarefas(RQ2);
+ok('cancelar sem motivo', await p('cancelarTarefas', { numeros: ts.map(t => t['Nº']) }), false, 'motivo');
+ok('cancelar tarefa', await p('cancelarTarefas', { numeros: ts.map(t => t['Nº']), motivo: 'pedido errado' }));
+ok('requisição cancelada', v((await sol(RQ2))['Status'] === 'Cancelada'));
+ok('reserva liberada', await req(7));
+const RQ3 = (await dados()).solicitacoes[ (await dados()).solicitacoes.length - 1 ]['Nº'];
+ok('cancelar a requisição cancela as tarefas', await p('cancelarSolicitacao', { numero: RQ3 }));
+ok('tarefas canceladas', v((await tarefas(RQ3)).every(t => t['Status'] === 'Cancelada')));
+
+// com aprovação
+await p('salvarConfig', { parametros: { 'Requisição exige aprovação': 'Sim' } });
+r = await req(3); const RQ4 = r.numero; ts = await tarefas(RQ4);
+ok('pendente reserva (aguardando aprovação)', v((await sol(RQ4))['Status'] === 'Pendente' && ts.length && ts.every(t => t['Status'] === 'Aguardando aprovação'), ts));
+ok('não confirma antes de aprovar', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }), false, 'aprovação');
+ok('aprova reduzindo para 1', await p('decidirSolicitacao', { numero: RQ4, aprovar: true, itens: [{ codigo: COD, aprovada: 1 }] }));
+ts = (await tarefas(RQ4)).filter(t => t['Status'] === 'Aberta');
+ok('tarefas reduzidas a 1', v(ts.reduce((a, t) => a + +t['Quantidade'], 0) === 1, ts));
+ok('confirma a aprovada', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }));
+ok('requisição atendida', v((await sol(RQ4))['Status'] === 'Atendida'));
+ok('atender pelo modo antigo recusado', await p('atenderSolicitacao', { numero: RQ4, itens: [] }), false, 'tarefas');
+r = await req(1); const RQ5 = r.numero;
+ok('rejeita', await p('decidirSolicitacao', { numero: RQ5, aprovar: false, motivo: 'não' }));
+ok('rejeitada cancela tarefas', v((await tarefas(RQ5)).every(t => t['Status'] === 'Cancelada')));
+await p('salvarConfig', { parametros: { 'Requisição exige aprovação': 'Não' } });
+
+// inventário e desligar
+r = await req(1); const RQ6 = r.numero;
+ok('inventário com tarefa aberta', await p('abrirInventario', { data: hoje, tipo: 'Geral', locais: [], familia: 'Todas' }), false, 'tarefas de estoque abertas');
+ok('desligar com tarefa aberta', await cfg('tarefas na requisição (S01)', 'Não'), false, 'abertas');
+
+// permissões: solicitante cria, mas não confirma
+await p('salvarUsuario', { usuario: 'sol', nome: 'Sol', perfil: 'Solicitante', senha: 'segredo2', trocarSenha: false });
+const T2 = (await post('login', { usuario: 'sol', senha: 'segredo2' })).token;
+ok('solicitante cria requisição', await post('solicitar', { pessoa: 'SOL', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: 1 }] }, T2));
+ok('solicitante não confirma', await post('confirmarTarefas', { itens: (await tarefas(RQ6)).map(t => ({ numero: t['Nº'] })) }, T2), false, 'permissão');
+ok('solicitante não cancela tarefa', await post('cancelarTarefas', { numeros: (await tarefas(RQ6)).map(t => t['Nº']), motivo: 'x' }, T2), false, 'permissão');
+ok('cancela as abertas', await p('cancelarTarefas', { numeros: (await tarefas()).filter(t => ['Aberta', 'Em execução'].includes(t['Status'])).map(t => t['Nº']), motivo: 'limpeza' }));
+ok('desliga', await cfg('tarefas na requisição (S01)', 'Não'));
+
+// saldo por lote: a tarefa leva o lote e a confirmação baixa daquele lote
+const COD3 = (await p('salvarMaterial', { descricao: 'COLA', familia: 'GERAL', unidade: 'UN', validade: true })).codigo;
+await cfg('saldo por lote e validade', 'Sim'); await cfg('tarefas na requisição (S01)', 'Sim');
+await ent('2026-12-05', 4, A, COD3, { lote: 'L1', validade: '2027-09-01' });
+await ent('2026-12-06', 4, A, COD3, { lote: 'L2', validade: '2027-03-01' });
+r = await p('solicitar', { pessoa: 'JOAO', destino: 'MANUTENÇÃO', itens: [{ codigo: COD3, quantidade: 5 }] }); ok('requisição com lote', r);
+ts = await tarefas(r.numero);
+ok('tarefas por lote (vence primeiro: L2 4 + L1 1)', v(ts.length === 2 && ts[0]['Lote'] === 'L2' && +ts[0]['Quantidade'] === 4 && ts[1]['Lote'] === 'L1', ts));
+ok('confirma as duas', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }));
+d = await dados();
+const sl = d.movimentacoes.filter(m => m['Documento'] === r.numero).map(m => m['Lote'] + ':' + m['Quantidade']).join(' ');
+ok('S01 por lote: ' + sl, v(sl === 'L2:4 L1:1'));
+console.log(falhas ? falhas + ' falha(s)' : 'Tudo certo');
