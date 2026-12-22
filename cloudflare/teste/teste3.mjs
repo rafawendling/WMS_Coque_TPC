@@ -55,7 +55,8 @@ ok('importação', await post('importarArmazenagem', { materiais: [{ codigo: rm.
 d = await post('dados', {}, T);
 const m2 = d.materiais.find(x => x['Código'] === rm.codigo);
 confere('importação gravou e manteve o resto', m2['Peso (kg)'] === 0.07 && m2['Controle de saída'] === 'LIFO' && m2['Altura (m)'] === 0.012 && d.locais.find(l => l['Código'] === 'AL1-02-2')['Tipo de posição'] === 'GA');
-ok('ligar sugestão de saída antes da hora', await post('salvarConfigArmazenagem', { parametros: { 'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': 'Sim' } }, T), false, 'ainda não está disponível');
+ok('ligar sugestão de saída (etapa 5)', await post('salvarConfigArmazenagem', { parametros: { 'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': 'Sim' } }, T), true);
+await post('salvarConfigArmazenagem', { parametros: { 'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': 'Não' } }, T);
 ok('desempate', await post('salvarConfigArmazenagem', { parametros: { 'Armazenagem: desempate da estratégia': 'Mais vazia' } }, T));
 d = await post('dados', {}, T); confere('config gravada', d.config['Armazenagem: desempate da estratégia'] === 'Mais vazia');
 // estratégia por material
