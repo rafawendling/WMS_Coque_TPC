@@ -165,7 +165,7 @@ const CAB = {
   // tarefas de estoque (modelo EWM): a requisição reserva o saldo e o almoxarife confirma a tarefa, que gera a baixa
   Tarefas: ['Nº', 'Criada em', 'Criada por', 'Requisição', 'Movimento', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Validade', 'Entrada do lote',
     'Quantidade', 'Retirar por', 'Destino', 'Status', 'Responsável', 'Pegou em', 'Confirmada em', 'Confirmada por', 'Qtd confirmada',
-    'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento'],
+    'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento', 'CA', 'Local destino', 'Dados'],
   // uma linha por unidade física de ferramenta (patrimônio). Situação gravada: Disponível | Em manutenção | Baixada (Emprestada vem dos movimentos)
   Ferramentas: ['Patrimônio', 'Código', 'Material', 'Nº de série', 'Marca / modelo', 'Local', 'Situação', 'Observação',
     'Cadastrado em', 'Cadastrado por', 'Situação alterada em', 'Situação alterada por', 'Motivo da situação',
@@ -263,6 +263,7 @@ function proximosDocs_(movs) {
   Object.keys(arq.docs).forEach(function (p) { if (!max[p] || arq.docs[p] > max[p]) max[p] = arq.docs[p]; });
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.SOLIC);
   if (sh) ler_(ABA.SOLIC).forEach(function (s) { ver(s['Nº']); });
+  if (SpreadsheetApp.getActive().getSheetByName(ABA.TAREFAS)) ler_(ABA.TAREFAS).forEach(function (t) { ver(t['Requisição']); }); // EPI e entradas por tarefa: o nº fica reservado
   return { novo: function (pref) { max[pref] = (max[pref] || 0) + 1; return pref + '-' + String(max[pref]).padStart(6, '0'); } };
 }
 /** Empréstimos em aberto: { 'EM-000001|FER-0001': { doc, codigo, pessoa, data, prevista, local, q } } */
@@ -539,6 +540,8 @@ const CONFIG_PADRAO = [
   ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Desligado, Avisar ou Bloquear: requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
   ['Armazenagem: estratégia de entrada', 'Não', 'Sim = na entrada e na transferência, o sistema sugere o endereço pela estratégia de cada material (sem estratégia: SEM_ESTRATEGIA; sem espaço: TRANSITORIO)'],
   ['Armazenagem: tarefas na requisição (S01)', 'Não', 'Sim = a requisição reserva o saldo e gera tarefas de separação; a baixa (S01) acontece quando o almoxarife confirma a tarefa (WMS → Tarefas)'],
+  ['Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Não', 'Sim = a entrega de EPI reserva o saldo e vira tarefa; a pessoa assina e a saída sai quando o almoxarife confirma a tarefa'],
+  ['Armazenagem: tarefas na entrada (E01/E02/E05)', 'Não', 'Sim = a entrada vai para o RECEBIMENTO (bloqueado para saída) e gera a tarefa de armazenagem para o endereço sugerido; a confirmação faz a transferência (T01)'],
   ['Armazenagem: desempate da estratégia', 'Mais cheia', 'Mais cheia, Mais vazia ou Ordem do endereço: qual endereço escolher quando vários servem no mesmo nível']
 ];
 const CONFIG_EDITAVEIS = CONFIG_PADRAO.map(function (l) { return l[0]; });
@@ -941,7 +944,7 @@ function ordemLotes_(a, b) {
   return String(a.val).localeCompare(String(b.val)) || String(a.ent).localeCompare(String(b.ent)) || String(a.lote).localeCompare(String(b.lote));
 }
 // ---- sugestão de saída (WMS etapa 5): FIFO / FEFO / LIFO pelo controle de saída do material, em todos os endereços
-const LOCAIS_FORA_SAIDA = { 'SEM_ESTRATEGIA': 1, 'TRANSITORIO': 1, 'HIGIENIZACAO': 1, 'SUCATA': 1, '(sem local)': 1 };
+const LOCAIS_FORA_SAIDA = { 'SEM_ESTRATEGIA': 1, 'TRANSITORIO': 1, 'RECEBIMENTO': 1, 'HIGIENIZACAO': 1, 'SUCATA': 1, '(sem local)': 1 };
 function sugSaidaLigada_(cfg) { return String((cfg || config_())['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)'] || 'Não') === 'Sim'; }
 function modoForaOrdem_(cfg) { return String((cfg || config_())['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)'] || 'Desligado'); }
 function ordemAtiva_(cfg) { return sugSaidaLigada_(cfg) && modoForaOrdem_(cfg) !== 'Desligado'; }
@@ -1507,7 +1510,7 @@ function validarGrupos_(grupos, eu, ctx) {
     if (g.tipo === 'Saída' && temEPI) {
       if (c !== 'S03' && MOTIVOS_EPI.indexOf(g.motivo) < 0) err('Informe o motivo da entrega do EPI.');
       // aceite: assinatura na tela (site) ou referência à ficha física (importação de fichas)
-      if (exigeAssinaturaEPI_() && !g.assinatura && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura ' + (c === 'S03' ? 'do convidado.' : 'do funcionário.'));
+      if (exigeAssinaturaEPI_() && !g.assinatura && !g._assinaNaTarefa && !String(g.aceite || '').trim()) err('Entrega de EPI exige a assinatura ' + (c === 'S03' ? 'do convidado.' : 'do funcionário.'));
       if (g.assinatura && (String(g.assinatura).indexOf('data:image/png;base64,') !== 0 || String(g.assinatura).length > 48000)) err('Assinatura inválida. Peça para assinar de novo.');
     }
     if (g.tipo.indexOf('Ajuste') === 0 && !String(g.justificativa || '').trim()) err('Ajuste exige justificativa.');
@@ -1570,7 +1573,7 @@ function validarGrupos_(grupos, eu, ctx) {
       if (sinal > 0 && !ctx.locais[local].ativo) err('Local inativo: ' + local);
       it.local = local;
       // SEM_ESTRATEGIA e TRANSITORIO são locais de sistema: o saldo só sai por transferência (endereçamento)
-      if (!g.inventario && (local === LOCAL_SEM_ESTRATEGIA || local === LOCAL_TRANSITORIO) && (g.tipo === 'Saída' || g.tipo === 'Descarte' || g.tipo === 'Empréstimo'))
+      if (!g.inventario && (local === LOCAL_SEM_ESTRATEGIA || local === LOCAL_TRANSITORIO || local === LOCAL_RECEBIMENTO) && (g.tipo === 'Saída' || g.tipo === 'Descarte' || g.tipo === 'Empréstimo'))
         err('O saldo de ' + nome + ' em ' + local + ' é de um local de sistema: transfira para um endereço antes de dar saída (WMS → Transferência → Endereçar pendentes).');
       if (c === 'T02') it.localDestino = local; // identificação de lote: fica no mesmo endereço
       // bloqueio do endereço (WMS → Endereços); o inventário corrige o saldo mesmo com bloqueio
@@ -1844,9 +1847,14 @@ function validarChecklists_(g, c, ctx, err) {
  *          itens: [{ codigo, quantidade, valorUnitario, lote, validade, local, localDestino, atualizarPadrao }] }
  * O responsável é sempre o usuário logado.
  */
-function movimentar_(d, eu, token, interno) {
-  const ctx = contexto_({ ignorar: interno ? d._ignorarTarefas : null });
+function movimentar_(d, eu, token, interno, opc) {
+  const ctx = contexto_({ ignorar: (opc || {}).ignorar });
   const c = resolverMov_(d, ctx);
+  // tarefas de estoque: a entrega de EPI vira tarefa (assina na confirmação); a entrada vai para o RECEBIMENTO e gera a armazenagem
+  const tarEpi = !interno && (c === 'S02' || c === 'S03') && tarefasEpiLig_(ctx.cfg);
+  const tarEnt = !interno && TAR_ENTRADAS.indexOf(c) >= 0 && tarefasEntLig_(ctx.cfg);
+  delete d._assinaNaTarefa; // só o servidor liga (a pessoa assina na confirmação da tarefa)
+  if (tarEpi) { d.assinatura = ''; d.declaracao = ''; d._assinaNaTarefa = true; }
   if (c === 'S01' && !interno && tarefasReqLig_(ctx.cfg)) erro_('As tarefas de estoque estão ligadas: a requisição é criada na tela Requisição e a baixa sai pela confirmação da tarefa (WMS → Tarefas).');
   if (c === 'S01' && !interno && sim_(config_()['Requisição exige aprovação'])) erro_('A requisição exige aprovação: crie uma solicitação na tela Requisição.');
   const erros = validarGrupos_([d], eu, ctx);
@@ -1856,8 +1864,17 @@ function movimentar_(d, eu, token, interno) {
   if (az && az.erros.length) erro_(az.erros.join(' | '));
   const avisos = (az ? az.avisos : []).concat(avisosLote_(ctx, d.confirmarArmz));
   if (avisos.length && !d.confirmarArmz) return { ok: false, avisosArmz: avisos, erro: 'Avisos de armazenagem: confirme para lançar.' };
+  if (tarEpi) return tarefasDaEntregaEpi_(d, c, eu, ctx);
+  let destinos = null;
+  if (tarEnt) {
+    garantirLocaisArmz_(eu, true);
+    // o endereço escolhido (ou sugerido pela estratégia) vira o destino da tarefa; o saldo entra no RECEBIMENTO
+    destinos = d.itens.map(function (it) { const x = it.local; it.local = LOCAL_RECEBIMENTO; return x; });
+  }
   const ids = gravarGrupos_([d], eu, ctx);
-  return { ok: true, ids: ids, documento: ids.documentos[0], checklists: ids.checklists || [], semMedida: az ? az.semMedida : [] };
+  let nTar = 0;
+  if (tarEnt) nTar = tarefasDaEntrada_(d, c, ids.documentos[0], destinos, eu, ctx);
+  return { ok: true, ids: ids, documento: ids.documentos[0], checklists: ids.checklists || [], semMedida: az ? az.semMedida : [], tarefas: nTar, tipoTarefa: tarEnt ? 'armazenagem' : '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1986,6 +2003,8 @@ function estornar_(d, eu) {
   const alvos = movs.filter(function (m) { return doc ? String(m['Documento']).toUpperCase() === doc : m['ID'] === d.id; })
     .filter(function (m) { return m['Status'] !== 'Estornado'; });
   if (!alvos.length) erro_('Lançamento não encontrado ou já estornado.');
+  const tAbDoc = tarefasAbertas_().filter(function (t) { return alvos.some(function (m) { return String(m['Documento']).toUpperCase() === String(t['Requisição']).toUpperCase(); }); });
+  if (tAbDoc.length) erro_('O documento tem tarefa de estoque aberta (' + tAbDoc.map(function (t) { return t['Nº']; }).join(', ') + '). Confirme ou cancele em WMS → Tarefas antes de estornar.');
   if (alvos.some(function (m) { return codMov_(m) === 'X01'; })) erro_('Um estorno não pode ser estornado. Lance de novo o movimento correto.');
   if (alvos.some(function (m) { return codMov_(m) === 'H01'; }) && eu.permissoes.indexOf('historico') < 0) erro_('Só o administrador estorna entregas históricas.');
   const fimF = fimFechado_();
@@ -2183,7 +2202,35 @@ function atenderSolicitacao_(d, eu) {
 // ---------------------------------------------------------------------------
 const TAREFA_ABERTA = ['Aguardando aprovação', 'Aberta', 'Em execução'];
 const MOTIVOS_DIF = ['Pedido menor', 'Falta no endereço'];
+const MOTIVOS_DIF_ARM = ['Armazenar o resto depois', 'Falta no recebimento'];
+const TAR_ENTRADAS = ['E01', 'E02', 'E05'];
 function tarefasReqLig_(cfg) { return String((cfg || config_())['Armazenagem: tarefas na requisição (S01)'] || 'Não') === 'Sim'; }
+function tarefasEpiLig_(cfg) { return String((cfg || config_())['Armazenagem: tarefas na entrega de EPI (S02/S03)'] || 'Não') === 'Sim'; }
+function tarefasEntLig_(cfg) { return String((cfg || config_())['Armazenagem: tarefas na entrada (E01/E02/E05)'] || 'Não') === 'Sim'; }
+function dadosTarefa_(t) { try { return JSON.parse(t['Dados'] || '{}') || {}; } catch (e) { return {}; } }
+/** entrega de EPI (S02/S03) já validada: uma tarefa por item/endereço/lote, com o documento EP/EV reservado; sem gravar a saída */
+function tarefasDaEntregaEpi_(d, c, eu, ctx) {
+  const doc = proximosDocs_(ctx.movs).novo(MOV[c][3]);
+  const plano = d.itens.map(function (it) {
+    const m = ctx.mats[it.codigo];
+    return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], local: it.local, lote: ctx.loteOn ? (it.lote || '') : '', val: ctx.loteOn ? dataTxt_(it.validade) : '',
+      ent: ctx.loteOn ? dataTxt_(it.entradaLote) : '', q: arred_(num_(it.quantidade)), ca: it.ca || '' };
+  });
+  criarTarefas_(plano, { requisicao: doc, movimento: c, pessoa: d.pessoa, destino: d.destino, observacao: d.observacao, status: 'Aberta',
+    dados: { motivo: d.motivo || '', empresa: d.empresa || '', docOrigem: d.docOrigem || '', observacao: d.observacao || '' } }, eu);
+  return { ok: true, ids: [], documento: doc, tarefas: plano.length, tipoTarefa: 'epi' };
+}
+/** entrada gravada no RECEBIMENTO: uma tarefa de armazenagem por item para o endereço escolhido/sugerido */
+function tarefasDaEntrada_(d, c, doc, destinos, eu, ctx) {
+  const plano = d.itens.map(function (it, k) {
+    const m = ctx.mats[it.codigo];
+    return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], local: LOCAL_RECEBIMENTO, destino: String(destinos[k] || '').trim().toUpperCase(),
+      lote: it.lote || '', val: dataTxt_(it.validade), ent: ctx.loteOn ? (dataTxt_(it.entradaLote) || dataTxt_(d.data)) : '', q: arred_(num_(it.quantidade)), ca: it.ca || '' };
+  });
+  criarTarefas_(plano, { requisicao: doc, movimento: 'T01', pessoa: '', destino: '', observacao: '', status: 'Aberta',
+    dados: { entrada: c, nf: d.nf || '', fornecedor: d.fornecedor || '' } }, eu);
+  return plano.length;
+}
 function tarefasAbertas_() { return ler_(ABA.TAREFAS).filter(function (t) { return TAREFA_ABERTA.indexOf(t['Status']) >= 0; }); }
 function tarefasDe_(rq) { return ler_(ABA.TAREFAS).filter(function (t) { return String(t['Requisição']).toUpperCase() === String(rq || '').toUpperCase(); }); }
 function loteTarefa_(t) {
@@ -2246,11 +2293,13 @@ function planejarTarefas_(itens, ctx) {
   return out;
 }
 function criarTarefas_(plano, cab, eu) {
+  garantirColunas_(ABA.TAREFAS);
   let n = 0;
   ler_(ABA.TAREFAS).forEach(function (t) { const k = parseInt(String(t['Nº'] || '').split('-')[1], 10); if (k > n) n = k; });
   const agora = new Date();
   anexar_(ABA.TAREFAS, plano.map(function (p) {
-    return { 'Nº': 'TA-' + String(++n).padStart(6, '0'), 'Criada em': agora, 'Criada por': eu.nome, 'Requisição': cab.requisicao, 'Movimento': 'S01',
+    return { 'Nº': 'TA-' + String(++n).padStart(6, '0'), 'Criada em': agora, 'Criada por': eu.nome, 'Requisição': cab.requisicao, 'Movimento': cab.movimento || 'S01',
+      'CA': p.ca || '', 'Local destino': p.destino || '', 'Dados': cab.dados ? JSON.stringify(cab.dados) : '',
       'Código': p.codigo, 'Material': p.desc, 'Unidade': p.un, 'Local': p.local, 'Lote': p.lote || '', 'Validade': p.val ? parseData_(p.val) : '',
       'Entrada do lote': p.ent ? parseData_(p.ent) : '', 'Quantidade': p.q, 'Retirar por': cab.pessoa, 'Destino': cab.destino, 'Status': cab.status,
       'Observação': String(cab.observacao || '').slice(0, 500) };
@@ -2318,54 +2367,78 @@ function pegarTarefas_(d, eu) {
   return { ok: true, n: ts.length };
 }
 /**
- * dados: { itens: [{ numero, quantidade, motivo }], observacao, confirmarArmz }
- * Todas da mesma requisição. Quantidade menor que a da tarefa exige o motivo (Pedido menor | Falta no endereço).
- * Grava o S01 (documento = nº da requisição) com o endereço e o lote da tarefa, na data de hoje.
+ * dados: { itens: [{ numero, quantidade, motivo, destino }], observacao, confirmarArmz, assinatura, declaracao, dispositivo }
+ * Todas do mesmo documento. S01/S02/S03: grava a saída (documento = nº da tarefa), com o endereço e o lote da tarefa, na data de hoje;
+ * menos que a tarefa exige motivo (Pedido menor | Falta no endereço). EPI com assinatura ligada: a pessoa assina aqui.
+ * T01 (armazenagem): transfere do RECEBIMENTO para o destino (pode trocar o destino); menos exige motivo
+ * (Armazenar o resto depois = nova tarefa com o resto | Falta no recebimento = o resto fica no RECEBIMENTO).
  */
 function confirmarTarefas_(d, eu) {
   const pedidos = d.itens || [];
   const ts = tarefasPorNum_(pedidos.map(function (i) { return i.numero; }));
-  const rq = String(ts[0]['Requisição']);
+  const rq = String(ts[0]['Requisição']), mov = String(ts[0]['Movimento'] || 'S01'), arm = mov === 'T01';
+  const motivos = arm ? MOTIVOS_DIF_ARM : MOTIVOS_DIF;
   const porNum = {}; pedidos.forEach(function (i) { porNum[String(i.numero).trim().toUpperCase()] = i; });
   const itensMov = [], fim = [];
   ts.forEach(function (t) {
-    if (String(t['Requisição']) !== rq) erro_('Confirme tarefas de uma requisição por vez.');
+    if (String(t['Requisição']) !== rq || String(t['Movimento'] || 'S01') !== mov) erro_('Confirme as tarefas de um documento por vez.');
     if (t['Status'] === 'Aguardando aprovação') erro_('A tarefa ' + t['Nº'] + ' aguarda a aprovação da requisição ' + rq + '.');
     if (['Aberta', 'Em execução'].indexOf(t['Status']) < 0) erro_('A tarefa ' + t['Nº'] + ' está ' + String(t['Status']).toLowerCase() + '.');
     const p = porNum[String(t['Nº']).toUpperCase()], q = num_(t['Quantidade']), qc = p.quantidade === '' || p.quantidade == null ? q : num_(p.quantidade);
     if (!(qc >= 0) || qc > q + 1e-9) erro_('Quantidade da tarefa ' + t['Nº'] + ': de 0 a ' + q + ' ' + t['Unidade'] + '.');
     const mot = qc < q - 1e-9 ? String(p.motivo || '').trim() : '';
-    if (qc < q - 1e-9 && MOTIVOS_DIF.indexOf(mot) < 0) erro_('Tarefa ' + t['Nº'] + ': separou ' + qc + ' de ' + q + ' ' + t['Unidade'] + '. Informe o motivo da diferença (' + MOTIVOS_DIF.join(' ou ') + ').');
+    if (qc < q - 1e-9 && motivos.indexOf(mot) < 0) erro_('Tarefa ' + t['Nº'] + ': ' + (arm ? 'armazenou ' : 'separou ') + qc + ' de ' + q + ' ' + t['Unidade'] + '. Informe o motivo da diferença (' + motivos.join(' ou ') + ').');
+    const dest = arm ? String(p.destino || t['Local destino'] || '').trim().toUpperCase() : '';
+    if (arm && qc > 1e-9 && !dest) erro_('Tarefa ' + t['Nº'] + ': informe o endereço de destino.');
+    if (arm && dest === LOCAL_RECEBIMENTO) erro_('Tarefa ' + t['Nº'] + ': o destino não pode ser o RECEBIMENTO.');
     if (qc > 1e-9) {
       const it = { codigo: t['Código'], quantidade: arred_(qc), local: String(t['Local']).trim().toUpperCase() };
+      if (arm) it.localDestino = dest;
+      if (t['CA']) it.ca = String(t['CA']);
       const lt = loteTarefa_(t);
       if (lt) { it.lote = lt.lote; it.validade = lt.val; it.entradaLote = lt.ent; }
       itensMov.push(it);
     }
-    fim.push({ t: t, qc: arred_(qc), mot: mot });
+    fim.push({ t: t, qc: arred_(qc), mot: mot, dest: dest });
   });
-  let s = null; try { s = solicitacao_(rq); } catch (e) { s = null; }
-  const t0 = ts[0];
+  const t0 = ts[0], dd = dadosTarefa_(t0), epi = mov === 'S02' || mov === 'S03';
+  if (epi && itensMov.length && exigeAssinaturaEPI_() && !d.assinatura)
+    erro_('A entrega de EPI exige a assinatura de ' + t0['Retirar por'] + ' na confirmação.');
+  let s = null; if (mov === 'S01') { try { s = solicitacao_(rq); } catch (e) { s = null; } }
   let r = { ok: true, ids: [] };
+  const opc = { ignorar: ts.map(function (t) { return t['Nº']; }) };
   if (itensMov.length) {
-    r = movimentar_({ mov: 'S01', documento: rq, requisicao: rq, data: fmtData_(new Date()), pessoa: t0['Retirar por'], destino: t0['Destino'],
-      observacao: String(d.observacao || (s && s['Observação']) || '').slice(0, 500), itens: itensMov, confirmarArmz: d.confirmarArmz,
-      _ignorarTarefas: ts.map(function (t) { return t['Nº']; }) }, Object.assign({}, eu, { permissoes: eu.permissoes.concat(['saida']) }), null, true); // quem executa tarefas baixa o S01
-    if (!r.ok) return r; // avisos (lote vencido / fora da ordem): o site confirma e reenvia
+    const g = { mov: mov, documento: arm ? '' : rq, data: fmtData_(new Date()), itens: itensMov, confirmarArmz: d.confirmarArmz,
+      observacao: String(d.observacao || dd.observacao || (s && s['Observação']) || '').slice(0, 500) };
+    if (mov === 'S01') { g.requisicao = rq; g.pessoa = t0['Retirar por']; g.destino = t0['Destino']; }
+    if (epi) {
+      g.pessoa = t0['Retirar por']; g.destino = t0['Destino']; g.motivo = dd.motivo || ''; g.empresa = dd.empresa || ''; g.docOrigem = dd.docOrigem || '';
+      if (d.assinatura) { g.assinatura = d.assinatura; g.declaracao = d.declaracao || ''; g.dispositivo = d.dispositivo || ''; }
+    }
+    if (arm) g.observacao = ('Armazenagem da entrada ' + rq + (g.observacao ? ' | ' + g.observacao : '')).slice(0, 500);
+    // quem executa tarefas lança o movimento da tarefa; a armazenagem passa pela checagem de capacidade/estratégia do destino
+    const euT = Object.assign({}, eu, { permissoes: eu.permissoes.concat([MOV[mov][2]]) });
+    r = movimentar_(g, euT, null, !arm, opc);
+    if (!r.ok) return r; // avisos (lote vencido / fora da ordem / capacidade): o site confirma e reenvia
   }
-  const agora = new Date(), bloquear = {};
+  const agora = new Date(), bloquear = {}, restos = [];
   fim.forEach(function (f) {
+    const destOrig = String(f.t['Local destino'] || '').trim().toUpperCase();
     f.t.gravar({ 'Status': 'Concluída', 'Qtd confirmada': f.qc, 'Confirmada em': agora, 'Confirmada por': eu.nome, 'Motivo da diferença': f.mot,
-      'Documento': f.qc > 0 ? rq : '', 'Responsável': f.t['Responsável'] || eu.nome });
-    if (f.mot === 'Falta no endereço') bloquear[String(f.t['Local']).trim().toUpperCase()] = (bloquear[String(f.t['Local']).trim().toUpperCase()] || []).concat(f.t['Nº']);
+      'Documento': f.qc > 0 ? (arm ? r.documento : rq) : '', 'Responsável': f.t['Responsável'] || eu.nome, 'Local destino': arm ? (f.dest || f.t['Local destino']) : f.t['Local destino'] || '' });
+    const loc = String(f.t['Local']).trim().toUpperCase();
+    if (f.mot === 'Falta no endereço') bloquear[loc] = (bloquear[loc] || []).concat(f.t['Nº']);
+    if (f.mot === 'Armazenar o resto depois') restos.push({ codigo: f.t['Código'], desc: f.t['Material'], un: f.t['Unidade'], local: loc, destino: destOrig,
+      lote: f.t['Lote'] || '', val: dataStr_(f.t['Validade']), ent: dataStr_(f.t['Entrada do lote']), q: arred_(num_(f.t['Quantidade']) - f.qc), ca: f.t['CA'] || '' });
   });
+  if (restos.length) criarTarefas_(restos, { requisicao: rq, movimento: 'T01', pessoa: '', destino: '', observacao: 'Resto da tarefa ' + fim.map(function (f) { return f.t['Nº']; }).join(', '), status: 'Aberta', dados: dd }, eu);
   // falta no endereço: bloqueia a saída do endereço até o inventário conferir (WMS → Endereços libera)
   Object.keys(bloquear).forEach(function (loc) {
     const l = linhaDe_(ABA.LOCAIS, loc); if (!l) return;
     l.gravar({ 'Bloqueio de saída': 'Sim', 'Motivo do bloqueio': ('Falta na tarefa ' + bloquear[loc].join(', ') + ' (' + dataBR_(fmtData_(agora)) + '): conferir no inventário. ' + (sim_(l['Bloqueio de saída']) ? String(l['Motivo do bloqueio'] || '') : '')).trim().slice(0, 300) });
   });
-  fecharReqDasTarefas_(rq);
-  return { ok: true, documento: itensMov.length ? rq : '', ids: r.ids, bloqueados: Object.keys(bloquear) };
+  if (mov === 'S01') fecharReqDasTarefas_(rq);
+  return { ok: true, documento: itensMov.length ? (arm ? r.documento : rq) : '', ids: r.ids, bloqueados: Object.keys(bloquear), restos: restos.length };
 }
 /** dados: { numeros: [], motivo } — libera a reserva; a requisição fecha quando não sobra tarefa aberta */
 function cancelarTarefas_(d, eu) {
@@ -3401,7 +3474,7 @@ function usoFixo_(cod) {
   ler_(ABA.ESTRAT).forEach(function (x) { const c = String(x['Código']).trim().toUpperCase(); if (String(x['Endereço fixo'] || '').trim().toUpperCase() === cod && l.indexOf(c) < 0) l.push(c); });
   return l;
 }
-const LOCAIS_SISTEMA = [LOCAL_PADRAO, LOCAL_HIGIENIZACAO, 'SEM_ESTRATEGIA', 'TRANSITORIO'];
+const LOCAIS_SISTEMA = [LOCAL_PADRAO, LOCAL_HIGIENIZACAO, 'SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO'];
 
 /**
  * Exclui endereços de vez (o código continua só no histórico das movimentações e dos fechamentos).
@@ -3628,12 +3701,13 @@ function gerarEnderecos_(d, eu) {
 const CONTROLES_SAIDA = ['FIFO', 'FEFO', 'LIFO'];
 const ARMZ_MODOS = ['Desligado', 'Avisar', 'Bloquear'];
 // destino da entrada quando o material não tem estratégia ativa / quando nenhuma linha acha espaço (locais especiais, criados sozinhos)
-const LOCAL_SEM_ESTRATEGIA = 'SEM_ESTRATEGIA', LOCAL_TRANSITORIO = 'TRANSITORIO';
+const LOCAL_SEM_ESTRATEGIA = 'SEM_ESTRATEGIA', LOCAL_TRANSITORIO = 'TRANSITORIO', LOCAL_RECEBIMENTO = 'RECEBIMENTO';
 const ARMZ_DESEMPATE = ['Mais cheia', 'Mais vazia', 'Ordem do endereço'];
 // o que já pode ser ligado (as próximas etapas acrescentam aqui)
 const ARMZ_PRONTO = { 'Armazenagem: checagem de capacidade': true, 'Armazenagem: material fora do tipo de depósito ou da área': true, 'Armazenagem: estratégia de entrada': true,
   'Armazenagem: saldo por lote e validade': true, 'Armazenagem: saída de lote vencido': true, 'Armazenagem: lote obrigatório na entrada': true,
-  'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': true, 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)': true, 'Armazenagem: tarefas na requisição (S01)': true };
+  'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': true, 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)': true, 'Armazenagem: tarefas na requisição (S01)': true,
+  'Armazenagem: tarefas na entrega de EPI (S02/S03)': true, 'Armazenagem: tarefas na entrada (E01/E02/E05)': true };
 const LOTE_VENCIDO_MODOS = ['Bloquear', 'Avisar', 'Liberar'];
 
 /** número de medida: '' (vazio) ou > 0 até o máximo */
@@ -3702,8 +3776,9 @@ function armzMaterial_(a, validade, nome) {
 }
 
 /** Cria (se faltar) os locais especiais SEM_ESTRATEGIA e TRANSITORIO, cada um como tipo de depósito sem estrutura. */
-function garantirLocaisArmz_(eu) {
-  [[LOCAL_SEM_ESTRATEGIA, 'Entradas de material sem estratégia de armazenagem cadastrada'], [LOCAL_TRANSITORIO, 'Aguardando endereçamento (sem espaço pela estratégia)']].forEach(function (x) {
+function garantirLocaisArmz_(eu, comRecebimento) {
+  [[LOCAL_SEM_ESTRATEGIA, 'Entradas de material sem estratégia de armazenagem cadastrada'], [LOCAL_TRANSITORIO, 'Aguardando endereçamento (sem espaço pela estratégia)']]
+    .concat(comRecebimento ? [[LOCAL_RECEBIMENTO, 'Recebido, aguardando a tarefa de armazenagem']] : []).forEach(function (x) {
     if (!areaDe_(x[0])) anexar_(ABA.AREAS, [{ 'Área': x[0], 'Descrição': x[1], 'Tipo': 'Armazenagem', 'Ativo': 'Sim', 'Estrutura': '' }]);
     if (!linhaDe_(ABA.LOCAIS, x[0])) anexar_(ABA.LOCAIS, [{ 'Código': x[0], 'Descrição': x[1], 'Área': x[0], 'Ativo': 'Sim', 'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '', 'Tipo': 'Armazenagem' }]);
   });
@@ -3715,7 +3790,7 @@ function linhaEstrategia_(l, pre) {
   if (!dep) erro_(pre + 'informe o tipo de depósito.');
   const x = depositoDe_(dep);
   if (!x) erro_(pre + 'tipo de depósito não cadastrado: ' + dep + '.');
-  if (dep === LOCAL_SEM_ESTRATEGIA || dep === LOCAL_TRANSITORIO) erro_(pre + dep + ' não pode ser usado na estratégia.');
+  if (dep === LOCAL_SEM_ESTRATEGIA || dep === LOCAL_TRANSITORIO || dep === LOCAL_RECEBIMENTO) erro_(pre + dep + ' não pode ser usado na estratégia.');
   const ar = String(l.areaArm || '').trim().toUpperCase();
   if (ar) {
     const a = areaArmDe_(ar);
@@ -3854,10 +3929,12 @@ function salvarConfigArmazenagem_(d, eu) {
     }
     out[k] = v;
   });
-  if (out['Armazenagem: tarefas na requisição (S01)'] === 'Não' && tarefasReqLig_()) {
-    const ab = tarefasAbertas_().length;
-    if (ab) erro_('Há ' + ab + ' tarefa(s) de estoque abertas. Confirme ou cancele (WMS → Tarefas) antes de desligar as tarefas na requisição.');
-  }
+  [['Armazenagem: tarefas na requisição (S01)', ['S01'], 'na requisição'], ['Armazenagem: tarefas na entrega de EPI (S02/S03)', ['S02', 'S03'], 'na entrega de EPI'],
+    ['Armazenagem: tarefas na entrada (E01/E02/E05)', ['T01'], 'na entrada']].forEach(function (x) {
+    if (out[x[0]] !== 'Não') return;
+    const ab = tarefasAbertas_().filter(function (t) { return x[1].indexOf(String(t['Movimento'] || 'S01')) >= 0; }).length;
+    if (ab) erro_('Há ' + ab + ' tarefa(s) de estoque abertas ' + x[2] + '. Confirme ou cancele (WMS → Tarefas) antes de desligar.');
+  });
   return salvarConfig_({ parametros: out });
 }
 

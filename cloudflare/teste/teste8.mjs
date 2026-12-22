@@ -115,4 +115,54 @@ ok('confirma as duas', await p('confirmarTarefas', { itens: ts.map(t => ({ numer
 d = await dados();
 const sl = d.movimentacoes.filter(m => m['Documento'] === r.numero).map(m => m['Lote'] + ':' + m['Quantidade']).join(' ');
 ok('S01 por lote: ' + sl, v(sl === 'L2:4 L1:1'));
+
+// ===== etapa 2: entrega de EPI por tarefa (assina na confirmação)
+await p('salvarFamilia', { familia: 'EPI MÃOS', prefixo: 'EPM', tipo: 'EPI' });
+await p('salvarPessoa', { nome: 'Carlos', matricula: '10', funcao: 'operador' });
+const LUVA = (await p('salvarMaterial', { descricao: 'LUVA NITRILICA', familia: 'EPI MÃOS', unidade: 'PR' })).codigo;
+await cfg('saldo por lote e validade', 'Não');
+await ent('2026-12-02', 10, C, LUVA);
+const epi = (q, extra) => p('movimentar', Object.assign({ mov: 'S02', data: hoje, pessoa: 'CARLOS', destino: 'Uso individual (EPI)', motivo: 'Troca por desgaste', itens: [{ codigo: LUVA, quantidade: q, local: C }] }, extra || {}));
+ok('liga tarefas na entrega de EPI', await cfg('tarefas na entrega de EPI (S02/S03)', 'Sim'));
+r = await epi(3, { assinatura: 'data:image/png;base64,xx' });
+ok('entrega vira tarefa', v(r.ok && r.tarefas === 1 && /^EP-/.test(r.documento) && !r.ids.length, r));
+const EP = r.documento; ts = await tarefas(EP);
+ok('tarefa S02 com motivo guardado', v(ts.length === 1 && ts[0]['Movimento'] === 'S02' && JSON.parse(ts[0]['Dados']).motivo === 'Troca por desgaste' && ts[0]['Retirar por'] === 'CARLOS', ts));
+d = await dados();
+ok('nada saiu ainda', v(!d.movimentacoes.some(m => m['Documento'] === EP)));
+ok('reserva vale para outra entrega', await epi(8), false, 'disponível');
+ok('confirmar sem assinatura', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'] }] }), false, 'assinatura');
+r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 2, motivo: 'Pedido menor' }], assinatura: 'data:image/png;base64,AAAA', declaracao: 'Recebi', dispositivo: 'teste' });
+ok('confirma com assinatura', r);
+d = await dados();
+const mEP = d.movimentacoes.filter(m => m['Documento'] === EP);
+ok('S02 gravado com aceite e motivo', v(mEP.length === 1 && mEP[0]['Cód. mov.'] === 'S02' && +mEP[0]['Quantidade'] === 2 && /^A/.test(mEP[0]['Aceite']) && mEP[0]['Motivo'] === 'Troca por desgaste', mEP));
+r = await epi(1); ok('nova entrega numera depois (EP)', v(r.ok && r.documento !== EP, r));
+ok('cancela EPI', await p('cancelarTarefas', { numeros: (await tarefas(r.documento)).map(t => t['Nº']), motivo: 'teste' }));
+ok('desliga EPI', await cfg('tarefas na entrega de EPI (S02/S03)', 'Não'));
+
+// ===== etapa 3: entrada no RECEBIMENTO + tarefa de armazenagem (T01)
+ok('liga tarefas na entrada', await cfg('tarefas na entrada (E01/E02/E05)', 'Sim'));
+r = await p('movimentar', { mov: 'E01', data: hoje, nf: '4587', fornecedor: 'FORN', itens: [{ codigo: COD, quantidade: 6, local: C, valorUnitario: 2 }] });
+ok('entrada cria tarefa de armazenagem', v(r.ok && r.tarefas === 1 && r.tipoTarefa === 'armazenagem', r));
+const NF = r.documento; ts = await tarefas(NF);
+d = await dados();
+const mNF = d.movimentacoes.filter(m => m['Documento'] === NF);
+ok('saldo entrou no RECEBIMENTO', v(mNF.length === 1 && mNF[0]['Local'] === 'RECEBIMENTO' && d.locais.some(l => l['Código'] === 'RECEBIMENTO'), mNF));
+ok('tarefa RECEBIMENTO → C', v(ts.length === 1 && ts[0]['Movimento'] === 'T01' && ts[0]['Local'] === 'RECEBIMENTO' && ts[0]['Local destino'] === C && +ts[0]['Quantidade'] === 6, ts));
+ok('saída do RECEBIMENTO bloqueada', await p('movimentar', { mov: 'D01', data: hoje, justificativa: 'x', itens: [{ codigo: COD, quantidade: 1, local: 'RECEBIMENTO' }] }), false, 'local de sistema');
+ok('transferência manual não pega o reservado', await p('movimentar', { mov: 'T01', data: hoje, itens: [{ codigo: COD, quantidade: 1, local: 'RECEBIMENTO', localDestino: A }] }), false, 'reservado');
+ok('estorno da entrada com tarefa aberta', await p('estornar', { documento: NF, justificativa: 'x' }), false, 'tarefa de estoque aberta');
+ok('armazenar a menos sem motivo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 4 }] }), false, 'Armazenar o resto depois');
+r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 4, motivo: 'Armazenar o resto depois', destino: B }] });
+ok('armazena 4 em B (troca de destino) e cria tarefa do resto', v(r.ok && r.restos === 1 && /^TR-/.test(r.documento), r));
+d = await dados();
+const t01 = d.movimentacoes.filter(m => m['Documento'] === r.documento);
+ok('T01 RECEBIMENTO → B', v(t01.length === 1 && t01[0]['Local'] === 'RECEBIMENTO' && t01[0]['Local destino'] === B && +t01[0]['Quantidade'] === 4, t01));
+ts = (await tarefas(NF)).filter(t => t['Status'] === 'Aberta');
+ok('tarefa do resto: 2 para C', v(ts.length === 1 && +ts[0]['Quantidade'] === 2 && ts[0]['Local destino'] === C, ts));
+ok('armazena o resto', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'] }] }));
+ok('estorno da entrada depois de armazenada', await p('estornar', { documento: NF, justificativa: 'x' }), false, 'negativo');
+ok('desliga entrada', await cfg('tarefas na entrada (E01/E02/E05)', 'Não'));
+ok('entrada normal volta a ir para o endereço', v((await p('movimentar', { mov: 'E02', data: hoje, itens: [{ codigo: COD, quantidade: 1, local: C, valorUnitario: 1 }] })).ok));
 console.log(falhas ? falhas + ' falha(s)' : 'Tudo certo');
