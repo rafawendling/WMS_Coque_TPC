@@ -130,7 +130,12 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - Cores (`layCorLoc`/`layResumo`): com saldo × vazio, ocupação (maior entre peso e volume; estante = nível mais cheio), área de armazenamento,
   tipo de posição, bloqueio, material. Detalhe do endereço com Kardex e Transferir (`layTransferir` abre a T01 preenchida).
 - Exportar/Importar (arquivo `layout-<PLANTA>.json`, formato `wms-tpc-layout`) para levar a planta do teste para a produção.
-- Próxima etapa combinada: 3D a partir do mesmo desenho (altura e níveis já gravados).
+- Código com menos partes que a estrutura: o nível é a última parte (`layNivI`; ALM-P01-N1 → estante P01, nível N1).
+- Lista "Peças" do Montar separada em Estruturas (ligáveis) e Referências; estrutura sem endereços (`layNaoLigada`) tem contorno laranja, aviso no painel e no Salvar.
+- **3D** (só no Ver, botões 2D | 3D, escolha no localStorage `layVista`): seção LAYOUT 3D do app.js, canvas sem biblioteca. `lay3Cena` monta caixas e planos
+  das peças (mesmas cores/filtros do 2D: `layCorLoc`, `layApagada`; estante com níveis iguais pela altura; paredes e portas na altura da estrutura mais alta, `lay3Alt`),
+  `lay3Render` projeta com câmera em órbita (`UI.lay.cam`), corta faces de costas e pinta da mais longe para a mais perto; o piso, corredores e áreas de piso vão antes.
+  `lay3Pick` acha a face clicada (posição → mesmo detalhe do 2D). Topo/Frente/Canto/Ajustar em `LAY3_VISTAS`/`lay3Ajustar`. `laySvg()` desvia para `lay3d()` quando a vista é 3D.
 
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).

@@ -701,3 +701,7 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 @media (max-width: 1000px) { .lay-corpo, .lay-corpo.montar { grid-template-columns: 1fr; } .lay-pal, .lay-lado, .lay-folha { max-height: none; } .lay-folha { min-height: 0; } }
 .lay-cor { display: flex; align-items: center; gap: 10px; }
 .lay-cor input[type=color] { width: 56px; height: 34px; padding: 2px; border: 1px solid #cfdaf0; background: var(--white); cursor: pointer; }
+.lay-cv { display: block; width: 100%; touch-action: none; cursor: grab; background: #fff; }
+.lay-cv.arrasto { cursor: grabbing; }
+.lay-cv:focus-visible { outline: 3px solid var(--blue-2728); outline-offset: -3px; }
+.lay-sub { margin: -4px 0 6px; font-size: 11px; }
