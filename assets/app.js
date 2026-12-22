@@ -57,6 +57,23 @@
     : '<span class="' + (r.sinal > 0 ? 'q-mais' : 'q-menos') + '">' + (r.sinal > 0 ? '+' : '−') + qtd(r.q) + '</span> ' + esc(r.un);
   const fmtD = s => { s = dataStr(s); return s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : ''; };
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  // ---- saldo por lote (WMS etapa 4), igual ao Code.gs: it.lotesLoc = { local: [{ lote, val, ent, q }] }
+  const chaveLote = l => [l.lote || '', l.val || '', l.ent || ''].join('|');
+  const ordemLotes = (a, b) => (!!a.val !== !!b.val ? (a.val ? -1 : 1) : String(a.val).localeCompare(String(b.val)) || String(a.ent).localeCompare(String(b.ent)) || String(a.lote).localeCompare(String(b.lote)));
+  function lotesAdd(it, loc, lote, val, ent, q) {
+    const ls = ((it.lotesLoc = it.lotesLoc || {})[loc] = it.lotesLoc[loc] || []), k = chaveLote({ lote, val, ent });
+    let l = ls.find(x => chaveLote(x) === k);
+    if (!l) { l = { lote: lote || '', val: val || '', ent: ent || '', q: 0 }; ls.push(l); }
+    l.q = Math.round((l.q + q) * 1000) / 1000;
+  }
+  function lotesTirar(it, loc, q, f, o) {
+    const ls = ((it.lotesLoc = it.lotesLoc || {})[loc] = it.lotesLoc[loc] || []); f = f || {}; o = o || {};
+    const cand = ls.filter(l => l.q > 1e-9 && (!f.lote || String(l.lote).toUpperCase() === String(f.lote).toUpperCase()) && (!f.val || l.val === f.val) && (!f.ent || l.ent === f.ent) && !(o.pular && o.pular(l))).sort(ordemLotes);
+    const partes = []; let resta = q;
+    cand.forEach(l => { if (resta <= 1e-9) return; const t = Math.round(Math.min(l.q, resta) * 1000) / 1000; l.q = Math.round((l.q - t) * 1000) / 1000; resta = Math.round((resta - t) * 1000) / 1000; partes.push({ lote: l.lote, val: l.val, ent: l.ent, q: t }); });
+    if (resta > 1e-9 && o.forcar) { lotesAdd(it, loc, f.lote || '', f.val || '', f.ent || '', -resta); partes.push({ lote: f.lote || '', val: f.val || '', ent: f.ent || '', q: resta }); resta = 0; }
+    return { partes, falta: resta };
+  }
   const norm = s => String(s == null ? '' : s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const somaDias = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -95,7 +112,7 @@
     E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
     S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'], S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
-    T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
+    T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'], T02: ['Identificação de lote', 'Transferência', 'transferir', 'TR'],
     A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
     H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'], X01: ['Estorno', 'Estorno', 'estornar', 'ES'],
     F01: ['Empréstimo (ferramenta, EPC ou equipamento)', 'Empréstimo', 'emprestar', 'EM'], F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
@@ -371,6 +388,7 @@
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
+      entL: dataStr(m['Entrada do lote']), loteD: String(m['Lote destino'] || '').trim(), valD: dataStr(m['Validade destino']),
       mov: codMovDe(m), doc: String(m['Documento'] || '').trim(), docOrig: String(m['Doc. origem'] || '').trim(), prevista: dataStr(m['Devolução prevista']), pat: String(m['Patrimônio'] || '').trim().toUpperCase(), frente: String(m['Frente'] || '').trim(),
       sinal: SINAL[m['Tipo']] || 0
     }));
@@ -384,7 +402,8 @@
       dataBase = dataStr(b['Data base']) || dataBase;
       if (num(b['Custo médio'])) it.cm = num(b['Custo médio']);
       const q = num(b['Saldo']);
-      if (q) { const l = String(b['Local'] || '').trim().toUpperCase() || '(sem local)'; it.saldo = r3(it.saldo + q); it.locs[l] = r3((it.locs[l] || 0) + q); it.base = r3((it.base || 0) + q); }
+      if (q) { const l = String(b['Local'] || '').trim().toUpperCase() || '(sem local)'; it.saldo = r3(it.saldo + q); it.locs[l] = r3((it.locs[l] || 0) + q); it.base = r3((it.base || 0) + q);
+        lotesAdd(it, l, String(b['Lote'] || '').trim(), dataStr(b['Validade']), dataStr(b['Entrada do lote']) || dataStr(b['Data base']), q); }
       const u = dataStr(b['Última movimentação']); if (u > it.ultMov) it.ultMov = u;
     });
     const ordem = movs.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -396,20 +415,12 @@
         const base = Math.max(it.saldo, 0);
         if (base + m.q > 0) it.cm = (base * it.cm + m.q * m.vu) / (base + m.q);
         if (!it.primeira || m.data < it.primeira) it.primeira = m.data;
-        if (it.val && m.validade) it.lotes.push({ lote: m.lote, validade: m.validade, q: m.q, local: m.loc });
       }
-      if ((m.sinal < 0 || m.tipo === 'Transferência') && it.lotes.length) {
-        // vencimento mais próximo primeiro, dentro do local de origem; a transferência leva os lotes junto
-        let resta = m.q;
-        it.lotes.sort((a, b) => a.validade.localeCompare(b.validade));
-        const levados = [];
-        for (const l of it.lotes) {
-          if (resta <= 0) break;
-          if (l.local !== m.loc) continue;
-          const t = Math.min(l.q, resta); l.q -= t; resta -= t;
-          if (m.tipo === 'Transferência' && t > 0) levados.push({ lote: l.lote, validade: l.validade, q: t, local: m.locDest });
-        }
-        it.lotes = it.lotes.concat(levados);
+      // saldo por lote (igual ao lotes_ do Code.gs): entrada cria o lote; saída tira do lote gravado ou do que vence primeiro / entrou antes
+      if (m.sinal > 0) lotesAdd(it, m.loc, String(m.lote || '').trim(), m.validade, m.entL || m.data, m.q);
+      else if (m.sinal < 0 || m.tipo === 'Transferência') {
+        const partes = lotesTirar(it, m.loc, m.q, m.entL ? { lote: String(m.lote || '').trim(), val: m.validade, ent: m.entL } : null, { forcar: true }).partes;
+        if (m.tipo === 'Transferência') partes.forEach(p => lotesAdd(it, m.locDest, m.mov === 'T02' ? m.loteD : p.lote, m.mov === 'T02' ? m.valD : p.val, p.ent, p.q));
       }
       it.saldo = Math.round((it.saldo + m.sinal * m.q) * 1000) / 1000;
       if (m.tipo === 'Transferência') {
@@ -448,7 +459,9 @@
       else it.sit = 'OK';
       const alvo = it.max > 0 ? it.max : Math.max(it.ponto * 2, it.min * 2);
       it.sugestao = ['Zerado', 'Abaixo do mínimo', 'Repor'].includes(it.sit) ? Math.max(Math.ceil(alvo - Math.max(it.saldo, 0)), 0) : 0;
-      it.lotes = it.lotes.filter(l => l.q > 0.0001);
+      // lotesTodos: todos os lotes com saldo (endereço, lote, validade, entrada); lotes: só os com validade (alertas e etiquetas)
+      it.lotesTodos = [].concat(...Object.keys(it.lotesLoc || {}).map(loc => it.lotesLoc[loc].filter(l => Math.abs(l.q) > 1e-9).map(l => Object.assign({ loc }, l)))).sort((a, b) => a.loc.localeCompare(b.loc) || ordemLotes(a, b));
+      it.lotes = it.val ? it.lotesTodos.filter(l => l.val && l.q > 0.0001).map(l => ({ lote: l.lote, validade: l.val, q: l.q, local: l.loc, ent: l.ent })) : [];
       Object.keys(it.locs).forEach(k => { if (Math.abs(it.locs[k]) < 1e-9) delete it.locs[k]; });
       it.locsTxt = Object.keys(it.locs).sort().map(k => k + ': ' + qtd(it.locs[k])).join(' · ');
       it.lotes.forEach(l => {
@@ -1137,7 +1150,7 @@
     let s = it.base || 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
     const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão ' + (CFG.nuvem ? 'arquivadas' : 'na aba MovArquivo da planilha') + ').</p>' : '';
-    const lotes = abertura + (it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
+    const lotes = abertura + (loteLig() ? htmlLotesMat(it) : it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
       '<div class="kpis" style="margin-top:0">' +
@@ -1152,6 +1165,35 @@
       (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
       '</tbody></table></div>');
     $('#kEtq').onclick = () => abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod);
+    $$('[data-idlote]').forEach(b => b.onclick = () => identificarLote(it, it.lotesTodos[+b.dataset.idlote]));
+  }
+  /** saldo por lote no detalhe do material: endereço, lote, validade, entrada e saldo */
+  function htmlLotesMat(it) {
+    const ls = (it.lotesTodos || []).filter(l => l.q > 1e-9);
+    if (!ls.length) return '';
+    const pd = pode('transferir') && it.val;
+    return '<h3 style="margin:12px 0 6px">Saldo por lote</h3><div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th><th class="sem-ordem num">Saldo</th>' + (pd ? '<th class="sem-ordem"></th>' : '') + '</tr></thead><tbody>' +
+      ls.map(l => '<tr><td>' + esc(l.loc) + '</td><td>' + esc(l.lote || '—') + '</td><td>' + (l.val ? fmtD(l.val) + (l.val < C.hoje ? ' <span class="selo vencido">vencido</span>' : '') : (it.val ? '<span class="nota">sem validade</span>' : '—')) + '</td><td>' + fmtD(l.ent) + '</td>' +
+        '<td class="num">' + qtd(l.q) + ' ' + esc(it.un) + '</td>' + (pd ? '<td><button class="btn peq" type="button" data-idlote="' + it.lotesTodos.indexOf(l) + '">Informar lote/validade</button></td>' : '') + '</tr>').join('') +
+      '</tbody></table></div>';
+  }
+  /** T02: separa parte do saldo de um lote com o lote e a validade certos (mesmo endereço, sem ajuste em R$) */
+  function identificarLote(it, l) {
+    abrirModal('Informar lote / validade · ' + it.cod,
+      '<p class="nota">' + esc(l.loc) + ' · atual: ' + esc(textoLote(l, C.hoje)) + '. Fica no mesmo endereço, com a mesma data de entrada; não gera ajuste de inventário.</p>' +
+      '<div class="form-grade"><div class="campo"><label>Quantidade</label><input type="number" id="tlQ" min="0" step="any" value="' + l.q + '"></div>' +
+      '<div class="campo"><label>Lote</label><input type="text" id="tlLote" value="' + esc(l.lote) + '" style="text-transform:uppercase"></div>' +
+      '<div class="campo"><label>Validade <span class="obr">*</span></label><input type="date" id="tlVal" value="' + esc(l.val) + '"></div></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="tlCanc">Cancelar</button><button class="btn prim" type="button" id="tlOk">Registrar T02</button></div>', 'peq', true);
+    $('#tlCanc').onclick = fecharModal;
+    $('#tlOk').onclick = async e => {
+      const q = num($('#tlQ').value), lote = $('#tlLote').value.trim().toUpperCase(), val = $('#tlVal').value;
+      if (!(q > 0) || q > l.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(l.q) + '.', 'erro'); return; }
+      if (!val) { toast('Informe a validade.', 'erro'); return; }
+      if (lote === l.lote && val === l.val) { toast('Lote e validade iguais aos atuais.', 'erro'); return; }
+      const ok = await gravar('movimentar', { mov: 'T02', data: hojeStr(), justificativa: 'Identificação de lote', itens: [{ codigo: it.cod, quantidade: q, local: l.loc, lote: l.lote, validade: l.val, entradaLote: l.ent, loteNovo: lote, validadeNovo: val }] }, e.target, 'Lote informado (T02).');
+      if (ok) { fecharModal(); }
+    };
   }
 
   // ------------------------------------------------------------------ MOVIMENTAÇÕES
@@ -1184,7 +1226,7 @@
       { t: 'NF / pedido', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
       { t: 'CA', k: r => r.ca, h: r => esc(r.ca) },
       { t: 'Aceite', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite), csv: r => r.aceite },
-      { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
+      { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade), r.entL && r.sinal <= 0 && 'entrou ' + fmtD(r.entL)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
       { t: 'Justificativa / obs.', k: r => r.just, h: r => esc([r.just, r.obs].filter(Boolean).join(' · ')), csv: r => [r.just, r.obs].filter(Boolean).join(' / ') },
       { t: 'Devolução prevista', k: r => r.prevista, h: r => fmtD(r.prevista), csv: r => fmtD(r.prevista) },
       { t: '', h: r => r.ativo ? (pode('estornar') && r.mov !== 'X01' ? '<button class="btn peq perigo" data-estorno="' + esc(r.id) + '" type="button">Estornar</button>' : '') : '<span class="selo inativo">Estornado</span>', cls: 'st' }
@@ -1354,6 +1396,9 @@
       '<div class="campo mat"><label>Material</label><input type="text" id="iMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
       (semLocal ? '<input type="hidden" id="iLoc" value="-"><span id="iLocBox"></span>' :
       '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>') +
+      (loteLig() && (SIN_T[t] < 0 || transf) ? '<div class="campo oculto" id="iLoteWrap"><label>Lote</label><span id="iLoteBox"></span></div>' : '') +
+      (loteLig() && t === 'Devolução' ? '<div class="campo oculto" id="iDevLoteWrap"><label>Lote devolvido</label><input type="text" id="iLoteD" style="text-transform:uppercase"></div>' +
+        '<div class="campo oculto" id="iDevValWrap"><label>Validade</label><input type="date" id="iValD"></div>' : '') +
       (t === 'Entrada' || t === 'Saída' ? '<div class="campo oculto" id="iCaWrap"><label>CA (EPI)</label><span id="iCaBox"></span></div>' : '') +
       (c === 'E01' || c === 'E02' ? '<div class="campo oculto" id="iFdsWrap"><label>FDS · fornecedor / fabricante</label><span id="iFdsBox"></span></div>' : '') +
       (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
@@ -1453,6 +1498,24 @@
       $('#iInfo').textContent = (transf && $('#iInfo').dataset.sug ? 'Destino pela estratégia: ' + $('#iInfo').dataset.sug + ' · ' : '') + (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
         (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+      atualizaLote(m, loc);
+    };
+    /** saldo por lote: na saída e na transferência, escolhe o lote quando o endereço tem mais de um */
+    const atualizaLote = (m, loc) => {
+      if ($('#iDevLoteWrap')) {
+        const d = m.val ? ultimaEntregaLote(m.cod, $('#lPessoa') ? $('#lPessoa').value : '') : null;
+        $('#iDevLoteWrap').classList.toggle('oculto', !m.val); $('#iDevValWrap').classList.toggle('oculto', !m.val);
+        UI.devLote = d ? Object.assign({ cod: m.cod }, d) : null;
+        $('#iLoteD').value = d ? d.lote : ''; $('#iValD').value = d ? d.val : '';
+      }
+      if (!$('#iLoteWrap')) return;
+      const ls = loc ? dispLotes(m.cod, loc) : [];
+      $('#iLoteWrap').classList.toggle('oculto', ls.length < 2);
+      if (ls.length < 2) { $('#iLoteBox').innerHTML = ''; return; }
+      const hoje = UI.lanc.data || C.hoje, pular = UI.lanc.tipo === 'Saída' && modoVenc() !== 'Liberar';
+      const pad = ls.find(l => !(pular && l.val && l.val < hoje)) || ls[0];
+      $('#iLoteBox').innerHTML = '<select id="iLote">' + ls.map(l => '<option value="' + esc(chaveLote(l)) + '"' + (l === pad ? ' selected' : '') + '>' + esc(textoLote(l, hoje)) + '</option>').join('') + '</select>' +
+        '<span class="nota">Se faltar, completa com o próximo lote (vence primeiro)</span>';
     };
     iMat.oninput = atualizaLocal;
     if ($('#iTudo')) $('#iTudo').onclick = () => {
@@ -1510,6 +1573,57 @@
     return Math.round(q * 1000) / 1000;
   }
 
+  // ---- saldo por lote no lançamento (WMS etapa 4)
+  const loteLig = () => C.cfg['Armazenagem: saldo por lote e validade'] === 'Sim';
+  const modoVenc = () => C.cfg['Armazenagem: saída de lote vencido'] || 'Bloquear';
+  const fmtCurto = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(2, 4) : '';
+  const textoLote = (l, hoje) => (l.lote || 's/ lote') + (l.val ? ' · val ' + fmtCurto(l.val) + (hoje && l.val < hoje ? ' VENCIDO' : '') : '') + (l.ent ? ' · entrou ' + fmtCurto(l.ent) : '') + ' · saldo ' + qtd(l.q);
+  /** lotes do material no endereço, descontando o que já está na lista do lançamento */
+  function dispLotes(cod, loc) {
+    const m = C.mapa[cod]; if (!m) return [];
+    const ls = ((m.lotesLoc || {})[loc] || []).map(l => Object.assign({}, l));
+    const transf = UI.lanc.tipo === 'Transferência', sin = SIN_T[UI.lanc.tipo];
+    UI.lanc.itens.forEach(i => {
+      if (i.codigo !== cod || !i.entradaLote) return;
+      const k = chaveLote({ lote: i.lote, val: i.validade, ent: i.entradaLote });
+      let l = ls.find(x => chaveLote(x) === k);
+      const d = i.local === loc ? (transf ? -1 : sin) : (transf && i.localDestino === loc ? 1 : 0);
+      if (!d) return;
+      if (!l) { l = { lote: i.lote || '', val: i.validade || '', ent: i.entradaLote, q: 0 }; ls.push(l); }
+      l.q = Math.round((l.q + d * i.quantidade) * 1000) / 1000;
+    });
+    return ls.filter(l => l.q > 1e-9).sort(ordemLotes);
+  }
+  /** divide as linhas pelos lotes: primeiro o escolhido, depois a ordem padrão (vence primeiro, entrada mais antiga) */
+  function dividirPorLote(m, loc, itens, t) {
+    const ls = dispLotes(m.cod, loc), hoje = UI.lanc.data || C.hoje, modo = modoVenc(), saida = t === 'Saída';
+    if (!ls.length) return itens;
+    const venc = l => l.val && l.val < hoje;
+    const selK = $('#iLote') ? $('#iLote').value : '', sel = ls.find(l => chaveLote(l) === selK);
+    if (sel && saida && venc(sel) && modo === 'Bloquear') { toast('Lote ' + (sel.lote || 's/ lote') + ' vencido em ' + fmtD(sel.val) + ': saída bloqueada. Lance o descarte (D01).', 'erro'); return null; }
+    const ordem = (sel ? [sel] : []).concat(ls.filter(l => l !== sel && !(saida && modo !== 'Liberar' && venc(l))));
+    const out = [];
+    for (const it of itens) {
+      let resta = it.quantidade;
+      for (const l of ordem) {
+        if (resta <= 1e-9) break;
+        const q = Math.round(Math.min(l.q, resta) * 1000) / 1000; if (q <= 0) continue;
+        l.q = Math.round((l.q - q) * 1000) / 1000; resta = Math.round((resta - q) * 1000) / 1000;
+        out.push(Object.assign({}, it, { quantidade: q, lote: l.lote, validade: l.val, entradaLote: l.ent }));
+      }
+      if (resta > 1e-9) { toast('Saldo não vencido insuficiente de ' + m.cod + ' em ' + loc + ': faltam ' + qtd(resta) + ' ' + m.un + (modo === 'Bloquear' ? '. O restante está vencido e não pode sair (descarte, D01).' : '. Para usar o lote vencido, escolha-o na lista.'), 'erro'); return null; }
+    }
+    if (out.length > itens.length) toast(m.cod + ' dividido por lote: ' + out.map(x => (x.lote || 's/ lote') + ' (' + qtd(x.quantidade) + ')').join(', ') + '.', 'ok');
+    return out;
+  }
+  /** lote da última entrega do material à pessoa (a devolução volta para ele) */
+  function ultimaEntregaLote(cod, pessoa) {
+    const p = String(pessoa || '').trim().toUpperCase(), ev = /^EV:/.test(p) ? p.slice(3) : '';
+    const m = C.movs.filter(x => x.ativo && x.tipo === 'Saída' && x.cod === cod && (ev ? x.doc.toUpperCase() === ev : String(x.pessoa || '').trim().toUpperCase() === p))
+      .sort((a, b) => String(b.id).localeCompare(String(a.id)))[0];
+    return m && (m.entL || m.lote || m.validade) ? { lote: String(m.lote || '').trim(), val: m.validade || '', ent: m.entL || '' } : null;
+  }
+
   function guardaLanc() {
     const L = UI.lanc, v = id => { const x = $('#' + id); return x ? x.value : undefined; };
     if (v('lData') !== undefined && v('lData') !== L.data) { L.data = v('lData'); L.dataEm = hojeStr(); } L.pessoa = v('lPessoa'); L.dest = v('lDest'); L.empresa = v('lEmpresa');
@@ -1545,6 +1659,11 @@
       it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
     }
+    if ($('#iDevLoteWrap') && m.val) {
+      it.lote = $('#iLoteD').value.trim().toUpperCase(); it.validade = $('#iValD').value;
+      const d = UI.devLote;
+      if (d && d.cod === m.cod && d.lote === it.lote && d.val === it.validade) it.entradaLote = d.ent; // mesmo lote da entrega: volta com a data de entrada original
+    }
     if (t === 'Transferência') {
       it.localDestino = $('#iDest').value;
       if (!it.localDestino) { toast('Escolha o local de destino.', 'erro'); return; }
@@ -1557,11 +1676,14 @@
     }
     // estratégia de entrada: se o endereço sugerido foi mantido, divide a quantidade pelos endereços do plano
     const destIt = t === 'Transferência' ? it.localDestino : it.local;
+    let novos = [it];
     if (estrLigada() && UI.lancSug && UI.lancSug.cod === m.cod && destIt === UI.lancSug.local && (['E01', 'E02', 'E03', 'E05'].includes(L.mov) || t === 'Transferência')) {
       const plano = planoEstrategia(m, q, { excluir: t === 'Transferência' ? it.local : '', pend: pendenteLanc(L) });
-      plano.forEach(x => L.itens.push(Object.assign({}, it, t === 'Transferência' ? { localDestino: x.local } : { local: x.local }, { quantidade: x.q })));
+      novos = plano.map(x => Object.assign({}, it, t === 'Transferência' ? { localDestino: x.local } : { local: x.local }, { quantidade: x.q }));
       if (plano.length > 1) toast(m.cod + ' dividido pela estratégia: ' + textoPlano(plano) + '.', 'ok');
-    } else L.itens.push(it);
+    }
+    if (loteLig() && (SIN_T[t] < 0 || t === 'Transferência')) { novos = dividirPorLote(m, loc, novos, t); if (!novos) return; }
+    novos.forEach(x => L.itens.push(x));
     UI.lancSug = null;
     limparLinhaItem(true);
     renderItensLanc();
@@ -1574,6 +1696,8 @@
     if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
     if ($('#iCaWrap')) { $('#iCaWrap').classList.add('oculto'); $('#iCaBox').innerHTML = ''; }
     if ($('#iFdsWrap')) { $('#iFdsWrap').classList.add('oculto'); $('#iFdsBox').innerHTML = ''; }
+    if ($('#iLoteWrap')) { $('#iLoteWrap').classList.add('oculto'); $('#iLoteBox').innerHTML = ''; }
+    if ($('#iDevLoteWrap')) { $('#iDevLoteWrap').classList.add('oculto'); $('#iDevValWrap').classList.add('oculto'); $('#iLoteD').value = ''; $('#iValD').value = ''; UI.devLote = null; }
     if (!depoisDeAdicionar && $('#iDest')) { $('#iDest').value = ''; $('#iDest').dispatchEvent(new Event('change', { bubbles: true })); }
     if (!depoisDeAdicionar && $('#iPadrao')) $('#iPadrao').checked = false;
     $('#iMat').focus();
@@ -1581,6 +1705,7 @@
 
   function renderItensLanc() {
     const L = UI.lanc, ent = L.tipo === 'Entrada', transf = L.tipo === 'Transferência';
+    const comLote = !ent && L.itens.some(i => i.lote || i.validade || i.entradaLote);
     const box = $('#tItens');
     if (!L.itens.length) { box.innerHTML = '<div class="vazio">Nenhum item adicionado. Você pode lançar vários materiais de uma vez.</div>'; return; }
     let total = 0;
@@ -1591,6 +1716,7 @@
     const az = ['E01', 'E02', 'E03', 'E05', 'T01', 'F02'].includes(L.mov) && armzLigado() ? { occ: ocupacao(), add: {} } : null;
     box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">' + (transf ? 'Origem → destino' : 'Local') + '</th><th class="sem-ordem num">Quantidade</th>' +
       (ent ? '<th class="sem-ordem num">Valor unit.</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th>' : '') +
+      (comLote ? '<th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th>' : '') +
       '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th>' + (az ? '<th class="sem-ordem">Armazenagem no destino</th>' : '') + '<th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       L.itens.map((i, k) => {
         const m = C.mapa[i.codigo];
@@ -1602,6 +1728,7 @@
         return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + (i.ca ? ' <span class="selo maximo">CA ' + esc(i.ca) + '</span>' : '') + '</td><td>' + esc(transf ? i.local + ' → ' + i.localDestino : (i.local || '—')) + (i.atualizarPadrao ? ' <span class="nota">(vira padrão)</span>' : '') + '</td>' +
           '<td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + (transf && Math.abs(sim[ko]) < 1e-9 ? ' <span class="selo maximo">total</span>' : '') + '</td>' +
           (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
+          (comLote ? '<td>' + esc(i.lote || (i.entradaLote ? 's/ lote' : '')) + '</td><td>' + (i.validade ? fmtD(i.validade) + (i.validade < (L.data || C.hoje) ? ' <span class="selo zerado">vencido</span>' : '') : '') + '</td><td>' + fmtD(i.entradaLote) + '</td>' : '') +
           '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
           (az ? '<td>' + celulaArmzLanc(az, m, transf ? i.localDestino : i.local, i.quantidade) + '</td>' : '') +
           '<td class="num">' + brl(vu * i.quantidade) + '</td><td><button class="btn peq perigo" type="button" data-rm="' + k + '">Remover</button></td></tr>';
@@ -1738,18 +1865,36 @@
       const linhas = s.itens.filter(i => i.aprovada > 0);
       abrirModal('Atender solicitação ' + s.num, '<p>Entregar para <strong>' + esc(s.pessoa) + '</strong> · ' + esc(s.dest) + '. A saída é gravada como <strong>S01 · ' + esc(s.num) + '</strong>.</p>' +
         '<div class="campo" style="max-width:200px"><label>Data</label><input type="date" id="atData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
-        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Aprovado</th><th class="sem-ordem">Sai do local</th><th class="sem-ordem num">Entregar</th></tr></thead><tbody>' +
+        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Aprovado</th><th class="sem-ordem">Sai do local</th>' + (loteLig() ? '<th class="sem-ordem">Lote</th>' : '') + '<th class="sem-ordem num">Entregar</th></tr></thead><tbody>' +
         linhas.map((i, k) => {
           const m = C.mapa[i.codigo];
           const com = m ? Object.keys(m.locs).filter(x => m.locs[x] > 1e-9) : [];
           const pref = m && m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
           return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.aprovada) + ' ' + esc(i.un) + '</td><td>' + (m && com.length ? selLocal('atL' + k, pref, { saldoDe: m }) : '<span class="selo zerado">sem saldo</span>') + '</td>' +
+            (loteLig() ? '<td id="atLtBox' + k + '"></td>' : '') +
             '<td class="num"><input type="number" data-atq="' + k + '" min="0" max="' + i.aprovada + '" step="any" value="' + (com.length ? Math.min(i.aprovada, m.saldo) : 0) + '" style="width:90px"></td></tr>';
         }).join('') + '</tbody></table></div><p class="nota">Pode entregar menos que o aprovado (fica registrado como atendimento parcial).</p>' +
         '<div class="rodape-form"><button class="btn" type="button" id="atCanc">Cancelar</button><button class="btn prim" type="button" id="atOk">Registrar entrega</button></div>');
       $('#atCanc').onclick = fecharModal;
+      // saldo por lote: escolhe o lote em cada item (padrão: o que vence primeiro, sem os vencidos)
+      const lotesAt = k => { const m = C.mapa[linhas[k].codigo], loc = $('#atL' + k) ? $('#atL' + k).value : ''; return m && loc ? ((m.lotesLoc || {})[loc] || []).filter(l => l.q > 1e-9).sort(ordemLotes) : []; };
+      const montaLoteAt = k => {
+        const box = $('#atLtBox' + k); if (!box) return;
+        const ls = lotesAt(k), hoje = $('#atData').value || C.hoje;
+        box.innerHTML = ls.length > 1 ? '<select id="atLt' + k + '"><option value="">Automático (vence primeiro)</option>' + ls.map((l, j) => '<option value="' + j + '">' + esc(textoLote(l, hoje)) + '</option>').join('') + '</select>' : '<span class="nota">' + (ls[0] ? esc(textoLote(ls[0], hoje)) : '—') + '</span>';
+      };
+      linhas.forEach((i, k) => { montaLoteAt(k); if ($('#atL' + k)) $('#atL' + k).addEventListener('change', () => montaLoteAt(k)); });
       $('#atOk').onclick = async e => {
-        const itens = linhas.map((i, k) => ({ codigo: i.codigo, quantidade: num(($('[data-atq="' + k + '"]') || {}).value), local: $('#atL' + k) ? $('#atL' + k).value : '' })).filter(i => i.quantidade > 0);
+        let itens = linhas.map((i, k) => ({ codigo: i.codigo, quantidade: num(($('[data-atq="' + k + '"]') || {}).value), local: $('#atL' + k) ? $('#atL' + k).value : '', _k: k })).filter(i => i.quantidade > 0);
+        let bloq = false;
+        itens = [].concat(...itens.map(i => {
+          const sel = $('#atLt' + i._k) && $('#atLt' + i._k).value !== '' ? lotesAt(i._k)[+$('#atLt' + i._k).value] : null; delete i._k;
+          if (!sel) return [i];
+          if (sel.val && sel.val < ($('#atData').value || C.hoje) && modoVenc() === 'Bloquear') { bloq = true; return []; }
+          const q1 = Math.min(sel.q, i.quantidade), um = Object.assign({}, i, { quantidade: q1, lote: sel.lote, validade: sel.val, entradaLote: sel.ent });
+          return i.quantidade - q1 > 1e-9 ? [um, Object.assign({}, i, { quantidade: Math.round((i.quantidade - q1) * 1000) / 1000 })] : [um];
+        }));
+        if (bloq) { toast('Lote vencido escolhido: saída bloqueada (WMS → Estratégia).', 'erro'); return; }
         if (!itens.length) { toast('Informe a quantidade entregue.', 'erro'); return; }
         if (itens.some(i => !i.local)) { toast('Escolha o local de onde sai cada item.', 'erro'); return; }
         const r = await gravar('atenderSolicitacao', { numero: s.num, data: $('#atData').value, itens }, e.target, r => 'Solicitação ' + s.num + ' atendida' + (r.parcial ? ' (parcial)' : '') + '. Saída S01 gravada.');
@@ -3631,40 +3776,51 @@
     if ($('#tInv')) ligarTabela($('#tInv'), hist);
   }
 
+  /** linha do inventário por lote: chave igual à do Code.gs (chaveInv_) */
+  function chaveInv(cod, loc, lote, val, ent) { const l = [String(lote || '').trim().toUpperCase(), val || '', ent || '']; return String(cod) + '|' + String(loc || '').toUpperCase() + (l.join('') ? '|' + l.join('|') : ''); }
+  function loteInv(x) { const lote = String(x['Lote'] || '').trim(), val = dataStr(x['Validade']), ent = dataStr(x['Entrada do lote']); return { lote, val, ent, k: chaveInv(x['Código'], x['Local'], lote, val, ent) }; }
+  function txtLoteInv(x) { const l = loteInv(x); return l.lote || l.val || l.ent ? '<br><span class="nota">lote ' + esc(l.lote || 's/ lote') + (l.val ? ' · val ' + fmtD(l.val) : '') + (l.ent ? ' · entrou ' + fmtD(l.ent) : '') + '</span>' : ''; }
   // contagem cega: não mostra saldo do sistema nem diferença
   function renderContagem(el, inv) {
     const K = UI.invCont;
     const etapa = inv.status === 'Em contagem' ? 1 : 2;
     const linhas = itensDoInv(inv.id).filter(x => etapa === 1 || precisaRecontar(x))
-      .map(x => ({ cod: String(x['Código']), desc: x['Material'], loc: String(x['Local']).toUpperCase(), k: x['Código'] + '|' + String(x['Local']).toUpperCase() }))
-      .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, k: x.cod + '|' + x.loc, extra: true })))
+      .map(x => Object.assign({ cod: String(x['Código']), desc: x['Material'], loc: String(x['Local']).toUpperCase() }, loteInv(x)))
+      .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, lote: x.lote || '', val: x.val || '', ent: '', k: chaveInv(x.cod, x.loc, x.lote, x.val, ''), extra: true })))
       .sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.cod.localeCompare(b.cod));
     const feitos = linhas.filter(r => K.cont[r.k] !== undefined && K.cont[r.k] !== '').length;
+    const porLote = loteLig() || linhas.some(r => r.lote || r.val || r.ent);
     el.innerHTML = '<h2 class="secao">' + esc(inv.id) + ' · ' + (etapa === 1 ? '1ª contagem' : '2ª contagem') + '</h2>' +
       '<p class="nota">' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + '. Contagem cega: conte o que está fisicamente em cada endereço e digite a quantidade. Item não encontrado = 0.' +
       (etapa === 2 ? ' Reconte estes itens com atenção.' : '') + '</p>' +
       '<div class="linha-acoes"><span class="nota">' + feitos + ' de ' + linhas.length + ' digitados · ordenado por endereço</span><span><button class="btn" type="button" id="kVoltar">Voltar</button> <button class="btn prim" type="button" id="kGravar">Registrar ' + etapa + 'ª contagem</button></span></div>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th></tr></thead><tbody>' +
-      linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td><td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th>' + (porLote ? '<th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th>' : '') + '<th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th></tr></thead><tbody>' +
+      linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td>' +
+        (porLote ? '<td>' + esc(r.lote || (r.val || r.ent ? 's/ lote' : '')) + '</td><td>' + fmtD(r.val) + '</td><td>' + fmtD(r.ent) + '</td>' : '') + '<td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
         '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + esc(K.cont[r.k] == null ? '' : K.cont[r.k]) + '"></td></tr>').join('') +
       '</tbody></table></div>' +
       (etapa === 1 ? '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista?</summary>' + dlMateriais() +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
-        '<div class="campo"><label>Endereço onde foi encontrado</label>' + selLocal('xLoc', '', { soAtivos: true }) + '</div><button class="btn" type="button" id="xAdd">Incluir na contagem</button></div></details>' : '');
+        '<div class="campo"><label>Endereço onde foi encontrado</label>' + selLocal('xLoc', '', { soAtivos: true }) + '</div>' +
+        (loteLig() ? '<div class="campo"><label>Lote</label><input type="text" id="xLote" style="text-transform:uppercase"></div><div class="campo"><label>Validade</label><input type="date" id="xVal"></div>' : '') +
+        '<button class="btn" type="button" id="xAdd">Incluir na contagem</button></div>' +
+        (loteLig() ? '<p class="nota">Material que controla validade: informe o lote e a validade do que achou (um lote que não está na lista entra com saldo 0 no sistema).</p>' : '') + '</details>' : '');
     $$('[data-cont]', el).forEach(i => i.oninput = () => { K.cont[i.dataset.cont] = i.value; });
     $$('[data-just]', el).forEach(i => i.oninput = () => { K.just[i.dataset.just] = i.value; });
     $('#kVoltar').onclick = () => { UI.invCont = null; renderInventario(); };
     if ($('#xAdd')) $('#xAdd').onclick = () => {
       const m = matDoTexto($('#xMat').value), loc = $('#xLoc').value;
       if (!m || !loc) { toast('Escolha o material e o endereço.', 'erro'); return; }
-      if (linhas.some(r => r.k === m.cod + '|' + loc)) { toast('Este item já está na lista.', 'erro'); return; }
-      K.extras.push({ cod: m.cod, loc }); renderInventario();
+      const porL = loteLig() && m.val, lote = porL ? $('#xLote').value.trim().toUpperCase() : '', val = porL ? $('#xVal').value : '';
+      if (porL && !val) { toast('Informe a validade (material controla validade).', 'erro'); return; }
+      if (porL ? linhas.some(r => r.cod === m.cod && r.loc === loc && (r.lote || '') === lote && (r.val || '') === val) : linhas.some(r => r.k === m.cod + '|' + loc)) { toast('Este item já está na lista.', 'erro'); return; }
+      K.extras.push({ cod: m.cod, loc, lote, val }); renderInventario();
     };
     $('#kGravar').onclick = async e => {
       const falta = linhas.filter(r => K.cont[r.k] === undefined || K.cont[r.k] === '');
       if (falta.length) { toast('Faltam ' + falta.length + ' itens sem contagem. Digite 0 para o que não foi encontrado.', 'erro'); return; }
-      const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
-      const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]) }));
+      const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, lote: r.lote, validade: r.val, entradaLote: r.ent, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
+      const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, lote: r.lote, validade: r.val, contado: num(K.cont[r.k]) }));
       if (!confirmar('Registrar a ' + etapa + 'ª contagem de ' + linhas.length + ' itens? Depois de registrada, a contagem não pode ser alterada.')) return;
       const r = await gravar('contarInventario', { id: inv.id, itens: lista, extras }, e.target, etapa + 'ª contagem registrada.');
       if (r) { UI.invCont = null; renderInventario(); }
@@ -3679,12 +3835,12 @@
       '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br><strong>' + dif.length + ' diferença(s)</strong> confirmadas na 2ª contagem, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
       'Informe o motivo de cada uma e envie para a aprovação do administrador.</p>' +
       '<div class="tab-wrap" style="max-height:380px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo <span class="obr">*</span></th></tr></thead><tbody>' +
-      dif.map((x, i) => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+      dif.map((x, i) => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + txtLoteInv(x) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
         '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td>' +
         '<td><input type="text" style="min-width:220px;width:100%" data-mot="' + i + '" value="' + esc(x['Justificativa'] || '') + '" placeholder="Ex.: perda, consumo sem registro, erro de lançamento"></td></tr>').join('') +
       '</tbody></table></div><div class="rodape-form"><button class="btn prim" type="button" id="ajEnviar">Enviar para aprovação</button></div>', 'largo');
     $('#ajEnviar').onclick = async e => {
-      const itens = dif.map((x, i) => ({ codigo: x['Código'], local: x['Local'], justificativa: $('[data-mot="' + i + '"]').value.trim() }));
+      const itens = dif.map((x, i) => { const l = loteInv(x); return { codigo: x['Código'], local: x['Local'], lote: l.lote, validade: l.val, entradaLote: l.ent, justificativa: $('[data-mot="' + i + '"]').value.trim() }; });
       const falta = itens.filter(x => !x.justificativa);
       if (falta.length) { toast('Informe o motivo de todas as diferenças (' + falta.length + ' sem motivo).', 'erro'); return; }
       if (await gravar('justificarInventario', { id: inv.id, itens }, e.target, r => r.status === 'Concluído' ? 'Ajustes lançados (abaixo do limite de aprovação). Inventário concluído.' : 'Enviado para a aprovação do administrador.')) { fecharModal(); renderInventario(); }
@@ -3699,7 +3855,7 @@
       '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br>' + qtd(itens.length) + ' itens contados, <strong>' + dif.length + ' com diferença</strong>, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
       'Aprovando, o sistema lança A01 (sobra) e A02 (falta) com o documento IV e libera os itens.</p>' +
       '<div class="tab-wrap" style="max-height:360px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo</th></tr></thead><tbody>' +
-      dif.map(x => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+      dif.map(x => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + txtLoteInv(x) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
         '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td><td>' + esc(x['Justificativa']) + '</td></tr>').join('') +
       '</tbody></table></div><div class="campo" style="margin-top:12px"><label>Observação / motivo (obrigatório para rejeitar)</label><input type="text" id="apMot"></div>' +
       '<div class="rodape-form"><button class="btn" type="button" id="apRej">Rejeitar (não ajusta)</button><button class="btn prim" type="button" id="apOk">Aprovar e lançar ajustes</button></div>');
@@ -5101,18 +5257,28 @@
     ['Armazenagem: checagem de capacidade', 'Desligado', 'Confere peso, volume e medidas (A×L×P) do endereço na entrada e na transferência'],
     ['Armazenagem: material fora do tipo de depósito ou da área', 'Desligado', 'Confere se o endereço está na estratégia do material (tipo de depósito, área e tipo de posição fixos)'],
     ['Armazenagem: saldo por lote e validade', 'Não', 'Saldo por material, endereço, lote, validade e data de entrada'],
+    ['Armazenagem: saída de lote vencido', 'Bloquear', 'Requisição (S01) e entrega de EPI (S02/S03) de lote com validade vencida'],
+    ['Armazenagem: lote obrigatório na entrada', 'Não', 'Material que controla validade exige o número do lote na entrada'],
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
     ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material']
   ];
-  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área', 'Armazenagem: estratégia de entrada'];
+  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área', 'Armazenagem: estratégia de entrada',
+    'Armazenagem: saldo por lote e validade', 'Armazenagem: saída de lote vencido', 'Armazenagem: lote obrigatório na entrada'];
+  const ARMZ_OPCOES = { 'Armazenagem: saída de lote vencido': ['Bloquear', 'Avisar', 'Liberar'] };
+  const ARMZ_NOTAS = {
+    'Armazenagem: estratégia de entrada': 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.',
+    'Armazenagem: saldo por lote e validade': 'Sim: na saída e na transferência escolhe-se o lote (sugere o que vence primeiro; sem validade, o que entrou antes) e a quantidade é dividida entre lotes. Inventário conta por lote.',
+    'Armazenagem: saída de lote vencido': 'Bloquear: não sai (só descarte e transferência). Avisar: mostra e deixa lançar (fica na observação). Liberar: sem conferência. Vale com o saldo por lote ligado.',
+    'Armazenagem: lote obrigatório na entrada': 'Vale com o saldo por lote ligado. Não: só a validade é obrigatória.'
+  };
   function htmlAdmArmz() {
     const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
     const nSem = C.mats.filter(m => m.ativo && !(C.estrat[m.cod] || []).some(l => !l.ignorar)).length;
     return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
       ARMZ_CHAVES.map((c, i) => { const n = c[0].replace('Armazenagem: ', ''), v = C.cfg[c[0]] || c[1];
         return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td>' +
-          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + (c[1] === 'Não' ? ['Não', 'Sim'] : ['Desligado', 'Avisar', 'Bloquear']).map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
-          '</td><td class="nota">' + (!ARMZ_PRONTO_CLI.includes(c[0]) ? 'chega numa próxima etapa' : c[1] === 'Não' ? 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.' : 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.') + '</td></tr>'; }).join('') +
+          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + (ARMZ_OPCOES[c[0]] || (c[1] === 'Não' ? ['Não', 'Sim'] : ['Desligado', 'Avisar', 'Bloquear'])).map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
+          '</td><td class="nota">' + (!ARMZ_PRONTO_CLI.includes(c[0]) ? 'chega numa próxima etapa' : ARMZ_NOTAS[c[0]] ? ARMZ_NOTAS[c[0]] : 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.') + '</td></tr>'; }).join('') +
       '</tbody></table><p class="nota">Valem nas entradas, no destino da transferência e na devolução de empréstimo. Inventário e estorno ficam fora. Locais especiais e endereços sem tipo de posição não entram na conta da capacidade; item sem peso ou medidas só gera aviso depois de lançar.</p></div>' +
       '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
       '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +

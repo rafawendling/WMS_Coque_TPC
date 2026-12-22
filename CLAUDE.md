@@ -38,7 +38,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -53,7 +53,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   em sequência: área e tipo de posição (com "fixo"), nº máx. de endereços, quantidade máxima, limite ao juntar (%), sempre posição vazia,
   ignorar. Sem linha ativa → SEM_ESTRATEGIA; nenhuma linha com espaço → TRANSITORIO (os dois locais especiais são criados por `garantirLocaisArmz_`).
 - Medidas gravadas sempre em m, kg e m³; a tela converte de cm, mm e g. Funções no Code.gs: seção "Armazenagem"; no app.js: seção ARMAZENAGEM.
-- Chaves `Armazenagem: …` em `CONFIG_PADRAO`. Só ligam as que estão em `ARMZ_PRONTO` (próximas etapas: capacidade, área permitida, saldo por lote, saída FIFO/FEFO/LIFO, estratégia de entrada).
+- Chaves `Armazenagem: …` em `CONFIG_PADRAO`. Só ligam as que estão em `ARMZ_PRONTO` (próxima etapa: sugestão de saída FIFO/FEFO/LIFO).
   Tudo isso está só no ambiente de testes (ramo `armazenagem-etapa1`) até o ok final do Rafael.
 - Etapa 2 (pronta): `armzChecar_` roda depois de `validarGrupos_` em `movimentar_` (só lançamentos das telas, não os internos) e em
   `importarLancamentos_`, para E01–E05, T01 (destino) e F02. Bloquear = erro; Avisar = devolve `avisosArmz` e o site reenvia com
@@ -63,6 +63,14 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   entradas E01/E02/E03/E05 e no destino da transferência e divide a quantidade quando não cabe (mantido o sugerido ao adicionar).
   Em cada linha: local padrão → endereço com o item (limite %) → vazio; passada estrita e depois só com as regras fixas; desempate
   da config. `enderecarPendentes` transfere o saldo de SEM_ESTRATEGIA/TRANSITORIO (botão na Transferência). O servidor só confere (etapa 2).
+- Etapa 4 (pronta): saldo por lote e validade (chave `Armazenagem: saldo por lote e validade`). Saldo = material + endereço + lote + validade +
+  data de entrada (`lotes_` no Code.gs; `lotesAdd`/`lotesTirar` no app.js, mesma regra). Colunas novas em `Movimentacoes`: `Entrada do lote`,
+  `Lote destino`, `Validade destino`; lote também em `InventarioItens`, `FechamentoSaldo` e `SaldoAbertura`. Linhas antigas sem lote saem por
+  "vence primeiro, depois a entrada mais antiga" (não precisa migrar). `loteDoItem_` (em `validarGrupos_`) tira do lote escolhido ou pela ordem
+  padrão e divide o item em uma linha por lote; devolução (E03/E04) volta ao lote da última entrega, F02 ao lote do F01. **T02** (identificação
+  de lote) troca lote/validade no mesmo endereço sem ajuste em R$ (botão "Informar lote/validade" no detalhe do material). Lote vencido na saída
+  (S01/S02/S03): `Armazenagem: saída de lote vencido` = Bloquear/Avisar/Liberar (aviso volta em `avisosArmz`). `Armazenagem: lote obrigatório
+  na entrada` = Sim/Não. Estorno confere o saldo do lote. Inventário conta por lote (chave `chaveInv_`), com lote achado fora da lista. Teste: `teste4.mjs`.
 - Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
 - Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,
@@ -81,7 +89,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs` (Node 22+).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.
