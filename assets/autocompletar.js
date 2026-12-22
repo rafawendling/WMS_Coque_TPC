@@ -12,7 +12,7 @@
 
   const css = document.createElement('style');
   css.textContent =
-    '.ac-lista{position:fixed;z-index:9000;background:#fff;border:1px solid #b9c3d6;border-radius:4px;box-shadow:0 6px 18px rgba(0,30,80,.18);' +
+    '.ac-lista{position:absolute;z-index:9000;background:#fff;border:1px solid #b9c3d6;border-radius:4px;box-shadow:0 6px 18px rgba(0,30,80,.18);' +
     'max-height:300px;overflow:auto;padding:3px 0;font-size:14px}' +
     '.ac-item{padding:6px 10px;cursor:pointer;line-height:1.25}' +
     '.ac-item small{display:block;color:#6b7280;font-size:12px}' +
@@ -32,19 +32,31 @@
     aberta.caixa.remove();
     aberta = null;
   }
+  // A lista fica presa ao documento (position:absolute), e não à janela: no celular, com o teclado aberto,
+  // a janela visível (visualViewport) se desloca da página e uma lista "fixed" aparecia longe do campo.
   function posicionar() {
     if (!aberta) return;
     const r = aberta.el.getBoundingClientRect();
-    const c = aberta.caixa;
-    const larg = Math.max(r.width, 260);
-    c.style.width = Math.min(larg, window.innerWidth - 16) + 'px';
-    c.style.left = Math.max(8, Math.min(r.left, window.innerWidth - larg - 8)) + 'px';
-    const abaixo = window.innerHeight - r.bottom, acima = r.top;
-    if (abaixo < 200 && acima > abaixo) { c.style.top = ''; c.style.bottom = (window.innerHeight - r.top + 2) + 'px'; c.style.maxHeight = Math.min(300, acima - 12) + 'px'; }
-    else { c.style.bottom = ''; c.style.top = (r.bottom + 2) + 'px'; c.style.maxHeight = Math.min(300, abaixo - 12) + 'px'; }
+    const c = aberta.caixa, vv = window.visualViewport;
+    const visTopo = vv ? vv.offsetTop : 0, visBase = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const visLarg = vv ? vv.width : window.innerWidth, visEsq = vv ? vv.offsetLeft : 0;
+    const larg = Math.min(Math.max(r.width, 260), visLarg - 16);
+    c.style.width = larg + 'px';
+    c.style.left = (window.scrollX + Math.max(visEsq + 8, Math.min(r.left, visEsq + visLarg - larg - 8))) + 'px';
+    const abaixo = visBase - r.bottom, acima = r.top - visTopo;
+    c.style.bottom = '';
+    if (abaixo < 200 && acima > abaixo) {
+      const alt = Math.min(300, acima - 12);
+      c.style.maxHeight = alt + 'px';
+      c.style.top = (window.scrollY + r.top - 2 - Math.min(alt, c.scrollHeight || alt)) + 'px';
+    } else {
+      c.style.maxHeight = Math.max(120, Math.min(300, abaixo - 12)) + 'px';
+      c.style.top = (window.scrollY + r.bottom + 2) + 'px';
+    }
   }
   window.addEventListener('resize', posicionar);
   window.addEventListener('scroll', e => { if (aberta && !aberta.caixa.contains(e.target)) posicionar(); }, true);
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', posicionar); window.visualViewport.addEventListener('scroll', posicionar); }
 
   /** opções de um campo: [{ valor, texto, detalhe, grupo }] */
   function opcoes(el) {
