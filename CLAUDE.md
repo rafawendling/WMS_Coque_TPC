@@ -122,7 +122,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 ## Layout do estoque (ramo `layout`, só no teste)
 - WMS → **Layout** (aba `wmsLayout`, `renderLayout`, seção LAYOUT do app.js). Ver: acesso ao Estoque. Montar/salvar/excluir: permissão `armazenagem`.
 - Tabela `Layouts` (uma linha por planta = local físico): medidas da sala e `Peças` em JSON (`id, tipo, x, y, w, p, rot, nome`, `h` em estante/porta-palete,
-  `dep` + `chave` nas peças ligadas). Tipos: estante, portapalete, piso, corredor, parede, porta. `Versão` contra edição simultânea.
+  `dep` + `chave` nas peças ligadas). Tipos: estante, portapalete, piso, corredor, parede, porta (as três de referência aceitam `cor` #rrggbb). `Versão` contra edição simultânea.
   Ações `salvarLayout` / `excluirLayout` no Code.gs (seção Layout). Só desenho: não mexe em endereços nem saldos.
 - Ligação pelos endereços: a parte chamada **Nível** na estrutura do tipo de depósito é a altura (01 embaixo); as partes antes dela formam a `chave`
   da estante (AL1 + A → AL1-A-01…06; `layGrupos`, `layEstrutura`). Tipo de depósito sem Nível vira área de piso (uma casa por endereço).

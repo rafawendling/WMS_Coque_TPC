@@ -6085,6 +6085,9 @@
   const LAY_CORES = [['saldo', 'Com saldo × vazio'], ['ocup', 'Ocupação (peso/volume)'], ['aArm', 'Área de armazenamento'], ['tipoPos', 'Tipo de posição'], ['bloq', 'Bloqueio'], ['mat', 'Material (onde está)']];
   const LAY_PAL = ['#0047bb', '#71cc98', '#69b3e7', '#e0a030', '#8e6cc9', '#d0607a', '#3a9d9b', '#9a7b4f', '#3a5dae', '#b5c934'];
   const LAY_VAZIO = '#e4e8ef', LAY_HACH = 'url(#layHach)';
+  const LAY_COR_PAD = { corredor: '#f7f9fc', parede: '#3b3b3b', porta: '#0047bb' }; // peças de referência: cor que o usuário pode trocar
+  const layCorRef = pc => pc.cor || LAY_COR_PAD[pc.tipo];
+  const corClara = h => { const m = /^#([0-9a-f]{6})$/i.exec(h || ''); if (!m) return true; const v = parseInt(m[1], 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150; };
   const m3 = v => Math.round(v * 1000) / 1000;
   const fmtM = v => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m';
 
@@ -6295,9 +6298,9 @@
     const apag = !mont && layApagada(pc, V);
     const lw = 1 / (12 / fs) ; // 1 px
     let s = '';
-    if (pc.tipo === 'parede') s = '<rect width="' + w + '" height="' + p + '" fill="#3b3b3b"/>';
-    else if (pc.tipo === 'porta') s = '<rect y="' + (p - w) + '" width="' + w + '" height="' + w + '" fill="transparent"/><rect width="' + w + '" height="' + p + '" fill="#fff" stroke="#0047bb" stroke-width="' + 2 * lw + '"/><path d="M0 ' + p + 'V' + (p - w) + 'A' + w + ' ' + w + ' 0 0 1 ' + w + ' ' + p + '" fill="none" stroke="#0047bb" stroke-width="' + lw + '" stroke-dasharray="' + 4 * lw + ' ' + 3 * lw + '"/>';
-    else if (pc.tipo === 'corredor') s = '<rect width="' + w + '" height="' + p + '" fill="#f7f9fc" stroke="#9aa5b8" stroke-width="' + lw + '" stroke-dasharray="' + 6 * lw + ' ' + 4 * lw + '"/>' + layRot(pc.nome || 'corredor', w, p, fs, '#626261');
+    if (pc.tipo === 'parede') s = '<rect width="' + w + '" height="' + p + '" fill="' + layCorRef(pc) + '"/>';
+    else if (pc.tipo === 'porta') s = '<rect y="' + (p - w) + '" width="' + w + '" height="' + w + '" fill="transparent"/><rect width="' + w + '" height="' + p + '" fill="#fff" stroke="' + layCorRef(pc) + '" stroke-width="' + 2 * lw + '"/><path d="M0 ' + p + 'V' + (p - w) + 'A' + w + ' ' + w + ' 0 0 1 ' + w + ' ' + p + '" fill="none" stroke="' + layCorRef(pc) + '" stroke-width="' + lw + '" stroke-dasharray="' + 4 * lw + ' ' + 3 * lw + '"/>';
+    else if (pc.tipo === 'corredor') s = '<rect width="' + w + '" height="' + p + '" fill="' + layCorRef(pc) + '" stroke="#9aa5b8" stroke-width="' + lw + '" stroke-dasharray="' + 6 * lw + ' ' + 4 * lw + '"/>' + layRot(pc.nome || 'corredor', w, p, fs, corClara(layCorRef(pc)) ? '#626261' : '#fff');
     else if (pc.tipo === 'piso') {
       const E = layEstrutura(pc), n = E ? E.locs.length : 0;
       s = '<rect width="' + w + '" height="' + p + '" fill="#fbfcfe" stroke="#626261" stroke-width="' + lw + '" stroke-dasharray="' + 5 * lw + ' ' + 3 * lw + '"/>';
@@ -6510,6 +6513,7 @@
       '<div class="lay-2">' + campo('lpW', 'Largura (m)', pc.w, 'number', ' step="0.05" min="0.05"') + campo('lpP', 'Profundidade (m)', pc.p, 'number', ' step="0.05" min="0.05"') + '</div>' +
       '<div class="lay-2">' + campo('lpX', 'Posição X (m)', pc.x, 'number', ' step="0.05"') + campo('lpY', 'Posição Y (m)', pc.y, 'number', ' step="0.05"') + '</div>' +
       '<div class="lay-2">' + campo('lpRot', 'Giro (°)', pc.rot || 0, 'number', ' step="15"') + (T.h ? campo('lpH', 'Altura (m)', pc.h || T.h, 'number', ' step="0.1" min="0.1"') : '') + '</div>' + lig +
+      (T.liga ? '' : '<div class="campo"><label for="lpCor">Cor</label><span class="lay-cor"><input type="color" id="lpCor" value="' + esc(layCorRef(pc)) + '">' + (pc.cor ? '<button type="button" class="lnk" id="lpCorPad">voltar à cor padrão</button>' : '<span class="nota">cor padrão</span>') + '</span></div>') +
       '<div class="lay-bts"><button type="button" class="btn peq" id="lpGira">Girar 90°</button><button type="button" class="btn peq" id="lpDup">Duplicar</button><button type="button" class="btn peq perigo" id="lpExc">Tirar do desenho</button></div>';
     const at = (id, fn, todo) => { const x = $('#' + id); if (x) x.onchange = e => { layHist(); fn(e.target.value); R.sujo = true; if (todo) { layPaleta(); layDesenhar(); } else laySvg(); }; };
     at('lpNome', v => { pc.nome = v.trim().toUpperCase().slice(0, 30); });
@@ -6518,6 +6522,8 @@
     at('lpRot', v => { pc.rot = ((Math.round(num(v)) % 360) + 360) % 360; }); at('lpH', v => { pc.h = Math.max(0.1, m3(num(v)) || pc.h); });
     at('lpDep', v => { pc.dep = v; pc.chave = ''; if (v && layINiv(v) <= 0) { pc.chave = ''; if (!pc.nome) pc.nome = v; } }, 1);
     at('lpCh', v => { pc.chave = v; if (v && (!pc.nome || /^[A-Z0-9_]+-/.test(pc.nome))) pc.nome = layNomeGrupo(pc.dep, v); }, 1);
+    if ($('#lpCor')) $('#lpCor').onchange = e => { layHist(); pc.cor = e.target.value.toLowerCase(); if (pc.cor === LAY_COR_PAD[pc.tipo]) delete pc.cor; R.sujo = true; laySvg(); layLado(); };
+    if ($('#lpCorPad')) $('#lpCorPad').onclick = () => { layHist(); delete pc.cor; R.sujo = true; laySvg(); layLado(); };
     $('#lpGira').onclick = () => layGirar(pc);
     $('#lpDup').onclick = () => layDuplicar(pc);
     $('#lpExc').onclick = () => layTirar(pc);
@@ -6582,7 +6588,7 @@
     const V = UI.lay, R = V.rasc, b = e.target;
     b.disabled = true;
     const r = await enviar('salvarLayout', { planta: R.planta, descricao: R.desc, largura: R.larg, comprimento: R.comp, versao: R.versao, novo: !!R.novo,
-      pecas: R.pecas.map(p => { const o = { id: p.id, tipo: p.tipo, x: p.x, y: p.y, w: p.w, p: p.p, rot: p.rot || 0, nome: p.nome || '' }; if (p.h) o.h = p.h; if (p.dep) { o.dep = p.dep; o.chave = p.chave || ''; } return o; }) });
+      pecas: R.pecas.map(p => { const o = { id: p.id, tipo: p.tipo, x: p.x, y: p.y, w: p.w, p: p.p, rot: p.rot || 0, nome: p.nome || '' }; if (p.h) o.h = p.h; if (p.cor) o.cor = p.cor; if (p.dep) { o.dep = p.dep; o.chave = p.chave || ''; } return o; }) });
     b.disabled = false;
     if (!r.ok) { toast(r.erro, 'erro'); return; }
     toast('Planta ' + R.planta + ' salva.');

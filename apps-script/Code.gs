@@ -3267,6 +3267,7 @@ function salvarLayout_(d, eu) {
     const o = { id: id, tipo: tipo, x: n(p.x, 'posição X', -5, larg + 5), y: n(p.y, 'posição Y', -5, comp + 5), w: n(p.w, 'largura', 0.05, 500), p: n(p.p, 'profundidade', 0.05, 500),
       rot: n(p.rot || 0, 'giro', -360, 360), nome: String(p.nome || '').trim().toUpperCase().slice(0, 30) };
     if (tipo === 'estante' || tipo === 'portapalete') o.h = n(p.h || 2, 'altura', 0.1, 30);
+    if (LAYOUT_LIGAVEIS.indexOf(tipo) < 0 && /^#[0-9a-fA-F]{6}$/.test(String(p.cor || ''))) o.cor = String(p.cor).toLowerCase(); // cor escolhida nas peças de referência
     if (LAYOUT_LIGAVEIS.indexOf(tipo) >= 0 && p.dep) {
       o.dep = String(p.dep).trim().toUpperCase();
       if (!deps[o.dep]) erro_(rot + 'tipo de depósito ' + o.dep + ' não existe.');

@@ -40,8 +40,11 @@ ok('sala sem medida', await p('salvarLayout', Object.assign({ versao: 1, pecas: 
 ok('atualiza (versão 2)', await p('salvarLayout', Object.assign({ versao: 1, pecas: [est('a', 'A', 1)] }, base)));
 ok('outra planta não repete estante', await p('salvarLayout', { planta: 'SALA2', descricao: 'Sala 2', largura: 5, comprimento: 5, novo: true, versao: 0, pecas: [est('z', 'A', 1)] }), false, 'planta ALMOX');
 ok('outra planta com a estante livre', await p('salvarLayout', { planta: 'SALA2', descricao: 'Sala 2', largura: 5, comprimento: 5, novo: true, versao: 0, pecas: [est('z', 'B', 1)] }));
+ok('cores das peças de referência', await p('salvarLayout', Object.assign({ versao: 2, pecas: [Object.assign(est('a', 'A', 1), { cor: '#00ff00' }), { id: 'pa', tipo: 'parede', x: 0, y: 0, w: 12, p: 0.15, cor: '#AA0000' }, { id: 'co', tipo: 'corredor', x: 0, y: 3, w: 6, p: 1.2, cor: 'vermelho' }] }, base)));
+{ const ps = JSON.parse((await p('dados', {})).layouts.find(x => x['Planta'] === 'ALMOX')['Peças']);
+  ok('cor gravada só na válida e só em referência', { ok: ps.find(x => x.id === 'pa').cor === '#aa0000' && !ps.find(x => x.id === 'co').cor && !ps.find(x => x.id === 'a').cor }); }
 d = await p('dados', {});
-ok('duas plantas', { ok: d.layouts.length === 2 && Number(d.layouts.find(x => x['Planta'] === 'ALMOX')['Versão']) === 2 });
+ok('duas plantas', { ok: d.layouts.length === 2 && Number(d.layouts.find(x => x['Planta'] === 'ALMOX')['Versão']) === 3 });
 ok('endereços intactos', { ok: d.locais.filter(l => l['Área'] === 'AL1').length === 12 });
 
 // permissão: perfil Consulta vê, mas não salva nem exclui
@@ -49,7 +52,7 @@ await p('salvarUsuario', { usuario: 'leitor', nome: 'Leitor', perfil: 'Consulta'
 const T2 = (await post('login', { usuario: 'leitor', senha: 'segredo2' })).token;
 const d2 = await post('dados', {}, T2);
 ok('leitura vê as plantas', { ok: d2.ok && d2.layouts.length === 2 });
-ok('leitura não salva', await post('salvarLayout', Object.assign({ versao: 2, pecas: [] }, base), T2), false);
+ok('leitura não salva', await post('salvarLayout', Object.assign({ versao: 3, pecas: [] }, base), T2), false);
 ok('leitura não exclui', await post('excluirLayout', { planta: 'SALA2' }, T2), false);
 ok('exclui planta', await p('excluirLayout', { planta: 'SALA2' }));
 ok('excluir inexistente', await p('excluirLayout', { planta: 'SALA2' }), false, 'não encontrada');

@@ -699,3 +699,5 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .lay-legenda i { display: inline-block; width: 14px; height: 14px; vertical-align: -3px; margin-right: 5px; border: 1px solid rgba(0,0,0,.15); }
 .lay-vazio { padding: 32px; text-align: center; }
 @media (max-width: 1000px) { .lay-corpo, .lay-corpo.montar { grid-template-columns: 1fr; } .lay-pal, .lay-lado, .lay-folha { max-height: none; } .lay-folha { min-height: 0; } }
+.lay-cor { display: flex; align-items: center; gap: 10px; }
+.lay-cor input[type=color] { width: 56px; height: 34px; padding: 2px; border: 1px solid #cfdaf0; background: var(--white); cursor: pointer; }
