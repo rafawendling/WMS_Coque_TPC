@@ -603,3 +603,46 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .tab-wrap thead th { position: sticky; top: 0; z-index: 3; box-shadow: inset 0 -2px 0 #d7dfee; }
 .modal .tab-wrap { max-height: 60vh; }
 @media print { .tab-wrap { max-height: none !important; overflow: visible !important; } }
+
+/* Painel (BI por assuntos) */
+.bi-filtros { margin-bottom: 6px; }
+.bi-filtros .bi-comp { min-height: 36px; align-self: flex-end; }
+.bi-acoes { margin-left: auto; display: flex; gap: 8px; align-self: flex-end; }
+.bi-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 6px; }
+.bi-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bi-chips .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--wave); color: var(--blue-2728); border: 1px solid #cfdaf0; padding: 2px 4px 2px 10px; font-size: 12px; font-weight: 600; }
+.bi-chips .chip.fora { color: var(--gray-500); background: var(--gray-100); border-color: var(--gray-100); text-decoration: line-through; }
+.bi-chips .chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 0 4px; line-height: 1; }
+.bi-dica { margin-left: auto; }
+.kpi .var { display: block; font-size: 11px; font-weight: 700; margin-top: 4px; color: var(--gray-500); }
+.kpi .var.bom { color: var(--green-ink); }
+.kpi .var.ruim { color: var(--red); }
+.bi-q { min-width: 0; }
+.bi-q-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.bi-q-cab h3 { margin: 0; }
+.bi-q-acoes { display: flex; align-items: center; gap: 6px; }
+.bi-q-acoes select { padding: 4px 6px; font-size: 12px; min-height: 0; }
+.bi-q .barra.clicavel, .bi-q .coluna[data-qi], .bi-leg li, .bi-rosca circle { cursor: pointer; }
+.bi-q .barra.sel .rot { font-weight: 700; color: var(--blue-2728); }
+.bi-q .barra.sel .enche, .bi-q .coluna.sel .enche { background: var(--green-346); }
+.bi-q .barra .enche.neg { background: var(--red); }
+.bi-col { height: 160px; }
+.bi-col + .rot-colunas span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi-tab { max-height: 320px; }
+.bi-rosca { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.bi-rosca svg { transform: rotate(0deg); flex: none; }
+.bi-rosca circle:hover { stroke-width: 8.5; }
+.bi-rosca-t { font-size: 3.4px; font-weight: 700; fill: var(--ink-900); }
+.bi-leg { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.bi-leg li { display: grid; grid-template-columns: 12px 1fr auto 40px; gap: 8px; align-items: center; }
+.bi-leg li .cor { width: 12px; height: 12px; display: block; }
+.bi-leg li .r { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-700); }
+.bi-leg li .nota { text-align: right; }
+.bi-leg li.sel .r { font-weight: 700; color: var(--blue-2728); }
+.bi-matriz td.num { white-space: nowrap; }
+@media (max-width: 600px) { .bi-acoes, .bi-dica { margin-left: 0; } .bi-q-acoes { width: 100%; } }
+.bi-q { overflow: hidden; }
+.bi-col { gap: 6px; }
+.bi-col .coluna { min-width: 0; }
+.bi-col .coluna .v { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 600px) { .bi-col .coluna .v { font-size: 9px; } .bi-col + .rot-colunas span { font-size: 9px; } }

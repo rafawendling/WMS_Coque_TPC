@@ -1184,6 +1184,7 @@ const ACOES = {
   salvarDestinatario: { perm: 'alertas', fn: salvarDestinatario_ },
   removerDestinatario: { perm: 'alertas', fn: removerDestinatario_ },
   salvarConfig: { perm: 'config', fn: salvarConfig_ },
+  salvarVisoesPainel: { perm: 'config', fn: salvarVisoesPainel_ },
   trocarSenha: { perm: '', fn: trocarSenha_, livre: true },
   sair: { perm: '', fn: function (d, eu, token) { CacheService.getScriptCache().remove('sess_' + token); return { ok: true }; }, livre: true, leitura: true }
 };
@@ -2574,6 +2575,33 @@ function removerDestinatario_(d) {
 }
 
 /** dados: { parametros: { 'Nome do parâmetro': valor } } */
+/**
+ * Visões compartilhadas do Painel (BI): lista gravada na Config, na linha "Painel: visões compartilhadas" (JSON).
+ * dados: { visoes: [{ id, nome, ass, preset, de, ate, comparar, f, frot, grp, por }] } — substitui a lista inteira.
+ */
+function salvarVisoesPainel_(d) {
+  const lista = Array.isArray(d.visoes) ? d.visoes : null;
+  if (!lista) erro_('Lista de visões inválida.');
+  if (lista.length > 40) erro_('No máximo 40 visões compartilhadas.');
+  const txtCurto = function (v, n) { return String(v == null ? '' : v).slice(0, n); };
+  const mapa = function (o, n) { const r = {}; if (o && typeof o === 'object') Object.keys(o).slice(0, 20).forEach(function (k) { if (o[k] != null && o[k] !== '') r[txtCurto(k, 30)] = txtCurto(o[k], n); }); return r; };
+  const limpa = lista.map(function (v) {
+    const nome = txtCurto(v && v.nome, 60).trim();
+    if (!nome) erro_('Toda visão precisa de nome.');
+    return { id: txtCurto(v.id, 20), nome: nome, ass: txtCurto(v.ass, 20), preset: txtCurto(v.preset, 10), de: txtCurto(v.de, 10), ate: txtCurto(v.ate, 10),
+      comparar: v.comparar !== false, f: mapa(v.f, 120), frot: mapa(v.frot, 160), grp: mapa(v.grp, 20), por: txtCurto(v.por, 80) };
+  });
+  const txt = JSON.stringify(limpa);
+  if (txt.length > 40000) erro_('Visões grandes demais.');
+  const chave = 'Painel: visões compartilhadas';
+  const sh = SpreadsheetApp.getActive().getSheetByName(ABA.CONFIG);
+  const vals = sh.getDataRange().getValues();
+  const idx = vals.findIndex(function (l, i) { return i > 0 && l[0] === chave; });
+  if (idx > 0) sh.getRange(idx + 1, 2).setValue(txt);
+  else sh.appendRow([chave, txt, 'Visões do Painel compartilhadas com todos (gravadas pela tela do Painel)']);
+  return { ok: true };
+}
+
 function salvarConfig_(d) {
   const p = d.parametros || {};
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.CONFIG);

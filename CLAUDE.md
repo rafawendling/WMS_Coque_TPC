@@ -99,6 +99,18 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   (com aprovação: lista + "Nova solicitação" em `modoDocumento`), `renderFerramentas` ("+ Novo empréstimo" e vista `novo` como documento),
   `renderInventario` ("+ Abrir inventário") e `renderFechamento` (fechar e arquivar em janela).
 
+## Painel (BI por assuntos, ramo `painel`, só no teste)
+- Menu **Painel** com um item por assunto: rota `painel/<assunto>` (`SUBROTA.painel` → `UI.pAss`). Assuntos em `BI_ASSUNTOS`
+  (geral, estoque, consumo, armazenagem, epi, emprestimos, requisicoes, inventario), cada um com a sua função `biGeral`, `biEstoque`…
+  que devolve `{ html, D (dimensões que os filtros entendem), extra (filtros próprios), ligar }`. Seção PAINEL do app.js.
+- Filtros globais em `UI.bi` (período `BI_PRESETS`, padrão 30 dias; medição pela `compDe`/`periodoDe`; comparação `biAnterior`;
+  `f` = filtros por dimensão; `frot` = texto dos chips; `grp` = "Agrupar por" de cada quadro; `tab` = quadro em tabela).
+- `quadro(o)`: gráfico de barras, colunas ou rosca + tabela + CSV; clique numa barra grava `UI.bi.f[dimensão]` (período, se a dimensão
+  tem `periodo`). `biAplica` só aplica os filtros que as dimensões do assunto conhecem (os outros ficam como chip riscado). `kpiC` = KPI com variação.
+- Visões salvas: do usuário em `lerPrefs`/`salvarPrefs` (chave `paineis`, tratada no `cloudflare/src/index.js`); compartilhadas na Config
+  "Painel: visões compartilhadas" (JSON), gravadas pela ação `salvarVisoesPainel` (permissão `config`).
+- O Painel de EPI antigo virou o assunto EPI (`biEPI`); a Ficha de EPI saiu do Painel e foi para Segurança (aba `fichaEpi`, `renderFichaEpi`).
+
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
 - Sem bibliotecas novas. Já existem só duas: `assets/qr.js` (MIT, embutido) e ZXing (baixado na publicação).

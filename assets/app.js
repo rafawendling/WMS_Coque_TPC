@@ -13,7 +13,7 @@
   let DB = null;   // dados brutos da planilha
   let C = null;    // dados calculados
   const UI = {
-    aba: 'inicio', painel: { preset: '30', de: '', ate: '' }, famPainel: '',
+    aba: 'inicio', pAss: 'geral',
     est: { busca: '', fam: '', sit: '', local: '' },
     mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
@@ -666,120 +666,600 @@
     return Object.keys(g).map(k => ({ r: k, v: g[k] })).filter(x => x.v > 0.004).sort((a, b) => b.v - a.v);
   }
 
-  // ------------------------------------------------------------------ PAINEL
-  function modoPainel() {
-    const temEPI = C.mats.some(m => m.epi);
-    return temEPI ? '<div class="sub-abas" style="margin-top:0"><button type="button" data-modo="geral" class="' + (UI.painelModo !== 'epi' ? 'ativa' : '') + '">Visão geral</button>' +
-      '<button type="button" data-modo="epi" class="' + (UI.painelModo === 'epi' ? 'ativa' : '') + '">EPI · durabilidade e consumo por pessoa</button>' +
-      '<button type="button" data-modo="ficha" class="' + (UI.painelModo === 'ficha' ? 'ativa' : '') + '">Ficha de EPI</button></div>' : '';
+  // ------------------------------------------------------------------ PAINEL (BI por assuntos)
+  // Cada assunto é uma rota painel/<assunto> (itens do menu Painel). Filtros globais: período (padrão 30 dias), comparação com o
+  // período anterior, família, centro de custo e tipo de depósito; clique numa barra vira filtro (chip). "Agrupar por" em cada quadro.
+  // Visões salvas: do usuário (lerPrefs/salvarPrefs → paineis) e compartilhadas (Config "Painel: visões compartilhadas",
+  // gravada pela ação salvarVisoesPainel, só com a permissão config).
+  const BI_ASSUNTOS = [
+    ['geral', 'Visão geral', () => true],
+    ['estoque', 'Estoque', () => true],
+    ['consumo', 'Consumo', () => true],
+    ['armazenagem', 'Armazenagem', () => C.locais.some(l => l.ativo)],
+    ['epi', 'EPI', () => C.mats.some(m => m.epi)],
+    ['emprestimos', 'Empréstimos', () => Object.keys(ABA_EMP).some(verMod)],
+    ['requisicoes', 'Requisições', () => VISIVEL.requisicao()],
+    ['inventario', 'Inventário', () => VISIVEL.inventario()]
+  ];
+  const biAssuntos = () => C ? BI_ASSUNTOS.filter(a => a[2]()) : [];
+  const BI_PRESETS = [['30', 'Últimos 30 dias'], ['mes', 'Mês atual'], ['med', 'Medição atual'], ['medAnt', 'Medição anterior'], ['mesAnt', 'Mês anterior'],
+    ['90', 'Últimos 90 dias'], ['ano', 'Ano atual'], ['tudo', 'Tudo'], ['pers', 'Personalizado']];
+  const BI_SELECTS = ['fam', 'cc', 'dep'];
+  function biEstado() { return UI.bi = UI.bi || { preset: '30', de: '', ate: '', comparar: true, f: {}, frot: {}, grp: {}, tab: {} }; }
+  const compAnt = comp => { const [y, m] = comp.split('-').map(Number); const d = new Date(y, m - 2, 1, 12); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+  const rotComp = c => c.slice(5) + '/' + c.slice(0, 4);
+  const menorData = (a, b) => a < b ? a : b;
+  function biIntervalo(B) {
+    const h = C.hoje;
+    if (B.preset === 'med' || B.preset === 'medAnt') {
+      const c = B.preset === 'med' ? compDe(h) : compAnt(compDe(h)), p = periodoDe(c);
+      return { de: p.ini, ate: B.preset === 'med' ? menorData(p.fim, h) : p.fim, comp: c, rot: 'Medição ' + rotComp(c) + ' · ' + fmtD(p.ini) + ' a ' + fmtD(p.fim) };
+    }
+    const i = intervalo(B.preset, B.de, B.ate);
+    return Object.assign(i, { rot: B.preset === 'tudo' ? 'Todo o histórico' : rotIntervalo(i) });
   }
-  function ligarModo(el) { $$('[data-modo]', el).forEach(b => b.onclick = () => { UI.painelModo = b.dataset.modo; renderPainel(); }); }
+  /** período anterior para comparar: medição/mês anterior até o mesmo dia, mesmo trecho do ano anterior ou a janela anterior de mesmo tamanho */
+  function biAnterior(B, iv) {
+    if (!B.comparar || !iv.de) return null;
+    const n = dias(iv.de, iv.ate || C.hoje);
+    if (iv.comp) { const c = compAnt(iv.comp), p = periodoDe(c); return { de: p.ini, ate: B.preset === 'med' ? menorData(somaDias(p.ini, n), p.fim) : p.fim, rot: 'medição ' + rotComp(c) }; }
+    if (B.preset === 'mes' || B.preset === 'mesAnt') { const fimM = somaDias(iv.de, -1), ini = fimM.slice(0, 8) + '01'; return { de: ini, ate: B.preset === 'mes' ? menorData(somaDias(ini, n), fimM) : fimM, rot: rotMes(ini.slice(0, 7)) }; }
+    if (B.preset === 'ano') { const a = +iv.de.slice(0, 4) - 1; return { de: a + iv.de.slice(4), ate: a + iv.ate.slice(4), rot: 'mesmo período de ' + a }; }
+    return { de: somaDias(iv.de, -(n + 1)), ate: somaDias(iv.de, -1), rot: (n + 1) + ' dias anteriores' };
+  }
+  const dentroIv = (d, iv) => !!iv && (!iv.de || d >= iv.de) && (!iv.ate || d <= iv.ate);
+  const depDe = loc => ((C.mapaLoc[loc] || {}).area) || '';
+  let BI_FUN = {};
+  const biFuncao = p => BI_FUN[String(p || '').trim().toLowerCase()] || (p ? '(sem função)' : '');
+  const semEPI = f => String(f || '').replace(/^EPI\s*-\s*/i, '');
+  const periodoMes = ym => ({ de: ym + '-01', ate: somaDias(proxComp(ym) + '-01', -1) });
+  const periodoComp = c => { const p = periodoDe(c); return { de: p.ini, ate: p.fim }; };
+  /** dimensões das movimentações (as chaves também são as chaves dos filtros) */
+  const BI_DIM = {
+    comp: { rot: 'Competência', v: m => compDe(m.data), txt: rotComp, ordem: 1, periodo: periodoComp },
+    mes: { rot: 'Mês', v: m => m.data.slice(0, 7), txt: rotMes, ordem: 1, periodo: periodoMes },
+    fam: { rot: 'Família', v: m => m.fam || '' },
+    cc: { rot: 'Centro de custo', v: m => m.dest || '' },
+    mat: { rot: 'Material', v: m => m.cod, txt: c => c + ' · ' + ((C.mapa[c] || {}).desc || '') },
+    pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' },
+    funcao: { rot: 'Função', v: m => biFuncao(m.pessoa) },
+    dep: { rot: 'Tipo de depósito', v: m => depDe(m.loc) },
+    loc: { rot: 'Endereço', v: m => m.loc },
+    mov: { rot: 'Movimento', v: m => m.mov, txt: c => c + ' · ' + ((MOVS[c] || [c])[0]) }
+  };
+  /** aplica os filtros que a dimensão do assunto entende (os outros ficam como chip apagado) */
+  function biAplica(fatos, D, ignorar) {
+    const f = biEstado().f, ks = Object.keys(f).filter(k => f[k] && D[k] && k !== ignorar);
+    return ks.length ? fatos.filter(x => ks.every(k => String(D[k].v(x)) === String(f[k]))) : fatos;
+  }
+  const biMovs = (iv, pred) => biAplica(C.movs.filter(m => m.ativo && dentroIv(m.data, iv) && pred(m)), BI_DIM);
+  const soma = (l, fn) => l.reduce((s, x) => s + (fn(x) || 0), 0);
+  /** janela das séries no tempo: os 6 últimos períodos (competência ou mês) até o fim do período escolhido */
+  function biJanela(iv, porComp) {
+    const fim = iv.ate || C.hoje;
+    let k = porComp ? compDe(fim) : fim.slice(0, 7);
+    for (let i = 0; i < 5; i++) k = compAnt(k);
+    return { de: porComp ? periodoDe(k).ini : k + '-01', ate: fim };
+  }
 
+  // ---------- quadros (gráfico + tabela + CSV) ----------
+  let BI_Q = {};
+  function biAgrega(fatos, D, d, med) {
+    const g = {};
+    fatos.forEach(x => { const v = D[d].v(x), k = v == null ? '' : String(v); g[k] = (g[k] || 0) + (med(x) || 0); });
+    return Object.keys(g).map(k => ({ k, r: k === '' ? '(sem informação)' : (D[d].txt ? D[d].txt(k) : k), v: g[k] }));
+  }
+  /** o: { id, tit, dados, D, dims, padrao, med, fmt, curto, tipo: 'barras'|'colunas'|'rosca', top, nota, agg(d) → linhas prontas, atual (chave destacada), filtra:false } */
+  function quadro(o) {
+    const B = biEstado(), D = o.D || BI_DIM, dims = o.dims.filter(k => D[k]);
+    const d = dims.includes(B.grp[o.id]) ? B.grp[o.id] : o.padrao;
+    let L = o.agg ? o.agg(d) : biAgrega(o.dados, D, d, o.med);
+    const ordem = D[d] && D[d].ordem;
+    L = L.filter(x => ordem || Math.abs(x.v) > 0.004);
+    if (ordem) L.sort((a, b) => a.k.localeCompare(b.k, 'pt-BR', { numeric: true })); else L.sort((a, b) => b.v - a.v);
+    const tipo = o.tipo || (ordem ? 'colunas' : 'barras'), lim = o.top || (tipo === 'rosca' ? 6 : 10);
+    let mostra = L;
+    if (!ordem && L.length > lim) { const resto = L.slice(lim - 1); mostra = L.slice(0, lim - 1).concat([{ k: null, r: 'Outros (' + resto.length + ')', v: soma(resto, x => x.v) }]); }
+    if (ordem && L.length > 12) mostra = L.slice(-12);
+    BI_Q[o.id] = { o, d, D, linhas: L, mostra };
+    const fmt = o.fmt || qtd, curto = o.curto || fmt;
+    const verTab = !!B.tab[o.id];
+    const ativo = k => B.f[d] != null && String(B.f[d]) === k;
+    let corpo;
+    if (!L.length) corpo = '<div class="vazio">Sem dados com estes filtros.</div>';
+    else if (verTab) {
+      const tot = soma(L, x => x.v);
+      corpo = '<div class="tab-wrap bi-tab"><table><thead><tr><th class="sem-ordem">' + esc(D[d].rot) + '</th><th class="sem-ordem num">Valor</th><th class="sem-ordem num">%</th></tr></thead><tbody>' +
+        L.map(x => '<tr><td>' + esc(x.r) + '</td><td class="num">' + fmt(x.v) + '</td><td class="num">' + (tot ? qtd(Math.round(x.v / tot * 1000) / 10) + '%' : '—') + '</td></tr>').join('') + '</tbody></table></div>';
+    } else if (tipo === 'colunas') {
+      const max = Math.max.apply(null, mostra.map(x => x.v).concat([0])) || 1;
+      corpo = '<div class="colunas bi-col">' + mostra.map((x, i) => '<div class="coluna' + (o.atual && o.atual(x.k) ? ' atual' : '') + (ativo(x.k) ? ' sel' : '') + '" data-qi="' + i + '" data-dica="' + esc(x.r + ': ' + fmt(x.v)) + '"><span class="v">' + curto(x.v) + '</span><span class="enche" style="height:' + Math.max(x.v / max * 100, 0.5) + '%"></span></div>').join('') +
+        '</div><div class="rot-colunas">' + mostra.map(x => '<span>' + esc(x.r) + '</span>').join('') + '</div>';
+    } else if (tipo === 'rosca') {
+      const tot = soma(mostra, x => Math.max(x.v, 0)) || 1, cores = ['#0047bb', '#69b3e7', '#80e0a7', '#3a5dae', '#e0a43a', '#b3261e', '#9aa5b8'];
+      let acc = 0;
+      const arcos = mostra.map((x, i) => { const p = Math.max(x.v, 0) / tot * 100, a = '<circle r="15.915" cx="20" cy="20" fill="none" stroke="' + (o.cores && o.cores[x.k] || cores[i % cores.length]) + '" stroke-width="7" stroke-dasharray="' + p + ' ' + (100 - p) + '" stroke-dashoffset="' + (25 - acc) + '" data-qi="' + i + '"><title>' + esc(x.r + ': ' + fmt(x.v)) + '</title></circle>'; acc += p; return a; }).join('');
+      corpo = '<div class="bi-rosca"><svg viewBox="0 0 40 40" width="150" height="150" role="img" aria-label="' + esc(o.tit) + '">' + arcos + '<text x="20" y="21.5" text-anchor="middle" class="bi-rosca-t">' + esc(curto(soma(mostra, x => x.v))) + '</text></svg>' +
+        '<ul class="bi-leg">' + mostra.map((x, i) => '<li data-qi="' + i + '"' + (ativo(x.k) ? ' class="sel"' : '') + '><span class="cor" style="background:' + (o.cores && o.cores[x.k] || cores[i % cores.length]) + '"></span><span class="r">' + esc(x.r) + '</span><b>' + fmt(x.v) + '</b><span class="nota">' + qtd(Math.round(Math.max(x.v, 0) / tot * 100)) + '%</span></li>').join('') + '</ul></div>';
+    } else {
+      const max = Math.max.apply(null, mostra.map(x => Math.abs(x.v))) || 1;
+      corpo = '<div class="barras">' + mostra.map((x, i) => '<div class="barra' + (x.k != null && o.filtra !== false ? ' clicavel' : '') + (ativo(x.k) ? ' sel' : '') + '" data-qi="' + i + '" data-dica="' + esc(x.r + ': ' + fmt(x.v)) + '"><span class="rot">' + esc(x.r) + '</span>' +
+        '<span class="trilho"><span class="enche' + (x.v < 0 ? ' neg' : '') + '" style="display:block;width:' + Math.max(Math.abs(x.v) / max * 100, 0.5) + '%"></span></span><span class="v">' + fmt(x.v) + '</span></div>').join('') + '</div>';
+    }
+    const sel = dims.length > 1 ? '<select class="q-grp" data-q="' + o.id + '" aria-label="Agrupar por">' + dims.map(k => '<option value="' + k + '"' + (k === d ? ' selected' : '') + '>' + esc(D[k].rot) + '</option>').join('') + '</select>' : '';
+    return '<div class="painel bi-q" id="q-' + o.id + '"><div class="bi-q-cab"><h3>' + esc(o.tit) + '</h3><div class="bi-q-acoes">' + (sel ? '<span class="nota">Agrupar por</span>' + sel : '') +
+      '<button class="btn peq" type="button" data-qtab="' + o.id + '">' + (verTab ? 'Gráfico' : 'Tabela') + '</button><button class="btn peq" type="button" data-qcsv="' + o.id + '" title="Baixar os valores deste quadro">CSV</button></div></div>' +
+      corpo + (o.nota ? '<p class="nota">' + o.nota + '</p>' : '') + '</div>';
+  }
+  function biClique(id, i) {
+    const q = BI_Q[id], x = q && q.mostra[i], B = biEstado();
+    if (!x || x.k == null || q.o.filtra === false) return;
+    const Dd = q.D[q.d];
+    if (Dd.periodo) { const p = Dd.periodo(x.k); B.preset = 'pers'; B.de = p.de; B.ate = menorData(p.ate, C.hoje); }
+    else if (B.f[q.d] != null && String(B.f[q.d]) === x.k) { delete B.f[q.d]; delete B.frot[q.d]; }
+    else { B.f[q.d] = x.k; B.frot[q.d] = Dd.rot + ': ' + x.r; }
+    renderPainel();
+  }
+  /** KPI com comparação (ant = valor do período anterior; inverso = subir é ruim) */
+  function kpiC(rot, val, det, atual, ant, X, opc) {
+    opc = opc || {};
+    let v = '';
+    if (X.ant && ant != null) {
+      if (Math.abs(ant) < 1e-9) v = Math.abs(atual) < 1e-9 ? '<span class="var">igual a ' + esc(X.ant.rot) + '</span>' : '<span class="var">sem base em ' + esc(X.ant.rot) + '</span>';
+      else { const p = (atual - ant) / Math.abs(ant) * 100, bom = opc.inverso ? p <= 0 : p >= 0; v = '<span class="var ' + (Math.abs(p) < 0.5 ? '' : bom ? 'bom' : 'ruim') + '">' + (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + qtd(Math.round(Math.abs(p))) + '% vs ' + esc(X.ant.rot) + '</span>'; }
+    }
+    return '<div class="kpi ' + (opc.cls || '') + '"' + (opc.ir ? ' data-ir="' + opc.ir + '" title="Ver detalhes"' : '') + '><div class="rot">' + esc(rot) + '</div><div class="val">' + esc(val) + '</div><div class="det">' + esc(det) + '</div>' + v + '</div>';
+  }
+  const fmtV = () => semCusto() ? qtd : brl, curtoV = () => semCusto() ? qtd : brlCurto;
+  const dur = h => h == null ? '—' : h < 48 ? qtd(Math.round(h)) + ' h' : qtd(Math.round(h / 24 * 10) / 10) + ' dias';
+  const horas = (a, b) => { const x = Date.parse(String(a).replace(' ', 'T')), y = Date.parse(String(b).replace(' ', 'T')); return isNaN(x) || isNaN(y) ? null : (y - x) / 36e5; };
+
+  // ---------- cabeçalho: filtros, chips e visões ----------
+  function biCabecalho(X, extra, Dass) {
+    const B = X.B, f = B.f;
+    const fams = C.familias.filter(x => x.ativo || x.nome === f.fam).map(x => x.nome);
+    const ccs = Array.from(new Set(C.destinos.filter(d => d.ativo || d.nome === f.cc).map(d => d.nome))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const opt = (lista, v, todos) => '<option value="">' + todos + '</option>' + lista.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
+    const chips = Object.keys(f).filter(k => f[k] && !BI_SELECTS.includes(k)).map(k => '<span class="chip' + (Dass[k] ? '' : ' fora') + '"' + (Dass[k] ? '' : ' title="Este filtro não se aplica a este assunto"') + '>' + esc(B.frot[k] || k + ': ' + f[k]) + '<button type="button" data-chip="' + k + '" aria-label="Tirar o filtro">✕</button></span>').join('');
+    const temFiltro = Object.keys(f).some(k => f[k]) || B.preset !== '30';
+    return '<div class="filtros bi-filtros">' +
+      '<div class="campo"><label>Período</label><select id="biPreset">' + BI_PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === B.preset ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></div>' +
+      (B.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="biDe" value="' + esc(B.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="biAte" value="' + esc(B.ate) + '"></div>' : '') +
+      '<div class="campo"><label>Família</label><select id="biFam">' + opt(fams.map(x => [x, x]), f.fam, 'Todas') + '</select></div>' +
+      '<div class="campo"><label>Centro de custo</label><select id="biCC">' + opt(ccs.map(x => [x, x]), f.cc, 'Todos') + '</select></div>' +
+      (C.areas.length ? '<div class="campo"><label>Tipo de depósito</label><select id="biDep">' + opt(C.areas.filter(a => a.ativo || a.cod === f.dep).map(a => [a.cod, a.cod + (a.desc ? ' · ' + a.desc : '')]), f.dep, 'Todos') + '</select></div>' : '') +
+      (extra || '') +
+      '<label class="check bi-comp"><input type="checkbox" id="biComp"' + (B.comparar ? ' checked' : '') + (B.preset === 'tudo' ? ' disabled' : '') + '> Comparar com o período anterior</label>' +
+      '<div class="bi-acoes">' + (temFiltro ? '<button class="btn" type="button" id="biLimpar">Limpar filtros</button>' : '') + '<button class="btn" type="button" id="biVisoes">Visões ▾</button></div>' +
+      '</div><div class="bi-linha"><span class="nota">' + esc(X.iv.rot) + (X.ant ? ' · comparado com ' + esc(X.ant.rot) + ' (' + fmtD(X.ant.de) + ' a ' + fmtD(X.ant.ate) + ')' : '') + ' · saldos e alertas em tempo real</span>' +
+      (chips ? '<span class="bi-chips">' + chips + '</span>' : '') + (Object.keys(Dass).length ? '<span class="nota bi-dica">Clique numa barra para filtrar.</span>' : '') + '</div>';
+  }
+  function ligarCabecalho(el) {
+    const B = biEstado();
+    $('#biPreset').onchange = e => { B.preset = e.target.value; if (B.preset === 'pers' && !B.de) { const x = intervalo('30'); B.de = x.de; B.ate = x.ate; } renderPainel(); };
+    if ($('#biDe')) { $('#biDe').onchange = e => { B.de = e.target.value; renderPainel(); }; $('#biAte').onchange = e => { B.ate = e.target.value; renderPainel(); }; }
+    const sel = (id, k) => { const s = $(id); if (s) s.onchange = e => { if (e.target.value) B.f[k] = e.target.value; else delete B.f[k]; renderPainel(); }; };
+    sel('#biFam', 'fam'); sel('#biCC', 'cc'); sel('#biDep', 'dep');
+    $$('[data-bisel]', el).forEach(s => s.onchange = () => { const k = s.dataset.bisel; if (s.value) { B.f[k] = s.value; B.frot[k] = s.dataset.rot + ': ' + s.options[s.selectedIndex].text; } else { delete B.f[k]; delete B.frot[k]; } renderPainel(); });
+    $('#biComp').onchange = e => { B.comparar = e.target.checked; renderPainel(); };
+    $$('[data-chip]', el).forEach(b => b.onclick = () => { delete B.f[b.dataset.chip]; delete B.frot[b.dataset.chip]; renderPainel(); });
+    if ($('#biLimpar')) $('#biLimpar').onclick = () => { B.preset = '30'; B.de = ''; B.ate = ''; B.f = {}; B.frot = {}; renderPainel(); };
+    $('#biVisoes').onclick = abrirVisoes;
+    $$('.q-grp', el).forEach(s => s.onchange = () => { B.grp[s.dataset.q] = s.value; renderPainel(); });
+    $$('[data-qtab]', el).forEach(b => b.onclick = () => { B.tab[b.dataset.qtab] = !B.tab[b.dataset.qtab]; renderPainel(); });
+    $$('[data-qcsv]', el).forEach(b => b.onclick = () => { const q = BI_Q[b.dataset.qcsv]; csv('painel_' + b.dataset.qcsv, [{ t: q.D[q.d].rot, k: r => r.r }, { t: 'Valor', k: r => Math.round(r.v * 100) / 100 }], q.linhas); });
+    $$('.bi-q', el).forEach(q => { const id = q.id.slice(2); $$('[data-qi]', q).forEach(x => x.onclick = () => biClique(id, +x.dataset.qi)); });
+    $$('.kpi[data-ir], .alerta-card[data-ir]', el).forEach(k => k.onclick = () => biIr(k.dataset.ir));
+  }
+  /** select de filtro próprio do assunto (vira chip quando muda) */
+  const biSelExtra = (k, rot, lista, todos) => { const v = biEstado().f[k] || ''; return '<div class="campo"><label>' + esc(rot) + '</label><select data-bisel="' + k + '" data-rot="' + esc(rot) + '"><option value="">' + esc(todos) + '</option>' + lista.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></div>'; };
+  function biIr(alvo) {
+    const [aba, filtro] = alvo.split(':'), B = biEstado(), iv = biIntervalo(B);
+    if (aba === 'lotes') { const t = $('#tLotes'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); else irRota('painel/estoque'); return; }
+    if (aba === 'painel') { irRota('painel/' + filtro); return; }
+    if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
+    if (aba === 'administracao') { irRota('administracao/' + filtro); return; }
+    if (ABA_EMP[aba] && filtro) { irRota(aba + '/' + filtro); return; }
+    if (aba === 'wmsEnderecos') { irRota('wmsEnderecos/' + (filtro || 'enderecos')); return; }
+    if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = B.f.fam || ''; }
+    if (aba === 'movimentacoes') { UI.mov.preset = 'pers'; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = filtro || 'Saída'; UI.mov.fam = B.f.fam || ''; }
+    irPara(aba);
+  }
+
+  // ---------- visões salvas ----------
+  const visoesComp = () => { try { const v = JSON.parse(C.cfg['Painel: visões compartilhadas'] || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+  async function visoesMinhas() {
+    if (UI.biMinhas) return UI.biMinhas;
+    let v = null;
+    if (!DEMO) { try { const r = await chamar('lerPrefs', {}); if (r && r.ok) v = (r.prefs && r.prefs.paineis) || []; } catch (e) { v = null; } }
+    if (!v) v = ls.get('almoxPaineis:' + chaveUs(), []);
+    return UI.biMinhas = Array.isArray(v) ? v : [];
+  }
+  async function gravarMinhas(lista) {
+    UI.biMinhas = lista;
+    ls.set('almoxPaineis:' + chaveUs(), lista);
+    if (DEMO) return true;
+    const r = await enviar('salvarPrefs', { paineis: lista });
+    if (!r.ok) { if (!r.sessao) toast(r.erro || 'Não foi possível salvar a visão.', 'erro'); return false; }
+    return true;
+  }
+  function aplicarVisao(v) {
+    const B = biEstado();
+    Object.assign(B, { preset: v.preset || '30', de: v.de || '', ate: v.ate || '', comparar: v.comparar !== false, f: Object.assign({}, v.f || {}), frot: Object.assign({}, v.frot || {}), grp: Object.assign({}, v.grp || {}), tab: {} });
+    fecharModal(); irRota('painel/' + (BI_ASSUNTOS.some(a => a[0] === v.ass) ? v.ass : 'geral'));
+  }
+  async function abrirVisoes() {
+    const minhas = await visoesMinhas(), comp = visoesComp(), adm = pode('config');
+    const rotA = k => (BI_ASSUNTOS.find(a => a[0] === k) || [, k])[1];
+    const lista = (L, tipo, podeExcluir) => L.length ? '<table class="tab-simples"><tbody>' + L.map((v, i) => '<tr><td><strong>' + esc(v.nome) + '</strong><br><span class="nota">' + esc(rotA(v.ass) + ' · ' + ((BI_PRESETS.find(p => p[0] === v.preset) || [, ''])[1]) + (Object.keys(v.f || {}).length ? ' · ' + Object.keys(v.f).length + ' filtro(s)' : '')) + (v.por ? ' · por ' + esc(v.por) : '') + '</span></td>' +
+      '<td style="text-align:right;white-space:nowrap"><button class="btn peq prim" type="button" data-vab="' + tipo + ':' + i + '">Abrir</button>' + (podeExcluir ? ' <button class="btn peq perigo" type="button" data-vex="' + tipo + ':' + i + '">Excluir</button>' : '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="nota">Nenhuma.</p>';
+    abrirModal('Visões do painel', '<h3>Minhas visões</h3>' + lista(minhas, 'm', true) +
+      '<h3 style="margin-top:16px">Compartilhadas</h3>' + lista(comp, 'c', adm) +
+      '<div class="painel" style="margin-top:16px"><h3>Salvar a visão atual</h3><p class="nota">Guarda o assunto (' + esc(rotA(UI.pAss || 'geral')) + '), o período, os filtros e os agrupamentos.</p><div class="form-grade">' +
+      '<div class="campo largo"><label>Nome</label><input type="text" id="vNome" maxlength="60" placeholder="Ex.: Consumo do descoque na medição"></div>' +
+      (adm ? '<label class="check"><input type="checkbox" id="vComp"> Compartilhar com todos os usuários</label>' : '') +
+      '</div><div class="rodape-form"><button class="btn prim" type="button" id="vSalvar">Salvar visão</button></div></div>');
+    const pega = s => { const [t, i] = s.split(':'); return { t, i: +i, v: (t === 'm' ? minhas : comp)[+i] }; };
+    $$('[data-vab]').forEach(b => b.onclick = () => aplicarVisao(pega(b.dataset.vab).v));
+    $$('[data-vex]').forEach(b => b.onclick = async () => {
+      const x = pega(b.dataset.vex);
+      if (!confirm('Excluir a visão "' + x.v.nome + '"?')) return;
+      if (x.t === 'm') { if (await gravarMinhas(minhas.filter((_, i) => i !== x.i))) { toast('Visão excluída.'); abrirVisoes(); } }
+      else if (await gravar('salvarVisoesPainel', { visoes: comp.filter((_, i) => i !== x.i) }, null, 'Visão compartilhada excluída.')) abrirVisoes();
+    });
+    $('#vSalvar').onclick = async () => {
+      const nome = $('#vNome').value.trim(); if (!nome) { toast('Dê um nome para a visão.', 'erro'); return; }
+      const B = biEstado(), v = { id: Date.now().toString(36), nome, ass: UI.pAss || 'geral', preset: B.preset, de: B.de, ate: B.ate, comparar: B.comparar, f: B.f, frot: B.frot, grp: B.grp };
+      if ($('#vComp') && $('#vComp').checked) { v.por = C.eu.nome || ''; if (await gravar('salvarVisoesPainel', { visoes: comp.filter(x => x.nome !== nome).concat([v]) }, $('#vSalvar'), 'Visão compartilhada salva.')) fecharModal(); return; }
+      if (await gravarMinhas(minhas.filter(x => x.nome !== nome).concat([v]))) { toast('Visão salva.'); fecharModal(); }
+    };
+  }
+
+  // ---------- tela ----------
   function renderPainel() {
-    if (UI.painelModo === 'epi') return renderPainelEPI();
-    if (UI.painelModo === 'ficha') return renderPainelFicha();
     const el = $('#aba-painel');
-    const fam = UI.famPainel;
-    const P = UI.painel;
-    const iv = intervalo(P.preset, P.de, P.ate);
-    const dentro = m => (!iv.de || m.data >= iv.de) && (!iv.ate || m.data <= iv.ate);
-    const mats = C.mats.filter(m => m.ativo && (!fam || m.fam === fam));
-    const movsF = C.movs.filter(m => m.ativo && consumoMov(m) && dentro(m) && (!fam || m.fam === fam));
-    const valorEst = mats.reduce((s, m) => s + m.valor, 0);
-    const abaixo = mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit));
-    const zerados = mats.filter(m => m.sit === 'Zerado');
-    const parados = mats.filter(m => m.parado);
-    const lotes = C.lotesAlerta.filter(l => !fam || l.it.fam === fam);
-    const ultInv = C.invs[0];
-    const consF = movsF.reduce((s, m) => s + consumoMov(m) * m.vt, 0);
+    const ass = biAssuntos();
+    if (!ass.some(a => a[0] === UI.pAss)) UI.pAss = ass.length ? ass[0][0] : 'geral';
+    const B = biEstado(), iv = biIntervalo(B);
+    BI_FUN = {}; C.pessoas.forEach(p => { BI_FUN[String(p.nome).trim().toLowerCase()] = p.funcao || '(sem função)'; });
+    BI_Q = {};
+    const X = { B, iv, ant: biAnterior(B, iv), f: B.f };
+    const R = ({ geral: biGeral, estoque: biEstoque, consumo: biConsumo, armazenagem: biArmazenagem, epi: biEPI, emprestimos: biEmprestimos, requisicoes: biRequisicoes, inventario: biInventario })[UI.pAss](X);
+    el.innerHTML = '<h2 class="secao">Painel · ' + esc(ass.find(a => a[0] === UI.pAss)[1]) + '</h2>' + biCabecalho(X, R.extra, R.D || {}) + R.html;
+    ligarCabecalho(el);
+    if (R.ligar) R.ligar(el);
+  }
 
-    // consumo mensal (últimos 6 meses do calendário)
-    const meses = [];
-    { let a = +C.hoje.slice(0, 4), m = +C.hoje.slice(5, 7); for (let k = 0; k < 6; k++) { meses.unshift(a + '-' + pad(m)); m--; if (!m) { m = 12; a--; } } }
-    const serie = meses.map(ym => ({ ym, v: C.movs.filter(m => m.ativo && consumoMov(m) && m.data.slice(0, 7) === ym && (!fam || m.fam === fam)).reduce((s, m) => s + consumoMov(m) * m.vt, 0) }));
-    const maxS = Math.max.apply(null, serie.map(s => s.v).concat([1]));
+  // ---------- Visão geral ----------
+  function biGeral(X) {
+    const V = semCusto() ? m => consumoMov(m) * m.q : m => consumoMov(m) * m.vt, VE = semCusto() ? m => m.q : m => m.vt;
+    const cons = biMovs(X.iv, consumoMov), consA = X.ant ? biMovs(X.ant, consumoMov) : null;
+    const ent = biMovs(X.iv, m => m.tipo === 'Entrada'), entA = X.ant ? biMovs(X.ant, m => m.tipo === 'Entrada') : null;
+    const mats = biMats();
+    const valorEst = soma(biEstFatos(mats), x => x.valor);
+    const cob = mediana(mats.filter(m => m.saldo > 0 && m.cobertura != null).map(m => m.cobertura));
+    const ultInv = C.invs.find(i => i.status === 'Concluído');
+    const pendReq = exigeAprovacao() ? C.solicitacoes.filter(s => s.status === 'Pendente' || s.status === 'Aprovada').length : 0;
+    const atr = C.emprestimos.filter(e => e.atraso > 0 && verMod(abaDoCod(e.cod))).length;
+    const pend = pendReq + C.invAbertos.length + atr;
+    const porComp = (biEstado().grp.gSerie || 'comp') === 'comp', jan = biJanela(X.iv, porComp);
+    const serie = biMovs(jan, consumoMov);
+    const f = X.f;
+    const alertas = quadroAlertas(f.fam || '', {
+      abaixo: mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit)), zerados: mats.filter(m => m.sit === 'Zerado'),
+      parados: mats.filter(m => m.parado), lotes: C.lotesAlerta.filter(l => mats.includes(l.it))
+    });
+    const html = '<div class="kpis">' +
+      kpiC('Valor em estoque', semCusto() ? qtd(mats.length) + ' itens' : brlCurto(valorEst), semCusto() ? 'itens ativos' : 'pelo último custo', 0, null, X, { ir: 'painel:estoque' }) +
+      kpiC('Consumo', curtoV()(soma(cons, V)), 'saídas − devoluções', soma(cons, V), consA && soma(consA, V), X, { inverso: true, ir: 'painel:consumo' }) +
+      kpiC('Entradas', curtoV()(soma(ent, VE)), qtd(new Set(ent.map(m => m.doc)).size) + ' documento(s)', soma(ent, VE), entA && soma(entA, VE), X, { ir: 'movimentacoes:Entrada' }) +
+      kpiC('Cobertura mediana', cob == null ? '—' : qtd(Math.round(cob)) + ' dias', 'itens com consumo e saldo', 0, null, X) +
+      kpiC('Acuracidade', ultInv ? qtd(ultInv.acur) + '%' : '—', ultInv ? 'último inventário · ' + fmtD(ultInv.data) : 'nenhum inventário ainda', 0, null, X, { cls: ultInv && ultInv.acur < 95 ? 'atencao' : '', ir: VISIVEL.inventario() ? 'painel:inventario' : '' }) +
+      kpiC('Pendências', qtd(pend), [pendReq ? pendReq + ' requisição(ões)' : '', C.invAbertos.length ? C.invAbertos.length + ' inventário(s)' : '', atr ? atr + ' empréstimo(s) atrasado(s)' : ''].filter(Boolean).join(' · ') || 'nada pendente', 0, null, X, { cls: pend ? 'atencao' : '' }) +
+      '</div>' + alertas +
+      '<div class="grade g2" style="margin-top:16px">' +
+      quadro({ id: 'gSerie', tit: 'Consumo nos últimos 6 períodos', dados: serie, dims: ['comp', 'mes'], padrao: 'comp', med: V, fmt: fmtV(), curto: curtoV(), atual: k => porComp ? k === (X.iv.comp || compDe(X.iv.ate || C.hoje)) : k === (X.iv.ate || C.hoje).slice(0, 7), nota: 'Clique numa coluna para usar aquele período.' }) +
+      quadro({ id: 'gPor', tit: 'Consumo no período por…', dados: cons, dims: ['cc', 'fam', 'mat', 'pessoa', 'funcao', 'dep'], padrao: 'cc', med: V, fmt: fmtV() }) +
+      quadro({ id: 'gEst', tit: 'Estoque por…', dados: biEstFatos(mats), D: BI_EST, dims: ['fam', 'dep', 'abc', 'sit'], padrao: 'fam', med: semCusto() ? x => x.peso : x => x.valor, fmt: semCusto() ? x => qtd(Math.round(x)) + ' itens' : brl, curto: curtoV(), tipo: 'rosca' }) +
+      quadro({ id: 'gEnt', tit: 'Entradas no período por…', dados: ent, dims: ['fam', 'mat', 'dep', 'mov'], padrao: 'fam', med: VE, fmt: fmtV() }) +
+      '</div>';
+    return { html, D: Object.assign({}, BI_DIM, BI_EST) };
+  }
 
-    const porMat = {};
-    movsF.forEach(m => { const k = m.cod; porMat[k] = porMat[k] || { q: 0, v: 0, desc: m.desc, un: m.un }; porMat[k].q += consumoMov(m) * m.q; porMat[k].v += consumoMov(m) * m.vt; });
-    const top = Object.keys(porMat).map(k => ({ r: k + ' · ' + porMat[k].desc, v: porMat[k].v, dica: qtd(porMat[k].q) + ' ' + porMat[k].un + ' · ' + brl(porMat[k].v) }))
-      .filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 10);
-
-    const famOpts = '<option value="">Todas as famílias</option>' + C.familias.map(f => '<option' + (f.nome === fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('');
-    const rotF = PRESETS.find(p => p[0] === P.preset)[1];
-
-    const repor = mats.filter(m => ['Zerado', 'Abaixo do mínimo', 'Repor'].includes(m.sit))
-      .sort((a, b) => (a.saldo / (a.ponto || 1)) - (b.saldo / (b.ponto || 1)));
+  // ---------- Estoque ----------
+  const FAIXAS_COB = [[15, '1 até 15 dias'], [30, '2 16 a 30 dias'], [60, '3 31 a 60 dias'], [90, '4 61 a 90 dias'], [180, '5 91 a 180 dias'], [1e12, '6 mais de 180 dias']];
+  const faixaCob = m => m.cobertura == null ? '7 sem consumo' : FAIXAS_COB.find(x => m.cobertura <= x[0])[1];
+  const BI_EST = {
+    fam: { rot: 'Família', v: x => (x.m || x).fam || '' },
+    dep: { rot: 'Tipo de depósito', v: x => x.loc ? depDe(x.loc) : depDe((x.m || x).local) },
+    loc: { rot: 'Endereço', v: x => x.loc || (x.m || x).local },
+    mat: { rot: 'Material', v: x => (x.m || x).cod, txt: c => c + ' · ' + ((C.mapa[c] || {}).desc || '') },
+    sit: { rot: 'Situação', v: x => (x.m || x).sit },
+    abc: { rot: 'Classe ABC', v: x => (C.abc[(x.m || x).cod] || {}).classe || 'Sem consumo em 12 meses', txt: c => /^[ABC]$/.test(c) ? 'Classe ' + c : c },
+    cob: { rot: 'Cobertura', v: x => faixaCob(x.m || x), txt: c => c.slice(2), ordem: 1 }
+  };
+  /** materiais ativos que passam nos filtros (tipo de depósito: tem saldo lá ou o local padrão é de lá) */
+  function biMats() {
+    const f = biEstado().f;
+    return C.mats.filter(m => m.ativo && (!f.dep || Object.keys(m.locs).some(l => m.locs[l] > 1e-9 && depDe(l) === f.dep) || (!(m.saldo > 0) && depDe(m.local) === f.dep)))
+      .filter(m => ['fam', 'mat', 'sit', 'abc', 'cob', 'loc'].every(k => !f[k] || (k === 'loc' ? (m.locs[f.loc] || 0) > 1e-9 : String(BI_EST[k].v(m)) === String(f[k]))));
+  }
+  /** saldo por material × endereço (peso = fração do material, para contar itens sem custo) */
+  function biEstFatos(mats) {
+    const f = biEstado().f, L = [];
+    mats.forEach(m => { const ls2 = Object.keys(m.locs).filter(l => m.locs[l] > 1e-9 && (!f.dep || depDe(l) === f.dep) && (!f.loc || l === f.loc)); ls2.forEach(l => L.push({ m, loc: l, q: m.locs[l], valor: m.locs[l] * m.cm, peso: 1 / ls2.length })); });
+    return L;
+  }
+  function biEstoque(X) {
+    const mats = biMats(), fatos = biEstFatos(mats), sc = semCusto();
+    const valor = soma(fatos, x => x.valor), comSaldo = mats.filter(m => m.saldo > 0);
+    const zer = mats.filter(m => m.sit === 'Zerado'), rep = mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit)), par = mats.filter(m => m.parado);
+    const cons = biMovs(X.iv, consumoMov), consV = soma(cons, m => consumoMov(m) * m.vt), nd = Math.max(dias(X.iv.de || (C.movs.reduce((a, m) => !a || m.data < a ? m.data : a, '') || C.hoje), X.iv.ate || C.hoje) + 1, 1);
+    const giro = valor > 0 ? consV * 365 / nd / valor : null;
+    const cob = mediana(comSaldo.filter(m => m.cobertura != null).map(m => m.cobertura));
+    // curva ABC
+    const abcL = ['A', 'B', 'C'].map(c => { const ms = mats.filter(m => (C.abc[m.cod] || {}).classe === c); return { c, n: ms.length, v: soma(ms, m => (C.abc[m.cod] || {}).valor) }; });
+    const nT = soma(abcL, x => x.n) || 1, vT = soma(abcL, x => x.v) || 1;
+    const tAbc = '<div class="painel bi-q"><div class="bi-q-cab"><h3>Curva ABC</h3></div><table class="tab-simples"><thead><tr><th>Classe</th><th class="num">Itens</th><th class="num">% itens</th>' + (sc ? '' : '<th class="num">Consumo 12 meses</th>') + '<th class="num">% consumo</th></tr></thead><tbody>' +
+      abcL.map(x => '<tr class="clicavel" data-abc="' + x.c + '"><td><strong>' + x.c + '</strong></td><td class="num">' + qtd(x.n) + '</td><td class="num">' + qtd(Math.round(x.n / nT * 100)) + '%</td>' + (sc ? '' : '<td class="num">' + brl(x.v) + '</td>') + '<td class="num">' + qtd(Math.round(x.v / vT * 100)) + '%</td></tr>').join('') +
+      '</tbody></table><p class="nota">Pelo valor consumido nos últimos 12 meses. Clique numa classe para filtrar.</p></div>';
+    const repor = rep.concat(zer).sort((a, b) => (a.saldo / (a.ponto || 1)) - (b.saldo / (b.ponto || 1)));
     const tRepor = tabela('repor', [
-      { t: 'Código', k: r => r.cod, h: r => esc(r.cod) },
-      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) },
-      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
-      { t: 'Mínimo', num: 1, k: r => r.min, h: r => qtd(r.min) },
+      { t: 'Código', k: r => r.cod, h: r => esc(r.cod) }, { t: 'Material', k: r => r.desc, h: r => esc(r.desc) },
+      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) }, { t: 'Mínimo', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Ponto de reposição', num: 1, k: r => r.ponto, h: r => qtd(r.ponto) },
       { t: 'Cobertura', num: 1, k: r => r.cobertura == null ? 1e9 : r.cobertura, h: r => r.cobertura == null ? '—' : qtd(Math.floor(r.cobertura)) + ' dias' },
-      { t: 'Sugestão de compra', num: 1, k: r => r.sugestao, h: r => '<strong>' + qtd(r.sugestao) + ' ' + esc(r.un) + '</strong>' },
-      { t: 'Situação', k: r => r.sit, h: r => seloSit(r.sit) }
+      { t: 'Sugestão de compra', num: 1, k: r => r.sugestao, h: r => '<strong>' + qtd(r.sugestao) + ' ' + esc(r.un) + '</strong>' }, { t: 'Situação', k: r => r.sit, h: r => seloSit(r.sit) }
     ], repor, { clique: abrirKardex, limite: 50 });
-
+    const lotes = C.lotesAlerta.filter(l => mats.includes(l.it));
     const tLotes = tabela('lotes', [
-      { t: 'Material', k: r => r.it.desc, h: r => esc(r.it.cod + ' · ' + r.it.desc) },
-      { t: 'Lote', k: r => r.lote, h: r => esc(r.lote || '—') },
-      { t: 'Validade', k: r => r.validade, h: r => fmtD(r.validade) },
-      { t: 'Qtd. no lote', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.it.un) },
+      { t: 'Material', k: r => r.it.desc, h: r => esc(r.it.cod + ' · ' + r.it.desc) }, { t: 'Lote', k: r => r.lote, h: r => esc(r.lote || '—') },
+      { t: 'Validade', k: r => r.validade, h: r => fmtD(r.validade) }, { t: 'Qtd. no lote', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.it.un) },
       { t: 'Situação', k: r => r.dias, h: r => seloSit(r.sit) + ' <span class="nota">' + (r.dias < 0 ? 'há ' + (-r.dias) + ' dias' : 'em ' + r.dias + ' dias') + '</span>' }
     ], lotes, { clique: r => abrirKardex(r.it), limite: 30 });
-
     const tParados = tabela('parados', [
-      { t: 'Material', k: r => r.desc, h: r => esc(r.cod + ' · ' + r.desc) },
-      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
-      { t: 'Valor parado', num: 1, k: r => r.valor, h: r => brl(r.valor) },
-      { t: 'Última saída', k: r => r.ultSaida, h: r => r.ultSaida ? fmtD(r.ultSaida) : 'nunca saiu' },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.cod + ' · ' + r.desc) }, { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
+      { t: 'Valor parado', num: 1, k: r => r.valor, h: r => brl(r.valor) }, { t: 'Última saída', k: r => r.ultSaida, h: r => r.ultSaida ? fmtD(r.ultSaida) : 'nunca saiu' },
       { t: 'Dias sem saída', num: 1, k: r => r.diasSemSaida, h: r => qtd(r.diasSemSaida) }
-    ], parados, { clique: abrirKardex, limite: 30, ordem: { c: 2, d: -1 } });
-
-    el.innerHTML = modoPainel() +
-      '<div class="filtros">' +
-      '<div class="campo"><label>Consumo de</label>' + selPreset('pPreset', P.preset) + '</div>' +
-      (P.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="pDe" value="' + esc(P.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="pAte" value="' + esc(P.ate) + '"></div>' : '') +
-      '<div class="campo"><label>Família</label><select id="pFam">' + famOpts + '</select></div>' +
-      '<span class="nota" style="padding-bottom:10px">Saldo e alertas em tempo real · consumo de ' + esc(rotIntervalo(iv)) + '</span>' +
-      '</div>' +
-      '<div class="kpis">' +
-      kpi('Itens ativos', qtd(mats.length), C.familias.filter(f => f.ativo).length + ' famílias', '', 'estoque') +
-      kpi('Valor em estoque', brlCurto(valorEst), 'pelo último custo', '') +
-      kpi('Consumo', brlCurto(consF), rotF.toLowerCase() + ' · saídas − devoluções', '', 'movimentacoes') +
-      kpi('Acuracidade', ultInv ? qtd(ultInv.acur) + '%' : '—', ultInv ? 'último inventário · ' + fmtD(ultInv.data) : 'nenhum inventário ainda', ultInv && ultInv.acur < 95 ? 'atencao' : '', pode('inventario') ? 'inventario' : '') +
-      '</div>' + quadroAlertas(fam, { abaixo, zerados, parados, lotes }) +
-      '<div class="grade g2">' +
-      '<div class="painel"><h3>Consumo mensal (R$)</h3>' +
-      (serie.some(s => s.v) ? '<div class="colunas">' + serie.map(s => '<div class="coluna' + (s.ym === C.hoje.slice(0, 7) ? ' atual' : '') + '" data-dica="' + esc(rotMes(s.ym) + ': ' + brl(s.v)) + '"><span class="v">' + brlCurto(s.v) + '</span><span class="enche" style="height:' + (s.v / maxS * 100) + '%"></span></div>').join('') +
-        '</div><div class="rot-colunas">' + serie.map(s => '<span>' + rotMes(s.ym) + '</span>').join('') + '</div>' : '<div class="vazio">Sem consumo registrado.</div>') +
-      '<p class="nota">Saídas menos devoluções, pelo valor de cada saída (último custo). Barra mais escura = mês atual.</p></div>' +
-      '<div class="painel"><h3>Consumo por centro de custo · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.dest), brl) + '</div>' +
-      '<div class="painel"><h3>Consumo por família · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.fam), brl) + '</div>' +
-      '<div class="painel"><h3>10 materiais mais consumidos · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(top, brl) + '</div>' +
-      '</div>' +
+    ], par, { clique: abrirKardex, limite: 30, ordem: { c: 2, d: -1 } });
+    const html = '<div class="kpis">' +
+      kpiC('Valor em estoque', sc ? '—' : brlCurto(valor), 'pelo último custo', 0, null, X) +
+      kpiC('Itens ativos', qtd(mats.length), qtd(comSaldo.length) + ' com saldo', 0, null, X, { ir: 'estoque' }) +
+      kpiC('Zerados', qtd(zer.length), 'itens sem saldo', 0, null, X, { cls: zer.length ? 'alerta' : '', ir: 'estoque:Zerado' }) +
+      kpiC('Para repor', qtd(rep.length), 'abaixo do mínimo ou no ponto', 0, null, X, { cls: rep.length ? 'atencao' : '', ir: 'estoque:baixo' }) +
+      kpiC('Parados', sc ? qtd(par.length) : brlCurto(soma(par, m => m.valor)), qtd(par.length) + ' itens sem saída há ' + C.diasParado + '+ dias', 0, null, X, { ir: 'estoque:Parado' }) +
+      kpiC('Giro', giro == null ? '—' : qtd(Math.round(giro * 10) / 10) + '×/ano', 'consumo do período anualizado ÷ valor em estoque', 0, null, X) +
+      kpiC('Cobertura mediana', cob == null ? '—' : qtd(Math.round(cob)) + ' dias', 'itens com saldo e consumo', 0, null, X) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'eVal', tit: sc ? 'Itens em estoque por…' : 'Valor em estoque por…', dados: fatos, D: BI_EST, dims: ['fam', 'dep', 'loc', 'mat', 'abc', 'sit'], padrao: 'fam', med: sc ? x => x.peso : x => x.valor, fmt: sc ? x => qtd(Math.round(x)) : brl }) +
+      quadro({ id: 'eSit', tit: 'Situação dos itens', dados: mats, D: BI_EST, dims: ['sit', 'abc'], padrao: 'sit', med: () => 1, tipo: 'rosca', cores: { OK: '#80e0a7', Zerado: '#b3261e', 'Abaixo do mínimo': '#e0a43a', Repor: '#f2c94c', 'Acima do máximo': '#69b3e7' } }) +
+      quadro({ id: 'eCob', tit: 'Cobertura do estoque (itens com saldo)', dados: comSaldo, D: BI_EST, dims: ['cob'], padrao: 'cob', med: () => 1, tipo: 'colunas', nota: 'Saldo ÷ consumo médio diário dos últimos ' + C.janela + ' dias.' }) +
+      tAbc + '</div>' +
       '<h2 class="secao" style="margin-top:28px">Para repor</h2><p class="nota">Ponto de reposição = estoque mínimo + consumo médio diário (últimos ' + C.janela + ' dias) × prazo de reposição. Sugestão = quantidade para chegar ao estoque máximo.</p><div id="tRepor">' + tRepor.html + '</div>' +
       '<div class="grade g2" style="margin-top:24px">' +
-      '<div><h2 class="secao">Validade</h2><p class="nota">Lotes consumidos pela regra do vencimento mais próximo primeiro.</p><div id="tLotes">' + tLotes.html + '</div></div>' +
-      '<div><h2 class="secao">Itens parados</h2><p class="nota">Itens com saldo e sem saída há mais de ' + C.diasParado + ' dias.</p><div id="tParados">' + tParados.html + '</div></div>' +
-      '</div>';
+      '<div><h2 class="secao">Validade</h2><p class="nota">Lotes vencidos ou que vencem em ' + C.alertaVal + ' dias.</p><div id="tLotes">' + tLotes.html + '</div></div>' +
+      '<div><h2 class="secao">Itens parados</h2><p class="nota">Itens com saldo e sem saída há mais de ' + C.diasParado + ' dias.</p><div id="tParados">' + tParados.html + '</div></div></div>';
+    return { html, D: BI_EST, ligar: el => {
+      ligarTabela($('#tRepor'), tRepor); ligarTabela($('#tLotes'), tLotes); ligarTabela($('#tParados'), tParados);
+      $$('[data-abc]', el).forEach(tr => tr.onclick = () => { const B = biEstado(), c = tr.dataset.abc; if (B.f.abc === c) { delete B.f.abc; delete B.frot.abc; } else { B.f.abc = c; B.frot.abc = 'Classe ABC: ' + c; } renderPainel(); });
+    } };
+  }
 
-    ligarModo(el);
-    $('#pPreset').onchange = e => { P.preset = e.target.value; if (P.preset === 'pers' && !P.de) { const x = intervalo('30'); P.de = x.de; P.ate = x.ate; } renderPainel(); };
-    if ($('#pDe')) { $('#pDe').onchange = e => { P.de = e.target.value; renderPainel(); }; $('#pAte').onchange = e => { P.ate = e.target.value; renderPainel(); }; }
-    $('#pFam').onchange = e => { UI.famPainel = e.target.value; renderPainel(); };
-    ligarTabela($('#tRepor'), tRepor); ligarTabela($('#tLotes'), tLotes); ligarTabela($('#tParados'), tParados);
-    $$('.kpi[data-ir], .alerta-card[data-ir]', el).forEach(k => k.onclick = () => {
-      const [aba, filtro] = k.dataset.ir.split(':');
-      if (aba === 'lotes') { $('#tLotes').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-      if (aba === 'painel') { UI.painelModo = filtro; renderPainel(); window.scrollTo(0, 0); return; }
-      if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
-      if (ABA_EMP[aba] && filtro) UI.ferrs[aba].vista = filtro;
-      if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = UI.famPainel; }
-      if (aba === 'movimentacoes') { UI.mov.preset = P.preset; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = 'Saída'; UI.mov.fam = UI.famPainel; }
-      irPara(aba);
-    });
-    if (semCusto()) { const g = $('#aba-painel .grade.g2'); if (g) g.outerHTML = '<p class="nota" style="margin-top:14px">Os gráficos de consumo em R$ não aparecem para o seu perfil (sem acesso a custos).</p>'; }
+  // ---------- Consumo ----------
+  function biConsumo(X) {
+    const sc = semCusto(), V = sc ? m => consumoMov(m) * m.q : m => consumoMov(m) * m.vt, VA = sc ? m => m.q : m => m.vt;
+    const cons = biMovs(X.iv, consumoMov), consA = X.ant ? biMovs(X.ant, consumoMov) : null;
+    const sai = cons.filter(m => consumoMov(m) > 0), dev = cons.filter(m => consumoMov(m) < 0);
+    const desc = biMovs(X.iv, m => m.mov === 'D01'), descA = X.ant ? biMovs(X.ant, m => m.mov === 'D01') : null;
+    const ent = biMovs(X.iv, m => m.tipo === 'Entrada'), entA = X.ant ? biMovs(X.ant, m => m.tipo === 'Entrada') : null;
+    const porComp = (biEstado().grp.cSerie || 'comp') === 'comp', jan = biJanela(X.iv, porComp), serie = biMovs(jan, consumoMov);
+    // matriz centro de custo × competência (6 últimas)
+    const jc = biJanela(X.iv, true), mz = biMovs(jc, consumoMov), comps = Array.from(new Set(mz.map(m => compDe(m.data)))).sort();
+    const linhasCC = {}; mz.forEach(m => { const c = m.dest || '(sem centro de custo)', k = compDe(m.data); const l = linhasCC[c] = linhasCC[c] || { cc: c, t: 0 }; l[k] = (l[k] || 0) + V(m); l.t += V(m); });
+    const lm = Object.values(linhasCC).sort((a, b) => b.t - a.t), maxC = Math.max.apply(null, lm.map(l => Math.max.apply(null, comps.map(c => l[c] || 0))).concat([1]));
+    const matriz = '<div class="painel bi-q" style="margin-top:16px"><div class="bi-q-cab"><h3>Centro de custo × competência</h3><div class="bi-q-acoes"><button class="btn peq" type="button" id="cMzCsv">CSV</button></div></div>' +
+      (lm.length ? '<div class="tab-wrap"><table class="bi-matriz"><thead><tr><th class="sem-ordem">Centro de custo</th>' + comps.map(c => '<th class="sem-ordem num">' + rotComp(c) + '</th>').join('') + '<th class="sem-ordem num">Total</th></tr></thead><tbody>' +
+        lm.map(l => '<tr><td>' + esc(l.cc) + '</td>' + comps.map(c => { const v = l[c] || 0; return '<td class="num" style="background:rgba(0,71,187,' + (Math.max(v, 0) / maxC * 0.35).toFixed(3) + ')">' + (v ? fmtV()(v) : '<span class="nota">—</span>') + '</td>'; }).join('') + '<td class="num"><strong>' + fmtV()(l.t) + '</strong></td></tr>').join('') +
+        '</tbody></table></div>' : '<div class="vazio">Sem consumo nas últimas competências.</div>') + '<p class="nota">Últimas 6 competências até o fim do período. Cor mais forte = maior consumo.</p></div>';
+    const lista = cons.slice().sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
+    const cols = [
+      { t: 'Data', k: r => r.data, h: r => fmtD(r.data) }, { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) }, { t: 'Mov.', k: r => r.mov, h: r => esc(r.mov) },
+      { t: 'Material', k: r => r.cod + ' ' + r.desc, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) }, { t: 'Qtd.', num: 1, k: r => consumoMov(r) * r.q, h: r => qtd(consumoMov(r) * r.q) + ' ' + esc(r.un) }
+    ].concat(sc ? [] : [{ t: 'Valor', num: 1, k: r => V(r), h: r => brl(V(r)) }]).concat([
+      { t: 'Centro de custo', k: r => r.dest, h: r => esc(r.dest || '') }, { t: 'Pessoa', k: r => r.pessoa, h: r => esc(r.pessoa || '') }]);
+    const tDet = tabela('biCons', cols, lista, { clique: r => C.mapa[r.cod] && abrirKardex(C.mapa[r.cod]), limite: 200 });
+    const html = '<div class="kpis">' +
+      kpiC('Consumo', curtoV()(soma(cons, V)), 'saídas − devoluções', soma(cons, V), consA && soma(consA, V), X, { inverso: true }) +
+      kpiC('Saídas', curtoV()(soma(sai, V)), qtd(new Set(sai.map(m => m.doc)).size) + ' documento(s)', soma(sai, V), consA && soma(consA.filter(m => consumoMov(m) > 0), V), X, { inverso: true, ir: 'movimentacoes:Saída' }) +
+      kpiC('Devoluções', curtoV()(-soma(dev, V)), 'voltaram ao estoque', -soma(dev, V), consA && -soma(consA.filter(m => consumoMov(m) < 0), V), X) +
+      kpiC('Descarte', curtoV()(soma(desc, VA)), 'sucata / descarte (D01)', soma(desc, VA), descA && soma(descA, VA), X, { inverso: true }) +
+      kpiC('Entradas', curtoV()(soma(ent, VA)), qtd(new Set(ent.map(m => m.doc)).size) + ' documento(s)', soma(ent, VA), entA && soma(entA, VA), X) +
+      kpiC('Materiais consumidos', qtd(new Set(sai.map(m => m.cod)).size), 'itens diferentes', new Set(sai.map(m => m.cod)).size, consA && new Set(consA.filter(m => consumoMov(m) > 0).map(m => m.cod)).size, X) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'cSerie', tit: 'Consumo nos últimos 6 períodos', dados: serie, dims: ['comp', 'mes'], padrao: 'comp', med: V, fmt: fmtV(), curto: curtoV(), atual: k => porComp ? k === (X.iv.comp || compDe(X.iv.ate || C.hoje)) : k === (X.iv.ate || C.hoje).slice(0, 7), nota: 'Clique numa coluna para usar aquele período.' }) +
+      quadro({ id: 'cPor1', tit: 'Consumo por…', dados: cons, dims: ['cc', 'fam', 'mat', 'pessoa', 'funcao', 'dep', 'mov'], padrao: 'cc', med: V, fmt: fmtV() }) +
+      quadro({ id: 'cPor2', tit: 'Materiais mais consumidos', dados: cons, dims: ['mat', 'fam', 'cc', 'pessoa'], padrao: 'mat', med: V, fmt: fmtV() }) +
+      quadro({ id: 'cDesc', tit: 'Descarte por…', dados: desc, dims: ['fam', 'mat', 'cc'], padrao: 'fam', med: VA, fmt: fmtV() }) +
+      '</div>' + matriz +
+      '<h2 class="secao" style="margin-top:28px">Movimentações do filtro <button class="btn peq" type="button" id="cDetCsv" style="margin-left:8px">CSV</button></h2><p class="nota">Saídas, entregas históricas e devoluções do período com os filtros. Clique para abrir o kardex.</p><div id="tBiCons">' + tDet.html + '</div>';
+    return { html, D: BI_DIM, ligar: () => {
+      ligarTabela($('#tBiCons'), tDet);
+      $('#cDetCsv').onclick = () => csv('consumo', cols, tDet.todas);
+      $('#cMzCsv').onclick = () => csv('consumo_cc_competencia', [{ t: 'Centro de custo', k: l => l.cc }].concat(comps.map(c => ({ t: rotComp(c), k: l => Math.round((l[c] || 0) * 100) / 100 }))).concat([{ t: 'Total', k: l => Math.round(l.t * 100) / 100 }]), lm);
+    } };
+  }
+
+  // ---------- Armazenagem ----------
+  const FAIXA_OC = ['1 Vazio', '2 Até 50%', '3 51 a 85%', '4 86 a 100%', '5 Acima de 100%', '6 Sem tipo de posição'];
+  function biArmazenagem(X) {
+    const occ = ocupacao(), f = X.f;
+    const pctDe = x => x ? Math.max(x.pPeso == null ? -1 : x.pPeso, x.pVol == null ? -1 : x.pVol) : 0;
+    const faixa = l => { const x = occ[l.cod], tp = C.mapaTP[l.tipoPos]; if (!x) return FAIXA_OC[0]; if (!tp || (!(tp.pesoMax > 0) && !(tp.vol > 0))) return FAIXA_OC[5]; const p = pctDe(x); return p > 100 ? FAIXA_OC[4] : p > 85 ? FAIXA_OC[3] : p > 50 ? FAIXA_OC[2] : FAIXA_OC[1]; };
+    const D = {
+      dep: { rot: 'Tipo de depósito', v: l => l.area }, aArm: { rot: 'Área de armazenamento', v: l => l.aArm }, tipoPos: { rot: 'Tipo de posição', v: l => l.tipoPos },
+      faixa: { rot: 'Ocupação', v: faixa, txt: c => c.slice(2), ordem: 1 }, loc: { rot: 'Endereço', v: l => l.cod }
+    };
+    const ends = biAplica(C.locais.filter(endArmz), D);
+    const ocup = ends.filter(l => occ[l.cod]), bloq = ends.filter(l => l.blEnt || l.blSai);
+    const capV = soma(ends, l => (C.mapaTP[l.tipoPos] || {}).vol || 0), usoV = soma(ends.filter(l => (C.mapaTP[l.tipoPos] || {}).vol > 0), l => (occ[l.cod] || {}).vol || 0);
+    const capP = soma(ends, l => (C.mapaTP[l.tipoPos] || {}).pesoMax || 0), usoP = soma(ends.filter(l => (C.mapaTP[l.tipoPos] || {}).pesoMax > 0), l => (occ[l.cod] || {}).peso || 0);
+    const ativosSaldo = C.mats.filter(m => m.ativo && m.saldo > 0 && (!f.fam || m.fam === f.fam));
+    const pend = ativosSaldo.filter(m => ['SEM_ESTRATEGIA', 'TRANSITORIO'].some(k => (m.locs[k] || 0) > 1e-9));
+    const semMed = ativosSaldo.filter(m => !(m.peso > 0) || !(m.vol > 0)), semEst = ativosSaldo.filter(m => !(C.estrat[m.cod] || []).some(x => !x.ignorar));
+    const acima = ends.filter(l => { const x = occ[l.cod]; return x && (pctDe(x) > 100 || x.naoPassa.length); });
+    const fora = biMovs(X.iv, m => /fora da ordem/i.test(String(m.obs || ''))), foraA = X.ant ? biMovs(X.ant, m => /fora da ordem/i.test(String(m.obs || ''))) : null;
+    const movsEnd = biMovs(X.iv, m => m.loc && m.loc !== '(sem local)' && C.mapaLoc[m.loc]);
+    const agOc = d => { const g = {}; ends.forEach(l => { const k = String(D[d].v(l) || ''); const x = g[k] = g[k] || { cap: 0, uso: 0 }; const tp = C.mapaTP[l.tipoPos] || {}; if (tp.vol > 0) { x.cap += tp.vol; x.uso += (occ[l.cod] || {}).vol || 0; } });
+      return Object.keys(g).filter(k => g[k].cap > 0).map(k => ({ k, r: k || '(sem informação)', v: g[k].uso / g[k].cap * 100 })); };
+    const pct = v => qtd(Math.round(v)) + '%';
+    const tAcima = tabela('biAcima', [
+      { t: 'Endereço', k: l => l.cod, h: l => '<strong>' + esc(l.cod) + '</strong>' }, { t: 'Tipo de posição', k: l => l.tipoPos, h: l => esc(l.tipoPos || '—') },
+      { t: 'Ocupação', k: l => pctDe(occ[l.cod]), h: l => seloOcup(occ[l.cod]) }, { t: 'Itens que não cabem', h: l => esc(occ[l.cod].naoPassa.join(', ') || '—') }
+    ], acima, { limite: 50 });
+    const tPend = tabela('biPendArmz', [
+      { t: 'Material', k: m => m.cod, h: m => '<strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) },
+      { t: 'SEM_ESTRATEGIA', num: 1, k: m => m.locs.SEM_ESTRATEGIA || 0, h: m => qtd(m.locs.SEM_ESTRATEGIA || 0) },
+      { t: 'TRANSITORIO', num: 1, k: m => m.locs.TRANSITORIO || 0, h: m => qtd(m.locs.TRANSITORIO || 0) }
+    ], pend, { clique: abrirKardex, limite: 50 });
+    const html = '<div class="kpis">' +
+      kpiC('Endereços', qtd(ends.length), qtd(ocup.length) + ' ocupados · ' + qtd(ends.length - ocup.length) + ' vazios', 0, null, X, { ir: 'wmsEnderecos:enderecos' }) +
+      kpiC('Ocupação em volume', capV ? pct(usoV / capV * 100) : '—', capV ? qtd(Math.round(usoV * 100) / 100) + ' de ' + qtd(Math.round(capV * 100) / 100) + ' m³' : 'sem tipo de posição com volume', 0, null, X, { cls: capV && usoV / capV > 0.85 ? 'atencao' : '' }) +
+      kpiC('Ocupação em peso', capP ? pct(usoP / capP * 100) : '—', capP ? qtd(Math.round(usoP)) + ' de ' + qtd(Math.round(capP)) + ' kg' : 'sem tipo de posição com peso', 0, null, X, { cls: capP && usoP / capP > 0.85 ? 'atencao' : '' }) +
+      kpiC('Bloqueados', qtd(bloq.length), qtd(bloq.filter(l => l.blEnt).length) + ' para entrada · ' + qtd(bloq.filter(l => l.blSai).length) + ' para saída', 0, null, X, { cls: bloq.length ? 'atencao' : '' }) +
+      kpiC('A endereçar', qtd(pend.length), 'itens em SEM_ESTRATEGIA ou TRANSITORIO', 0, null, X, { cls: pend.length ? 'alerta' : '', ir: VISIVEL.transferencia() ? 'transferencia' : '' }) +
+      kpiC('Cadastro incompleto', qtd(semMed.length + semEst.length), qtd(semMed.length) + ' sem medida · ' + qtd(semEst.length) + ' sem estratégia', 0, null, X, { cls: semMed.length + semEst.length ? 'atencao' : '', ir: VISIVEL.wmsEnderecos() ? 'wmsEnderecos:pend' : '' }) +
+      kpiC('Saídas fora da ordem', qtd(fora.length), 'FIFO/FEFO/LIFO com aviso aceito', fora.length, foraA && foraA.length, X, { inverso: true }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'aOc', tit: 'Ocupação em volume por…', D, dims: ['dep', 'aArm', 'tipoPos'], padrao: 'dep', agg: agOc, fmt: pct, nota: 'Volume ocupado ÷ volume dos tipos de posição. Itens sem medida não entram.' }) +
+      quadro({ id: 'aFx', tit: 'Endereços por ocupação', dados: ends, D, dims: ['faixa', 'dep'], padrao: 'faixa', med: () => 1, tipo: 'rosca', cores: { '1 Vazio': '#d7dfee', '2 Até 50%': '#80e0a7', '3 51 a 85%': '#69b3e7', '4 86 a 100%': '#e0a43a', '5 Acima de 100%': '#b3261e', '6 Sem tipo de posição': '#9aa5b8' } }) +
+      quadro({ id: 'aMov', tit: 'Endereços mais movimentados no período', dados: movsEnd, dims: ['loc', 'dep', 'mov'], padrao: 'loc', med: () => 1, fmt: v => qtd(v) + ' mov.' }) +
+      quadro({ id: 'aFora', tit: 'Saídas fora da ordem por…', dados: fora, dims: ['mat', 'pessoa', 'loc'], padrao: 'mat', med: () => 1, fmt: qtd }) +
+      '</div>' +
+      '<div class="grade g2" style="margin-top:24px"><div><h2 class="secao">Acima da capacidade</h2><p class="nota">Endereços acima de 100% em peso ou volume, ou com item maior que a posição.</p><div id="tBiAcima">' + tAcima.html + '</div></div>' +
+      '<div><h2 class="secao">A endereçar</h2><p class="nota">Saldo em locais de sistema: resolva em WMS → Transferência → Endereçar pendentes.</p><div id="tBiPend">' + tPend.html + '</div></div></div>';
+    return { html, D: Object.assign({ fam: BI_DIM.fam, mat: BI_DIM.mat, pessoa: BI_DIM.pessoa, mov: BI_DIM.mov }, D), ligar: () => { ligarTabela($('#tBiAcima'), tAcima); ligarTabela($('#tBiPend'), tPend); } };
+  }
+
+  // ---------- Empréstimos ----------
+  function biEmprestimos(X) {
+    const abas = Object.keys(ABA_EMP).filter(verMod), f = X.f;
+    const D = {
+      tipoEmp: { rot: 'Tipo', v: x => abaDoCod(x.cod), txt: a => (ABA_EMP[a] || {}).tipo || a },
+      mat: BI_DIM.mat, pessoa: { rot: 'Pessoa', v: x => x.pessoa || '' }, frente: { rot: 'Equipe / frente', v: x => x.frente || '' }, cc: { rot: 'Centro de custo', v: x => x.dest || '' },
+      comp: BI_DIM.comp, mes: BI_DIM.mes, fam: { rot: 'Família', v: x => (C.mapa[x.cod] || {}).fam || '' }, sitU: { rot: 'Situação', v: u => u.sit }
+    };
+    const doTipo = x => abas.includes(abaDoCod(x.cod));
+    const emp = biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, X.iv) && doTipo(m)), D);
+    const empA = X.ant ? biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, X.ant) && doTipo(m)), D) : null;
+    const f01 = {}; C.movs.forEach(m => { if (m.ativo && m.mov === 'F01') f01[m.doc + '|' + m.cod + '|' + m.pat] = m; });
+    const devs = (iv) => biAplica(C.movs.filter(m => m.ativo && m.mov === 'F02' && dentroIv(m.data, iv) && doTipo(m)).map(m => { const o = f01[m.docOrig + '|' + m.cod + '|' + m.pat]; return Object.assign({}, m, { pessoa: o ? o.pessoa : m.pessoa, frente: o ? o.frente : m.frente, dias: o ? dias(o.data, m.data) : null, atrasou: !!(o && o.prevista && m.data > o.prevista) }); }), D);
+    const dv = devs(X.iv), dvA = X.ant ? devs(X.ant) : null;
+    const abertos = biAplica(C.emprestimos.filter(e => e.q > 1e-9 && doTipo(e)), D), atr = abertos.filter(e => e.atraso > 0);
+    const uns = biAplica(C.unidades.filter(u => u.sit !== 'Baixada' && doTipo(u)), Object.assign({}, D, { pessoa: null, frente: null, cc: null }));
+    const manut = uns.filter(u => /manuten/i.test(u.sit)), insp = uns.filter(u => u.insp === 'vencida' || u.insp === 'sem'), inspV = uns.filter(u => u.insp === 'vence');
+    const taxa = l => l.length ? l.filter(x => x.atrasou).length / l.length * 100 : null;
+    const tm = l => { const v = l.filter(x => x.dias != null).map(x => x.dias); return v.length ? media(v) : null; };
+    const tAtr = tabela('biAtr', [
+      { t: 'Patrimônio', k: e => e.pat, h: e => '<strong>' + esc(e.pat || e.cod) + '</strong>' }, { t: 'Material', k: e => e.desc, h: e => esc(e.desc) },
+      { t: 'Com', k: e => e.frente || e.pessoa, h: e => esc(e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa) },
+      { t: 'Devolução prevista', k: e => e.prevista, h: e => fmtD(e.prevista) }, { t: 'Atraso', num: 1, k: e => e.atraso, h: e => '<span class="selo zerado">' + e.atraso + ' dia(s)</span>' }
+    ], atr.sort((a, b) => b.atraso - a.atraso), { clique: e => irRota(abaDoCod(e.cod) + '/abertos'), limite: 100 });
+    const extra = abas.length > 1 ? biSelExtra('tipoEmp', 'Tipo', abas.map(a => [a, ABA_EMP[a].tipo]), 'Todos') : '';
+    const html = '<div class="kpis">' +
+      kpiC('Em uso agora', qtd(abertos.length), 'emprestados e não devolvidos', 0, null, X, { ir: abas[0] + ':abertos' }) +
+      kpiC('Atrasados agora', qtd(atr.length), atr.length ? 'o mais antigo há ' + Math.max.apply(null, atr.map(e => e.atraso)) + ' dias' : 'nenhum', 0, null, X, { cls: atr.length ? 'alerta' : '' }) +
+      kpiC('Empréstimos no período', qtd(emp.length), qtd(new Set(emp.map(m => m.doc)).size) + ' documento(s)', emp.length, empA && empA.length, X) +
+      kpiC('Devolvidos com atraso', taxa(dv) == null ? '—' : qtd(Math.round(taxa(dv))) + '%', qtd(dv.length) + ' devolução(ões) no período', taxa(dv) || 0, dvA && taxa(dvA), X, { inverso: true }) +
+      kpiC('Tempo médio emprestado', tm(dv) == null ? '—' : qtd(Math.round(tm(dv) * 10) / 10) + ' dias', 'dos devolvidos no período', tm(dv) || 0, dvA && tm(dvA), X) +
+      kpiC('Em manutenção', qtd(manut.length), 'unidades paradas', 0, null, X, { cls: manut.length ? 'atencao' : '', ir: abas[0] + ':unidades' }) +
+      kpiC('Inspeção / calibração', qtd(insp.length), qtd(inspV.length) + ' vencem em ' + C.alertaInsp + ' dias', 0, null, X, { cls: insp.length ? 'alerta' : inspV.length ? 'atencao' : '', ir: abas[0] + ':inspecoes' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'mPor', tit: 'Empréstimos no período por…', dados: emp, D, dims: ['mat', 'pessoa', 'frente', 'cc', 'fam', 'tipoEmp'], padrao: 'mat', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'mSerie', tit: 'Empréstimos nos últimos 6 períodos', dados: biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, biJanela(X.iv, (biEstado().grp.mSerie || 'comp') === 'comp')) && doTipo(m)), D), D, dims: ['comp', 'mes'], padrao: 'comp', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'mUn', tit: 'Unidades por situação', dados: uns, D, dims: ['sitU', 'tipoEmp'], padrao: 'sitU', med: () => 1, tipo: 'rosca', cores: { 'Disponível': '#80e0a7', 'Emprestada': '#0047bb', 'Atrasada': '#b3261e', 'Em manutenção': '#e0a43a' } }) +
+      quadro({ id: 'mAtr', tit: 'Devoluções com atraso por…', dados: dv.filter(x => x.atrasou), D, dims: ['pessoa', 'frente', 'mat'], padrao: 'pessoa', med: () => 1, fmt: qtd }) +
+      '</div><h2 class="secao" style="margin-top:28px">Atrasados agora</h2><div id="tBiAtr">' + tAtr.html + '</div>';
+    return { html, extra, D, ligar: () => ligarTabela($('#tBiAtr'), tAtr) };
+  }
+
+  // ---------- Requisições ----------
+  function biRequisicoes(X) {
+    const apr = exigeAprovacao();
+    const D = {
+      status: { rot: 'Situação', v: s => s.status }, cc: { rot: 'Centro de custo', v: s => s.dest || '' }, solicitante: { rot: 'Solicitante', v: s => s.solicitante || '' },
+      pessoa: { rot: 'Retirar por', v: s => s.pessoa || '' }, comp: { rot: 'Competência', v: s => compDe(String(s.criada).slice(0, 10)), txt: rotComp, ordem: 1, periodo: periodoComp },
+      mes: { rot: 'Mês', v: s => String(s.criada).slice(0, 7), txt: rotMes, ordem: 1, periodo: periodoMes }
+    };
+    const sols = iv => biAplica(C.solicitacoes.filter(s => dentroIv(String(s.criada).slice(0, 10), iv)), D);
+    const S = apr ? sols(X.iv) : [], SA = apr && X.ant ? sols(X.ant) : null;
+    const abertas = apr ? biAplica(C.solicitacoes.filter(s => s.status === 'Pendente' || s.status === 'Aprovada'), D) : [];
+    const decid = S.filter(s => s.decidida && s.status !== 'Pendente' && s.status !== 'Cancelada');
+    const tAprov = media(decid.map(s => horas(s.criada, s.decidida)).filter(h => h != null && h >= 0));
+    const tAtend = media(S.filter(s => s.atendEm && s.decidida).map(s => horas(s.decidida, s.atendEm)).filter(h => h != null && h >= 0));
+    const aprovadas = S.filter(s => ['Aprovada', 'Atendida'].includes(s.status)), reduz = aprovadas.filter(s => s.itens.some(i => i.aprovada != null && i.aprovada < i.q));
+    const rej = S.filter(s => s.status === 'Rejeitada');
+    // requisições atendidas (S01), com ou sem aprovação: um fato por documento
+    const docs = iv => { const g = {}; biMovs(iv, m => m.mov === 'S01').forEach(m => { const d = g[m.doc] = g[m.doc] || { doc: m.doc, data: m.data, dest: m.dest, pessoa: m.pessoa, vt: 0, n: 0 }; d.vt += m.vt; d.n++; }); return Object.values(g); };
+    const rq = docs(X.iv), rqA = X.ant ? docs(X.ant) : null;
+    const DR = { cc: { rot: 'Centro de custo', v: d => d.dest || '' }, pessoa: { rot: 'Pessoa', v: d => d.pessoa || '' }, comp: BI_DIM.comp, mes: BI_DIM.mes };
+    const jan = biJanela(X.iv, (biEstado().grp.rSerie || 'comp') === 'comp'), rqS = docs(jan);
+    const agora = hojeStr() + 'T' + new Date().toTimeString().slice(0, 8);
+    const tAb = apr ? tabela('biReqAb', [
+      { t: 'Nº', k: s => s.num, h: s => '<strong>' + esc(s.num) + '</strong>' }, { t: 'Criada em', k: s => s.criada, h: s => fmtD(String(s.criada).slice(0, 10)) + ' ' + String(s.criada).slice(11, 16) },
+      { t: 'Solicitante', k: s => s.solicitante, h: s => esc(s.solicitante) }, { t: 'Centro de custo', k: s => s.dest, h: s => esc(s.dest || '') },
+      { t: 'Itens', num: 1, k: s => s.itens.length, h: s => qtd(s.itens.length) }, { t: 'Situação', k: s => s.status, h: s => '<span class="selo ' + (s.status === 'Pendente' ? 'repor' : 'maximo') + '">' + esc(s.status) + '</span>' },
+      { t: 'Esperando há', num: 1, k: s => horas(s.status === 'Pendente' ? s.criada : s.decidida, agora) || 0, h: s => dur(horas(s.status === 'Pendente' ? s.criada : s.decidida, agora)) }
+    ], abertas, { clique: () => irPara('requisicao'), limite: 100 }) : null;
+    const html = '<div class="kpis">' +
+      (apr ? kpiC('Abertas agora', qtd(abertas.length), qtd(abertas.filter(s => s.status === 'Pendente').length) + ' para aprovar · ' + qtd(abertas.filter(s => s.status === 'Aprovada').length) + ' para atender', 0, null, X, { cls: abertas.length ? 'atencao' : '', ir: 'requisicao' }) +
+        kpiC('Solicitações no período', qtd(S.length), qtd(S.filter(s => s.status === 'Atendida').length) + ' atendidas', S.length, SA && SA.length, X) +
+        kpiC('Tempo até aprovar', dur(tAprov), 'média, da criação à decisão', tAprov || 0, SA && media(SA.filter(s => s.decidida && s.status !== 'Pendente').map(s => horas(s.criada, s.decidida)).filter(h => h != null && h >= 0)), X, { inverso: true }) +
+        kpiC('Tempo até atender', dur(tAtend), 'média, da aprovação à entrega', tAtend || 0, SA && media(SA.filter(s => s.atendEm && s.decidida).map(s => horas(s.decidida, s.atendEm)).filter(h => h != null && h >= 0)), X, { inverso: true }) +
+        kpiC('Reduzidas', aprovadas.length ? qtd(Math.round(reduz.length / aprovadas.length * 100)) + '%' : '—', qtd(reduz.length) + ' aprovadas com quantidade menor', 0, null, X) +
+        kpiC('Rejeitadas', S.length ? qtd(Math.round(rej.length / S.length * 100)) + '%' : '—', qtd(rej.length) + ' no período', 0, null, X) : '') +
+      kpiC('Requisições atendidas', qtd(rq.length), 'documentos S01 no período', rq.length, rqA && rqA.length, X, { ir: 'movimentacoes:Saída' }) +
+      (semCusto() ? '' : kpiC('Valor requisitado', brlCurto(soma(rq, d => d.vt)), rq.length ? 'média ' + brl(soma(rq, d => d.vt) / rq.length) + ' por requisição' : 'S01 no período', soma(rq, d => d.vt), rqA && soma(rqA, d => d.vt), X, { inverso: true })) +
+      '</div><div class="grade g2">' +
+      (apr ? quadro({ id: 'rSit', tit: 'Solicitações do período por situação', dados: S, D, dims: ['status'], padrao: 'status', med: () => 1, tipo: 'rosca', cores: { Atendida: '#80e0a7', Pendente: '#e0a43a', Aprovada: '#69b3e7', Rejeitada: '#b3261e', Cancelada: '#9aa5b8' } }) +
+        quadro({ id: 'rPor', tit: 'Solicitações por…', dados: S, D, dims: ['cc', 'solicitante', 'pessoa'], padrao: 'cc', med: () => 1, fmt: qtd }) : '') +
+      quadro({ id: 'rSerie', tit: 'Requisições atendidas nos últimos 6 períodos', dados: rqS, D: DR, dims: ['comp', 'mes'], padrao: 'comp', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'rDocs', tit: 'Requisições atendidas por…', dados: rq, D: DR, dims: ['cc', 'pessoa'], padrao: 'cc', med: semCusto() ? () => 1 : d => d.vt, fmt: semCusto() ? qtd : brl }) +
+      '</div>' + (apr ? '<h2 class="secao" style="margin-top:28px">Abertas agora</h2><div id="tBiReqAb">' + tAb.html + '</div>' : '<p class="nota" style="margin-top:14px">A aprovação de requisições está desligada: os indicadores usam só as requisições atendidas (S01).</p>');
+    return { html, D: Object.assign({}, D, DR), ligar: () => { if (tAb) ligarTabela($('#tBiReqAb'), tAb); } };
+  }
+
+  // ---------- Inventário ----------
+  function biInventario(X) {
+    const f = X.f;
+    const conc = C.invs.filter(i => i.status === 'Concluído' && (!f.fam || !i.fam || i.fam === f.fam));
+    const noP = conc.filter(i => dentroIv(i.data, X.iv)), noA = X.ant ? conc.filter(i => dentroIv(i.data, X.ant)) : null;
+    const aj = biMovs(X.iv, m => m.mov === 'A01' || m.mov === 'A02'), ajA = X.ant ? biMovs(X.ant, m => m.mov === 'A01' || m.mov === 'A02') : null;
+    const sc = semCusto(), VJ = sc ? m => (m.mov === 'A01' ? 1 : -1) * m.q : m => (m.mov === 'A01' ? 1 : -1) * m.vt;
+    const sobra = soma(aj.filter(m => m.mov === 'A01'), VJ), falta = -soma(aj.filter(m => m.mov === 'A02'), VJ);
+    const ult = conc[0];
+    const DI = { inv: { rot: 'Inventário', v: i => i.data + ' ' + i.id, txt: k => fmtD(k.slice(0, 10)) + ' · ' + k.slice(11), ordem: 1 } };
+    const okIds = new Set(conc.map(i => i.id)), div = {};
+    C.invItens.forEach(x => { if (okIds.has(x['Inventário']) && Math.abs(num(x['Diferença'])) > 1e-9) { const c = String(x['Código']); div[c] = (div[c] || 0) + 1; } });
+    const divF = Object.keys(div).filter(c => { const m = C.mapa[c]; return m && (!f.fam || m.fam === f.fam) && (!f.mat || c === f.mat); }).map(c => ({ cod: c, n: div[c] }));
+    const venc = C.mats.filter(m => m.ativo && m.saldo > 0 && C.abc[m.cod] && C.abc[m.cod].vencido && (!f.fam || m.fam === f.fam)).map(m => Object.assign({ m }, C.abc[m.cod]));
+    const tVenc = tabela('biRot', [
+      { t: 'Classe', k: x => x.classe, h: x => '<strong>' + esc(x.classe) + '</strong>' }, { t: 'Material', k: x => x.m.cod, h: x => esc(x.m.cod + ' · ' + x.m.desc) },
+      { t: 'Última contagem', k: x => x.ult || '', h: x => x.ult ? fmtD(x.ult) : '<span class="nota">nunca</span>' }, { t: 'Deveria contar em', k: x => x.prox || '', h: x => x.prox ? fmtD(x.prox) : '—' }
+    ], venc, { clique: x => abrirKardex(x.m), limite: 100, ordem: { c: 3, d: 1 } });
+    const html = '<div class="kpis">' +
+      kpiC('Acuracidade', ult ? qtd(ult.acur) + '%' : '—', ult ? 'último inventário · ' + fmtD(ult.data) : 'nenhum inventário concluído', 0, null, X, { cls: ult && ult.acur < 95 ? 'atencao' : '', ir: 'inventario' }) +
+      kpiC('Acuracidade média', noP.length ? qtd(Math.round(media(noP.map(i => i.acur)) * 10) / 10) + '%' : '—', qtd(noP.length) + ' inventário(s) no período', noP.length ? media(noP.map(i => i.acur)) : 0, noA && noA.length ? media(noA.map(i => i.acur)) : null, X) +
+      kpiC('Itens com divergência', qtd(soma(noP, i => i.diverg)), 'de ' + qtd(soma(noP, i => i.contados)) + ' contados no período', soma(noP, i => i.diverg), noA && soma(noA, i => i.diverg), X, { inverso: true }) +
+      kpiC('Ajuste líquido', (sc ? qtd : brlCurto)(sobra - falta), 'sobras ' + (sc ? qtd : brl)(sobra) + ' · faltas ' + (sc ? qtd : brl)(falta), sobra - falta, ajA && soma(ajA, VJ), X) +
+      kpiC('Rotativo vencido', qtd(venc.length), 'itens com saldo e contagem atrasada', 0, null, X, { cls: venc.length ? 'atencao' : '' }) +
+      kpiC('Em andamento', qtd(C.invAbertos.length), C.invAbertos.map(i => i.id + ' · ' + i.status).slice(0, 2).join(' · ') || 'nenhum', 0, null, X, { ir: C.invAbertos.length ? 'inventario' : '' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'iAcur', tit: 'Acuracidade por inventário', dados: conc.slice(0, 12), D: DI, dims: ['inv'], padrao: 'inv', med: i => i.acur, fmt: v => qtd(Math.round(v * 10) / 10) + '%', filtra: false, nota: 'Últimos 12 inventários concluídos.' }) +
+      quadro({ id: 'iAj', tit: 'Ajustes de inventário no período por…', dados: aj, dims: ['fam', 'mat', 'dep', 'mov'], padrao: 'fam', med: VJ, fmt: sc ? qtd : brl, nota: 'Sobras (A01) positivas, faltas (A02) negativas.' }) +
+      quadro({ id: 'iDiv', tit: 'Materiais que mais divergem', dados: divF, D: { mat: { rot: 'Material', v: x => x.cod, txt: BI_DIM.mat.txt } }, dims: ['mat'], padrao: 'mat', med: x => x.n, fmt: v => qtd(v) + ' vez(es)', nota: 'Quantas vezes o material teve diferença nos inventários concluídos.' }) +
+      quadro({ id: 'iRot', tit: 'Rotativo vencido por classe', dados: venc, D: { classe: { rot: 'Classe', v: x => x.classe, txt: c => 'Classe ' + c } }, dims: ['classe'], padrao: 'classe', med: () => 1, tipo: 'rosca', filtra: false }) +
+      '</div><h2 class="secao" style="margin-top:28px">Rotativo vencido</h2><p class="nota">Curva ABC: contagem a cada ' + esc(String(C.cfg['Inventário rotativo: dias entre contagens A/B/C'] || '30/90/180')) + ' dias.</p><div id="tBiRot">' + tVenc.html + '</div>';
+    return { html, D: BI_DIM, ligar: () => ligarTabela($('#tBiRot'), tVenc) };
   }
   // ------------------------------------------------------------------ PAINEL · EPI
   function mediana(v) { if (!v.length) return null; const a = v.slice().sort((x, y) => x - y); const k = Math.floor(a.length / 2); return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2; }
@@ -818,14 +1298,13 @@
     return { ents, intervalos, ultimas, primeira };
   }
 
-  function renderPainelEPI() {
-    const el = $('#aba-painel');
-    const F = UI.epi = UI.epi || { preset: 'tudo', de: '', ate: '', fam: '', funcao: '', aberto: {} };
-    const iv = intervalo(F.preset, F.de, F.ate);
+  function biEPI(X) {
+    const F = { fam: X.f.fam || '', funcao: X.f.funcao || '', pessoa: X.f.pessoa || '', cc: X.f.cc || '', aberto: (UI.epiAberto = UI.epiAberto || {}) };
+    const iv = X.iv;
     const dentro = d => (!iv.de || d >= iv.de) && (!iv.ate || d <= iv.ate);
     const A = analiseEPI();
-    const filtroF = x => (!F.fam || x.fam === F.fam) && (!F.funcao || x.funcao === F.funcao);
-    const ents = A.ents.filter(m => dentro(m.data) && filtroF(m));
+    const filtroF = x => (!F.fam || x.fam === F.fam) && (!F.funcao || x.funcao === F.funcao) && (!F.pessoa || x.pessoa === F.pessoa);
+    const ents = A.ents.filter(m => dentro(m.data) && filtroF(m) && (!F.cc || m.dest === F.cc));
     const ints = A.intervalos.filter(i => i.valido && dentro(i.de) && filtroF(i));
     const fams = Array.from(new Set(A.ents.map(m => m.fam))).sort();
     const funcoes = Array.from(new Set(C.pessoas.map(p => p.funcao).filter(Boolean))).sort();
@@ -911,23 +1390,31 @@
       { t: 'Última entrega', k: r => r.data, h: r => fmtD(r.data) + ' · ' + qtd(r.q) + ' unid.' + (r.ca ? ' · CA ' + esc(r.ca) : '') }
     ], prev, { limite: 100 });
 
-    const famOpts = '<option value="">Todos os tipos</option>' + fams.map(f => '<option value="' + esc(f) + '"' + (f === F.fam ? ' selected' : '') + '>' + esc(f.replace(/^EPI\s*-\s*/i, '')) + '</option>').join('');
-    const funOpts = '<option value="">Todas as funções</option>' + funcoes.map(f => '<option' + (f === F.funcao ? ' selected' : '') + '>' + esc(f) + '</option>').join('');
-    el.innerHTML = modoPainel() +
-      '<div class="filtros">' +
-      '<div class="campo"><label>Período</label>' + selPreset('ePreset', F.preset) + '</div>' +
-      (F.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="eDe" value="' + esc(F.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="eAte" value="' + esc(F.ate) + '"></div>' : '') +
-      '<div class="campo"><label>Tipo de EPI</label><select id="eFamE">' + famOpts + '</select></div>' +
-      '<div class="campo"><label>Função</label><select id="eFun">' + funOpts + '</select></div>' +
-      '<span class="nota" style="padding-bottom:10px">' + esc(rotIntervalo(iv)) + ' · inclui as entregas históricas das fichas</span></div>' +
-      '<div class="kpis">' +
-      kpi('Entregas de EPI', qtd(ents.length), qtd(unid) + ' unidades', '') +
-      kpi('Pessoas atendidas', qtd(pessoasN), 'no período', '') +
-      kpi('Custo total', brlCurto(custo), 'preço de referência do CA ou custo médio', '') +
-      kpi('Custo de reposição', brlCurto(repo.reduce((s, m) => s + m.custo, 0)), 'sem o kit de admissão', '') +
-      kpi('Trocas previstas', qtd(prev.length), 'nos próximos 15 dias', prev.length ? 'atencao' : '') +
-      kpi('CAs vencendo', qtd(casAlerta.length), casSemVal ? casSemVal + ' CA(s) sem validade cadastrada' : 'em ' + C.alertaVal + ' dias', casAlerta.length ? 'alerta' : '') +
-      '</div>' +
+    const sc = semCusto(), VC = sc ? m => m.q : m => m.custo;
+    const entsA = X.ant ? A.ents.filter(m => dentroIv(m.data, X.ant) && filtroF(m) && (!F.cc || m.dest === F.cc)) : null;
+    const higi = biMovs(iv, m => m.mov === 'E04'), conv = biMovs(iv, m => m.mov === 'S03');
+    const porCompE = (biEstado().grp.epSerie || 'comp') === 'comp', janE = biJanela(iv, porCompE);
+    const serieE = A.ents.filter(m => dentroIv(m.data, janE) && filtroF(m) && (!F.cc || m.dest === F.cc));
+    const DE = {
+      comp: BI_DIM.comp, mes: BI_DIM.mes, fam: { rot: 'Tipo de EPI', v: m => m.fam || '', txt: semEPI }, funcao: { rot: 'Função', v: m => m.funcao || '' },
+      pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' }, ca: { rot: 'CA', v: m => m.ca || '', txt: c => 'CA ' + c + (C.mapaCA[c] ? ' · ' + C.mapaCA[c].fab : '') }, cc: { rot: 'Centro de custo', v: m => m.dest || '' },
+      kit: { rot: 'Motivo', v: m => m.kit ? 'Kit de admissão' : 'Reposição' }
+    };
+    const html = '<div class="kpis">' +
+      kpiC('Entregas de EPI', qtd(ents.length), qtd(unid) + ' unidades', ents.length, entsA && entsA.length, X) +
+      kpiC('Pessoas atendidas', qtd(pessoasN), 'no período', pessoasN, entsA && new Set(entsA.map(m => m.pessoa)).size, X) +
+      (sc ? '' : kpiC('Custo total', brlCurto(custo), 'preço de referência do CA ou custo médio', custo, entsA && soma(entsA, m => m.custo), X, { inverso: true }) +
+        kpiC('Custo de reposição', brlCurto(repo.reduce((s, m) => s + m.custo, 0)), 'sem o kit de admissão', repo.reduce((s, m) => s + m.custo, 0), entsA && soma(entsA.filter(m => !m.kit), m => m.custo), X, { inverso: true })) +
+      kpiC('Higienização', qtd(soma(higi, m => m.q)), unid ? qtd(Math.round(soma(higi, m => m.q) / unid * 100)) + '% das unidades entregues voltaram (E04)' : 'devoluções E04 no período', 0, null, X) +
+      kpiC('Convidados', qtd(conv.length), sc ? 'entregas S03 no período' : brl(soma(conv, m => m.vt)) + ' em entregas S03', 0, null, X) +
+      kpiC('Trocas previstas', qtd(prev.length), 'nos próximos ' + C.alertaTroca + ' dias', 0, null, X, { cls: prev.length ? 'atencao' : '' }) +
+      kpiC('CAs vencendo', qtd(casAlerta.length), casSemVal ? casSemVal + ' CA(s) sem validade cadastrada' : 'em ' + C.alertaCA + ' dias', 0, null, X, { cls: casAlerta.length ? 'alerta' : '' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'epSerie', tit: (sc ? 'Unidades de EPI' : 'Custo de EPI') + ' nos últimos 6 períodos', dados: serieE, D: DE, dims: ['comp', 'mes'], padrao: 'comp', med: VC, fmt: fmtV(), curto: curtoV() }) +
+      quadro({ id: 'epPor', tit: (sc ? 'Unidades' : 'Custo') + ' de EPI por…', dados: ents, D: DE, dims: ['funcao', 'fam', 'pessoa', 'ca', 'cc'], padrao: 'funcao', med: VC, fmt: fmtV() }) +
+      quadro({ id: 'epKit', tit: 'Kit de admissão × reposição', dados: ents, D: DE, dims: ['kit'], padrao: 'kit', med: VC, fmt: fmtV(), curto: curtoV(), tipo: 'rosca', filtra: false, cores: { 'Kit de admissão': '#69b3e7', 'Reposição': '#0047bb' } }) +
+      quadro({ id: 'epUni', tit: 'Unidades entregues por…', dados: ents, D: DE, dims: ['fam', 'ca', 'funcao', 'pessoa'], padrao: 'fam', med: m => m.q, fmt: qtd }) +
+      '</div><p class="nota" style="margin-top:8px">Inclui as entregas históricas das fichas; entregas a convidados (S03) ficam fora da análise por pessoa.</p>' +
       '<h2 class="secao">Durabilidade por tipo de EPI</h2><p class="nota">Dias de uso por unidade = intervalo entre duas entregas do mesmo tipo para a mesma pessoa ÷ quantidade entregue. A última entrega de cada pessoa ainda está em uso e não entra na conta. Macacão e jaqueta dos 30 primeiros dias (kit de rodízio) não contam. Clique num tipo para ver por CA e o custo por dia.</p>' +
       tFam +
       '<div class="grade g2" style="margin-top:24px">' +
@@ -937,30 +1424,26 @@
       '<h2 class="secao" style="margin-top:28px">Consumo por pessoa</h2><p class="nota">Custo de reposição = entregas fora do kit de admissão, por 30 dias de contrato no período. "Acima da função" = mais de 1,5× a média da mesma função.</p><div id="tEpiPes">' + tPes.html + '</div>' +
       (casAlerta.length ? '<h2 class="secao" style="margin-top:28px">CAs vencidos ou vencendo</h2>' + '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">CA</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Fabricante</th><th class="sem-ordem">Validade</th></tr></thead><tbody>' + casAlerta.map(c => '<tr><td><strong>' + esc(c.ca) + '</strong></td><td>' + esc(c.tipo) + '</td><td>' + esc(c.fab) + '</td><td>' + seloSit(c.validade < C.hoje ? 'Vencido' : 'Vencendo') + ' ' + fmtD(c.validade) + '</td></tr>').join('') + '</tbody></table></div>' : '');
 
-    ligarModo(el);
-    $('#ePreset').onchange = e => { F.preset = e.target.value; if (F.preset === 'pers' && !F.de) { const x = intervalo('90'); F.de = x.de; F.ate = x.ate; } renderPainelEPI(); };
-    if ($('#eDe')) { $('#eDe').onchange = e => { F.de = e.target.value; renderPainelEPI(); }; $('#eAte').onchange = e => { F.ate = e.target.value; renderPainelEPI(); }; }
-    $('#eFamE').onchange = e => { F.fam = e.target.value; renderPainelEPI(); };
-    $('#eFun').onchange = e => { F.funcao = e.target.value; renderPainelEPI(); };
-    $$('[data-fam]', el).forEach(tr => tr.onclick = () => { F.aberto[tr.dataset.fam] = !F.aberto[tr.dataset.fam]; renderPainelEPI(); });
-    ligarTabela($('#tEpiFun'), tFun); ligarTabela($('#tEpiPrev'), tPrev); ligarTabela($('#tEpiPes'), tPes);
-    $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+    return { html, D: Object.assign({ fam: BI_DIM.fam, cc: BI_DIM.cc }, { funcao: { rot: 'Função', v: m => m.funcao || '' }, pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' } }), ligar: el => {
+      $$('[data-fam]', el).forEach(tr => tr.onclick = () => { F.aberto[tr.dataset.fam] = !F.aberto[tr.dataset.fam]; renderPainel(); });
+      ligarTabela($('#tEpiFun'), tFun); ligarTabela($('#tEpiPrev'), tPrev); ligarTabela($('#tEpiPes'), tPes);
+      $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+    } };
   }
 
   // ------------------------------------------------------------------ FICHA DE EPI (NR-6) por pessoa
   // Ficha de EPI por pessoa: escolhe a pessoa e abre a ficha para imprimir
-  function renderPainelFicha() {
-    const el = $('#aba-painel');
+  function renderFichaEpi() {
+    const el = $('#aba-fichaEpi');
     const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEntregaEPI(m.fam) && m.mov !== 'S03' && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
     const lista = C.pessoas.filter(p => p.ativo || ent[p.nome]);
-    el.innerHTML = modoPainel() + '<div class="painel" style="margin-top:16px"><h3>Ficha de EPI</h3><div class="form-grade">' +
+    el.innerHTML = '<div class="painel"><h3>Ficha de EPI</h3><div class="form-grade">' +
       '<div class="campo largo"><label>Pessoa</label><select id="fiPessoa"><option value="">Selecione…</option>' + lista.map(p => '<option value="' + esc(p.nome) + '">' + esc(p.nome + (p.funcao ? ' · ' + p.funcao : '') + (ent[p.nome] ? ' · ' + ent[p.nome].n + ' entrega(s)' : ' · sem entregas')) + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>&nbsp;</label><button class="btn prim" type="button" id="fiAbrir">Abrir ficha</button></div></div>' +
       '<p class="nota">A ficha mostra todas as entregas e devoluções de EPI da pessoa, com CA e assinatura, pronta para imprimir ou salvar em PDF.</p></div>' +
       '<div class="tab-wrap" style="margin-top:16px"><table><thead><tr><th class="sem-ordem">Pessoa</th><th class="sem-ordem">Função</th><th class="sem-ordem num">Entregas</th><th class="sem-ordem">Última entrega</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       lista.filter(p => ent[p.nome]).map(p => '<tr><td><strong>' + esc(p.nome) + '</strong></td><td>' + esc(p.funcao || '') + '</td><td class="num">' + ent[p.nome].n + '</td><td>' + fmtD(ent[p.nome].ult) + '</td><td><button class="btn peq" type="button" data-ficha="' + esc(p.nome) + '">Ficha de EPI</button></td></tr>').join('') +
       '</tbody></table></div>';
-    ligarModo(el);
     $('#fiAbrir').onclick = () => { const p = $('#fiPessoa').value; if (!p) { toast('Escolha a pessoa.', 'erro'); return; } abrirFichaEPI(p); };
     $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
   }
@@ -5754,6 +6237,7 @@
   const svg = (n, t) => '<svg class="ico" viewBox="0 0 24 24" width="' + (t || 20) + '" height="' + (t || 20) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICO[n] + '</svg>';
   /** sub-rotas: [ler, gravar] o estado da tela */
   const SUBROTA = {
+    painel: [() => UI.pAss || 'geral', v => { UI.pAss = BI_ASSUNTOS.some(a => a[0] === v) ? v : 'geral'; }],
     cadastros: [() => UI.cad, v => { UI.cad = v; }],
     administracao: [() => UI.adm, v => { UI.adm = v; }],
     ferramentas: [() => UI.ferrs.ferramentas.vista || 'abertos', v => { UI.ferrs.ferramentas.vista = v; }],
@@ -5771,12 +6255,12 @@
     const it = (r, rot, filhos) => ({ r, rot, filhos });
     return [
       { r: 'inicio', rot: 'Início', ico: 'inicio' },
-      { r: 'painel', rot: 'Painel', ico: 'painel' },
+      { id: 'p', rot: 'Painel', ico: 'painel', itens: biAssuntos().map(a => it('painel/' + a[0], a[1])) },
       { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
       { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
       { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
-      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('quimicos', 'Químicos e FDS')] },
+      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
       { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
     ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
@@ -6128,7 +6612,7 @@
     inicio: renderInicio, painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
-    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos,
+    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
     wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia
   };
@@ -6138,6 +6622,7 @@
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
     requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
     ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
+    fichaEpi: () => (verMod('epi') || verMod('painel')) && C.mats.some(m => m.epi),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
     wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'),
