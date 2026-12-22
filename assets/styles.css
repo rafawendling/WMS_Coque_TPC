@@ -646,3 +646,6 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .bi-col .coluna { min-width: 0; }
 .bi-col .coluna .v { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) { .bi-col .coluna .v { font-size: 9px; } .bi-col + .rot-colunas span { font-size: 9px; } }
+.dt-cab { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; padding-bottom: 10px; border-bottom: 1px solid var(--gray-100); margin-bottom: 8px; }
+.dt-cab strong { font-size: 16px; color: var(--blue-2728); }
+.dt-acoes { margin-left: auto; display: flex; gap: 8px; }

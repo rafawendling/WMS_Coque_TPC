@@ -105,8 +105,9 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   que devolve `{ html, D (dimensões que os filtros entendem), extra (filtros próprios), ligar }`. Seção PAINEL do app.js.
 - Filtros globais em `UI.bi` (período `BI_PRESETS`, padrão 30 dias; medição pela `compDe`/`periodoDe`; comparação `biAnterior`;
   `f` = filtros por dimensão; `frot` = texto dos chips; `grp` = "Agrupar por" de cada quadro; `tab` = quadro em tabela).
-- `quadro(o)`: gráfico de barras, colunas ou rosca + tabela + CSV; clique numa barra grava `UI.bi.f[dimensão]` (período, se a dimensão
-  tem `periodo`). `biAplica` só aplica os filtros que as dimensões do assunto conhecem (os outros ficam como chip riscado). `kpiC` = KPI com variação.
+- `quadro(o)`: gráfico de barras, colunas ou rosca + tabela + CSV. Clique numa barra abre a janela de detalhamento (`biDetalhe`: registros
+  da barra com colunas por tipo em `biDetCols`/`BI_DET_Q`, CSV e clique para o kardex, que volta à janela ao fechar); na janela, o botão
+  "Filtrar a página por isto" grava `UI.bi.f[dimensão]` (ou "Usar este período", se a dimensão tem `periodo`). `biAplica` só aplica os filtros que as dimensões do assunto conhecem (os outros ficam como chip riscado). `kpiC` = KPI com variação.
 - Visões salvas: do usuário em `lerPrefs`/`salvarPrefs` (chave `paineis`, tratada no `cloudflare/src/index.js`); compartilhadas na Config
   "Painel: visões compartilhadas" (JSON), gravadas pela ação `salvarVisoesPainel` (permissão `config`).
 - O Painel de EPI antigo virou o assunto EPI (`biEPI`); a Ficha de EPI saiu do Painel e foi para Segurança (aba `fichaEpi`, `renderFichaEpi`).
