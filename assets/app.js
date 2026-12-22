@@ -287,12 +287,28 @@
 
   async function gravar(acao, dados, botao, msgOk) {
     if (botao) { botao.disabled = true; botao.dataset.t = botao.textContent; botao.textContent = 'Gravando…'; }
-    const r = await enviar(acao, dados);
+    let r = await enviar(acao, dados);
+    // avisos de armazenagem (capacidade / estratégia em "Avisar"): confirma e reenvia
+    if (!r.ok && r.avisosArmz && await confirmarAvisosArmz(r.avisosArmz)) r = await enviar(acao, Object.assign({}, dados, { confirmarArmz: true }));
+    else if (!r.ok && r.avisosArmz) r = { ok: false, sessao: true };
     if (botao) { botao.disabled = false; botao.textContent = botao.dataset.t; }
     if (!r.ok) { if (!r.sessao && !r.trocarSenha) toast(r.erro || 'Erro ao gravar.', 'erro'); return null; }
     toast(typeof msgOk === 'function' ? msgOk(r) : msgOk);
+    if (r.semMedida && r.semMedida.length) setTimeout(() => toast('Capacidade não conferida para ' + r.semMedida.length + ' item(ns) sem peso ou medidas: ' + r.semMedida.slice(0, 5).join(', ') + (r.semMedida.length > 5 ? '…' : '') + '.', 'erro'), 3500);
     await recarregar();
     return r;
+  }
+
+  /** janela "Avisos de armazenagem": resolve true para lançar mesmo assim */
+  function confirmarAvisosArmz(avisos) {
+    return new Promise(ok => {
+      abrirModal('Avisos de armazenagem', '<ul class="lista-erros">' + avisos.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' +
+        '<p class="nota">Se lançar mesmo assim, o aviso fica registrado na observação da movimentação.</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="azVoltar">Voltar e corrigir</button><button class="btn prim" type="button" id="azLancar">Lançar mesmo assim</button></div>', 'peq', true);
+      const fim = v => { fecharModal(); ok(v); };
+      $('#azVoltar').onclick = () => fim(false);
+      $('#azLancar').onclick = () => fim(true);
+    });
   }
 
   async function recarregar() {
@@ -1535,9 +1551,11 @@
     // saldo no local depois de cada linha (na ordem da lista)
     const sim = {};
     const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (C.mapa[cod].locs[loc] || 0); return k; };
+    // armazenagem: ocupação do destino antes → depois e estratégia (quando algum controle está ligado)
+    const az = ['E01', 'E02', 'E03', 'E05', 'T01', 'F02'].includes(L.mov) && armzLigado() ? { occ: ocupacao(), add: {} } : null;
     box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">' + (transf ? 'Origem → destino' : 'Local') + '</th><th class="sem-ordem num">Quantidade</th>' +
       (ent ? '<th class="sem-ordem num">Valor unit.</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th>' : '') +
-      '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th><th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
+      '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th>' + (az ? '<th class="sem-ordem">Armazenagem no destino</th>' : '') + '<th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       L.itens.map((i, k) => {
         const m = C.mapa[i.codigo];
         const vu = ent ? i.valorUnitario : m.cm;
@@ -1549,6 +1567,7 @@
           '<td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + (transf && Math.abs(sim[ko]) < 1e-9 ? ' <span class="selo maximo">total</span>' : '') + '</td>' +
           (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
           '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
+          (az ? '<td>' + celulaArmzLanc(az, m, transf ? i.localDestino : i.local, i.quantidade) + '</td>' : '') +
           '<td class="num">' + brl(vu * i.quantidade) + '</td><td><button class="btn peq perigo" type="button" data-rm="' + k + '">Remover</button></td></tr>';
       }).join('') + '</tbody></table></div><p class="nota" style="text-align:right">' + L.itens.length + ' itens · ' + brl(total) + (ent ? '' : ' (pelo último custo)') + '</p>';
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
@@ -4647,6 +4666,35 @@
     const usados = new Set((S.linhas || []).map(x => x.tipoDeposito));
     return usados.has(l.area) ? {} : { tipoDeposito: l.area, areaArm: l.aArm, tipoPos: l.tipoPos };
   }
+  /** algum controle de armazenagem ligado (capacidade ou estratégia) */
+  const armzLigado = () => [C.cfg['Armazenagem: checagem de capacidade'], C.cfg['Armazenagem: material fora do tipo de depósito ou da área']].some(v => v && v !== 'Desligado');
+  /** o endereço serve em alguma linha ativa da estratégia? (mesma regra do servidor, sem nº máx. e quantidade máxima) */
+  function estrServe(m, l) {
+    const ls = (C.estrat[m.cod] || []).filter(x => !x.ignorar);
+    if (!ls.length) return { ok: false, txt: 'sem estratégia' };
+    let motivo = 'depósito ' + l.area + ' fora da estratégia';
+    const i = ls.findIndex(x => {
+      if (x.tipoDeposito !== l.area) return false;
+      if (x.areaFixa && x.areaArm && x.areaArm !== l.aArm) { motivo = 'área ' + x.areaArm + ' fixa'; return false; }
+      if (x.tipoFixo && x.tipoPos && x.tipoPos !== l.tipoPos) { motivo = 'tipo ' + x.tipoPos + ' fixo'; return false; }
+      return true;
+    });
+    return i >= 0 ? { ok: true, txt: 'linha ' + (i + 1) } : { ok: false, txt: motivo };
+  }
+  /** célula da linha do lançamento: ocupação do destino agora → depois e situação na estratégia */
+  function celulaArmzLanc(az, m, loc, q) {
+    const l = C.mapaLoc[loc]; if (!l) return '';
+    if (!l.partes.length) return '<span class="nota">local especial</span>';
+    const tp = C.mapaTP[l.tipoPos], x = az.occ[loc] || { peso: 0, vol: 0 }, a = az.add[loc] = az.add[loc] || { peso: 0, vol: 0 };
+    const p0 = x.peso + a.peso, v0 = x.vol + a.vol;
+    a.peso += q * (m.peso || 0); a.vol += q * (m.vol || 0);
+    const pc = (v, max) => max > 0 ? Math.round(v / max * 100) : null;
+    const sel = (de, para) => para == null ? '—' : de + '% → <span class="selo ' + (para > 100 ? 'zerado' : para > 85 ? 'repor' : 'ok') + '">' + para + '%</span>';
+    let h = !tp ? '<span class="nota">sem tipo de posição</span>' : !(m.peso > 0) || !(m.vol > 0) ? '<span class="nota">item sem medida</span>'
+      : 'peso ' + sel(pc(p0, tp.pesoMax), pc(p0 + q * m.peso, tp.pesoMax)) + ' · vol. ' + sel(pc(v0, tp.vol), pc(v0 + q * m.vol, tp.vol)) + (m.alt > 0 && !cabeMedidas(m, tp) ? ' <span class="selo zerado">não passa</span>' : '');
+    const e = estrServe(m, l);
+    return h + '<br><span class="selo ' + (e.ok ? 'ok' : 'repor') + '">' + esc(e.ok ? 'estratégia: ' + e.txt : 'fora: ' + e.txt) + '</span>';
+  }
   /** WMS → Materiais: aplicar a mesma estratégia em vários materiais selecionados */
   function aplicarEstLote(set) {
     const cods = Array.from(set); if (!cods.length) return;
@@ -4915,12 +4963,16 @@
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
     ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material']
   ];
+  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área'];
   function htmlAdmArmz() {
     const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
     const nSem = C.mats.filter(m => m.ativo && !(C.estrat[m.cod] || []).some(l => !l.ignorar)).length;
     return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
-      ARMZ_CHAVES.map(c => { const n = c[0].replace('Armazenagem: ', ''); return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td><span class="selo">' + esc(C.cfg[c[0]] || c[1]) + '</span></td><td class="nota">chega numa próxima etapa</td></tr>'; }).join('') +
-      '</tbody></table><p class="nota">Os controles são liberados um a um nas próximas etapas, todos começando desligados.</p></div>' +
+      ARMZ_CHAVES.map((c, i) => { const n = c[0].replace('Armazenagem: ', ''), v = C.cfg[c[0]] || c[1];
+        return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td>' +
+          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + ['Desligado', 'Avisar', 'Bloquear'].map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
+          '</td><td class="nota">' + (ARMZ_PRONTO_CLI.includes(c[0]) ? 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.' : 'chega numa próxima etapa') + '</td></tr>'; }).join('') +
+      '</tbody></table><p class="nota">Valem nas entradas, no destino da transferência e na devolução de empréstimo. Inventário e estorno ficam fora. Locais especiais e endereços sem tipo de posição não entram na conta da capacidade; item sem peso ou medidas só gera aviso depois de lançar.</p></div>' +
       '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
       '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +
       '<li>Com estratégia: testa as linhas na ordem (Seq.). Em cada uma, primeiro o local padrão, depois um endereço que já tem o item (até o limite %), depois um vazio, respeitando área, tipo de posição, nº máx. de endereços, quantidade máxima e capacidade. Sem "fixo", tenta primeiro com a regra e depois sem ela.</li>' +
@@ -4933,6 +4985,7 @@
   function ligarAdmArmz(el) {
     if ($('#azSalvar')) $('#azSalvar').onclick = async e => {
       const parametros = { 'Armazenagem: desempate da estratégia': $('#azDes').value };
+      $$('[data-azc]').forEach(s => { parametros[ARMZ_CHAVES[+s.dataset.azc][0]] = s.value; });
       if (await gravar('salvarConfigArmazenagem', { parametros }, e.target, 'Configuração salva.')) renderEstrategia();
     };
   }

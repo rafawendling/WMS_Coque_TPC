@@ -55,6 +55,10 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - Medidas gravadas sempre em m, kg e m³; a tela converte de cm, mm e g. Funções no Code.gs: seção "Armazenagem"; no app.js: seção ARMAZENAGEM.
 - Chaves `Armazenagem: …` em `CONFIG_PADRAO`. Só ligam as que estão em `ARMZ_PRONTO` (próximas etapas: capacidade, área permitida, saldo por lote, saída FIFO/FEFO/LIFO, estratégia de entrada).
   Tudo isso está só no ambiente de testes (ramo `armazenagem-etapa1`) até o ok final do Rafael.
+- Etapa 2 (pronta): `armzChecar_` roda depois de `validarGrupos_` em `movimentar_` (só lançamentos das telas, não os internos) e em
+  `importarLancamentos_`, para E01–E05, T01 (destino) e F02. Bloquear = erro; Avisar = devolve `avisosArmz` e o site reenvia com
+  `confirmarArmz` (o aviso vai para a observação). Item sem peso/medidas volta em `semMedida` (só aviso depois de lançar).
+  No site: `gravar()` mostra a janela de avisos; `celulaArmzLanc` mostra a ocupação antes → depois na linha do lançamento.
 - Permissão `armazenagem` (módulo `cad_armazenagem`): tipos de posição, áreas de armazenamento e estratégia.
 - Menu **WMS**: Entradas, Transferência, Inventário, Estoque (repetido de Consultar), Materiais e Endereços (as abas `wmsMateriais`
   e `wmsEnderecos` usam o mesmo `renderCadastros`, ver `cadWms()`) e Estratégia (`renderEstrategia`). Gestão → Cadastros ficou com CAs,

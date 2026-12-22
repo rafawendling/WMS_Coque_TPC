@@ -1565,8 +1565,91 @@ function movimentar_(d, eu, token, interno) {
   if (c === 'S01' && !interno && sim_(config_()['Requisição exige aprovação'])) erro_('A requisição exige aprovação: crie uma solicitação na tela Requisição.');
   const erros = validarGrupos_([d], eu, ctx);
   if (erros.length) erro_(erros[0]);
+  // armazenagem (capacidade e estratégia): só nos lançamentos feitos pelas telas; os internos (inventário, cadastro de patrimônio, carga) ficam fora
+  const az = interno ? null : armzChecar_([d], ctx);
+  if (az && az.erros.length) erro_(az.erros.join(' | '));
+  if (az && az.avisos.length && !d.confirmarArmz) return { ok: false, avisosArmz: az.avisos, erro: 'Avisos de armazenagem: confirme para lançar.' };
   const ids = gravarGrupos_([d], eu, ctx);
-  return { ok: true, ids: ids, documento: ids.documentos[0], checklists: ids.checklists || [] };
+  return { ok: true, ids: ids, documento: ids.documentos[0], checklists: ids.checklists || [], semMedida: az ? az.semMedida : [] };
+}
+
+// ---------------------------------------------------------------------------
+// Armazenagem nos lançamentos: capacidade do endereço e estratégia do material
+// Roda depois de validarGrupos_ (o saldo em ctx já está como fica depois do lançamento).
+// Modo de cada controle em Configurações: Desligado / Avisar / Bloquear. Avisos aceitos vão para a observação do lançamento.
+// ---------------------------------------------------------------------------
+const ARMZ_MOVS = ['E01', 'E02', 'E03', 'E04', 'E05', 'T01', 'F02'];
+function armzChecar_(grupos, ctx) {
+  const cfg = config_();
+  const mCap = cfg['Armazenagem: checagem de capacidade'] || 'Desligado', mEst = cfg['Armazenagem: material fora do tipo de depósito ou da área'] || 'Desligado';
+  const out = { erros: [], avisos: [], semMedida: [] };
+  if (mCap === 'Desligado' && mEst === 'Desligado') return out;
+  const tps = {}; ler_(ABA.TIPOS_POS).forEach(function (t) { tps[String(t['Tipo']).toUpperCase()] = t; });
+  const locs = {}; ler_(ABA.LOCAIS).forEach(function (l) {
+    locs[String(l['Código']).trim().toUpperCase()] = { dep: String(l['Área'] || '').trim().toUpperCase(), aArm: String(l['Área de armazenamento'] || '').trim().toUpperCase(),
+      tp: String(l['Tipo de posição'] || '').trim().toUpperCase(), especial: !String(l['Posição 1'] == null ? '' : l['Posição 1']).trim() };
+  });
+  const est = {}; ler_(ABA.ESTRAT).forEach(function (x) { const c = String(x['Código']).trim().toUpperCase(); (est[c] = est[c] || []).push(x); });
+  Object.keys(est).forEach(function (c) { est[c].sort(function (a, b) { return num_(a['Seq.']) - num_(b['Seq.']); }); });
+  const f = function (v) { return String(Math.round(v * 1000) / 1000).replace('.', ','); };
+  const ocup = function (loc) { // peso e volume no endereço com o saldo depois do lançamento
+    let p = 0, v = 0;
+    Object.keys(ctx.saldo).forEach(function (cod) { const q = (ctx.saldo[cod] || {})[loc] || 0; const m = ctx.mats[cod]; if (q > 1e-9 && m) { p += q * num_(m['Peso (kg)']); v += q * num_(m['Volume (m³)']); } });
+    return { p: p, v: v };
+  };
+  const vistosCap = {}, vistosEst = {};
+  grupos.forEach(function (g) {
+    const c = g.mov || resolverMov_(g, ctx);
+    if (ARMZ_MOVS.indexOf(c) < 0 || g.inventario) return;
+    const msgs = [];
+    (g.itens || []).forEach(function (it) {
+      const dest = String(c === 'T01' ? it.localDestino : it.local || '').trim().toUpperCase(), L = locs[dest], m = ctx.mats[it.codigo];
+      if (!L || !m || L.especial) return;
+      // capacidade
+      if (mCap !== 'Desligado') {
+        const tp = tps[L.tp];
+        if (tp) {
+          const semMed = !(num_(m['Peso (kg)']) > 0) || !(num_(m['Volume (m³)']) > 0);
+          if (semMed && out.semMedida.indexOf(it.codigo) < 0) out.semMedida.push(it.codigo);
+          const dims = [num_(m['Altura (m)']), num_(m['Largura (m)']), num_(m['Profundidade (m)'])].sort(function (a, b) { return a - b; });
+          const cap = [num_(tp['Altura (m)']), num_(tp['Largura (m)']), num_(tp['Profundidade (m)'])].sort(function (a, b) { return a - b; });
+          if (dims[0] > 0 && dims.some(function (x, i) { return x > cap[i] + 1e-9; })) msgs.push([mCap, it.codigo + ' não passa na posição ' + dest + ' (' + L.tp + '): medidas do item maiores que as da posição']);
+          if (!vistosCap[dest]) {
+            vistosCap[dest] = true;
+            const o = ocup(dest), pm = num_(tp['Peso máximo (kg)']), vm = num_(tp['Volume (m³)']);
+            if (pm > 0 && o.p > pm + 1e-9) msgs.push([mCap, 'Peso passa do máximo em ' + dest + ': ' + f(o.p) + ' de ' + f(pm) + ' kg (' + Math.round(o.p / pm * 100) + '%)']);
+            if (vm > 0 && o.v > vm + 1e-12) msgs.push([mCap, 'Volume passa do máximo em ' + dest + ': ' + f(o.v * 1000) + ' de ' + f(vm * 1000) + ' litros (' + Math.round(o.v / vm * 100) + '%)']);
+          }
+        }
+      }
+      // estratégia
+      if (mEst !== 'Desligado' && !vistosEst[it.codigo + '|' + dest]) {
+        vistosEst[it.codigo + '|' + dest] = true;
+        const ls = (est[it.codigo] || []).filter(function (x) { return !sim_(x['Ignorar na entrada']); });
+        if (!ls.length) { msgs.push([mEst, it.codigo + ' não tem estratégia de armazenagem (o lugar dele é SEM_ESTRATEGIA até cadastrar)']); return; }
+        const motivos = [];
+        const serve = ls.some(function (x) {
+          const dep = String(x['Tipo de depósito']).toUpperCase();
+          if (dep !== L.dep) return false;
+          const aa = String(x['Área de armazenamento'] || '').toUpperCase(), tpx = String(x['Tipo de posição'] || '').toUpperCase();
+          if (sim_(x['Área fixa']) && aa && aa !== L.aArm) { motivos.push('a área ' + aa + ' é fixa e ' + dest + ' é da ' + (L.aArm || 'sem área')); return false; }
+          if (sim_(x['Tipo fixo']) && tpx && tpx !== L.tp) { motivos.push('o tipo de posição ' + tpx + ' é fixo e ' + dest + ' é ' + (L.tp || 'sem tipo')); return false; }
+          const sl = ctx.saldo[it.codigo] || {}, noDep = Object.keys(sl).filter(function (k) { return sl[k] > 1e-9 && locs[k] && locs[k].dep === dep; });
+          const nMax = num_(x['Nº máx. de endereços']);
+          if (sim_(x['Nº máx. fixo']) && nMax && noDep.length > nMax) { motivos.push('o item ficaria em ' + noDep.length + ' endereços do ' + dep + ' (máx. ' + nMax + ')'); return false; }
+          const qMax = num_(x['Quantidade máxima']), tot = noDep.reduce(function (s, k) { return s + sl[k]; }, 0);
+          if (qMax && tot > qMax + 1e-9) { motivos.push('ficariam ' + f(tot) + ' ' + m['Unidade'] + ' no ' + dep + ' (máx. ' + f(qMax) + ')'); return false; }
+          return true;
+        });
+        if (!serve) msgs.push([mEst, it.codigo + ' fora da estratégia em ' + dest + ': ' + (motivos.length ? motivos.join('; ') : 'o tipo de depósito ' + L.dep + ' não está na estratégia')]);
+      }
+    });
+    const rot = grupos.length > 1 ? (g.requisicao || 'sem ficha') + ': ' : '';
+    msgs.forEach(function (x) { (x[0] === 'Bloquear' ? out.erros : out.avisos).push(rot + x[1]); });
+    const av = msgs.filter(function (x) { return x[0] === 'Avisar'; }).map(function (x) { return x[1]; });
+    if (av.length) g.observacao = (String(g.observacao || '').trim() ? String(g.observacao).trim() + ' | ' : '') + ('Aviso de armazenagem aceito: ' + av.join('; ')).slice(0, 900);
+  });
+  return out;
 }
 
 /**
@@ -1589,7 +1672,9 @@ function importarLancamentos_(d, eu) {
     if (g.requisicao && ja[g.tipo + '|' + String(g.requisicao).trim().toLowerCase()]) erros.push(g.requisicao + ' (' + g.tipo + '): ficha já lançada anteriormente');
   });
   const errosV = validarGrupos_(grupos, eu, ctx);
-  const todos = erros.concat(errosV);
+  const az = errosV.length ? null : armzChecar_(grupos, ctx);
+  const todos = erros.concat(errosV, az ? az.erros : []);
+  if (!todos.length && az && az.avisos.length && !d.confirmarArmz) return { ok: false, avisosArmz: az.avisos, erro: 'Avisos de armazenagem: confirme para importar.' };
   if (todos.length) return { ok: false, erro: 'Nada foi gravado. Corrija: ' + todos.slice(0, 8).join(' | ') + (todos.length > 8 ? ' (+' + (todos.length - 8) + ')' : ''), erros: todos };
   const ids = gravarGrupos_(grupos, eu, ctx);
   return { ok: true, ids: ids, fichas: grupos.length };
@@ -2505,7 +2590,7 @@ function importarCargaInicial() {
           fornecedor: 'SALDO INICIAL', justificativa: 'Carga inicial do estoque',
           itens: [{ codigo: codigo, quantidade: saldo, valorUnitario: l[c('Custo unitário')], lote: lote, local: local,
             validade: l[c('Validade')] instanceof Date ? fmtData_(l[c('Validade')]) : '' }]
-        }, eu);
+        }, eu, null, true);
         entradas++;
       }
       sh.getRange(i + 1, c('Importado (código)') + 1).setValue(codigo);
@@ -2847,7 +2932,7 @@ const ARMZ_MODOS = ['Desligado', 'Avisar', 'Bloquear'];
 const LOCAL_SEM_ESTRATEGIA = 'SEM_ESTRATEGIA', LOCAL_TRANSITORIO = 'TRANSITORIO';
 const ARMZ_DESEMPATE = ['Mais cheia', 'Mais vazia', 'Ordem do endereço'];
 // o que já pode ser ligado (as próximas etapas acrescentam aqui)
-const ARMZ_PRONTO = {};
+const ARMZ_PRONTO = { 'Armazenagem: checagem de capacidade': true, 'Armazenagem: material fora do tipo de depósito ou da área': true };
 
 /** número de medida: '' (vazio) ou > 0 até o máximo */
 function medida_(v, nome, max) {
