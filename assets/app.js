@@ -988,7 +988,7 @@
       if (dvi.length) L.push({ cls: 'vermelho', ic: 'ferr', tit: 'Solicitar devolução: ' + dvi.length + ' ' + (dvi.length > 1 ? A.itens : A.item) + ' com inspeção/calibração vencida',
         det: dvi.slice(0, 2).map(e => e.pat + ' · ' + (e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa)).join(' — ') + (dvi.length > 2 ? '…' : ''), ir: a, acao: 'Ver' });
     });
-    if (exigeAprovacao()) { pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
+    if (exigeAprovacao()) { const pend = pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
       if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
       const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
       if (apr.length) L.push({ cls: 'azul', ic: 'pacote', tit: apr.length + (apr.length > 1 ? ' solicitações aprovadas para atender' : ' solicitação aprovada para atender'), det: apr.slice(0, 2).map(x => x.num + ' · ' + (x.pessoa || x.solicitante)).join(' — '), ir: 'requisicao', acao: 'Atender' });
