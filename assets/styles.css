@@ -491,7 +491,7 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .conteudo main { width: 100%; max-width: 1440px; flex: 1; }
 .menu { flex: none; width: var(--menu-trilho); position: relative; z-index: 35; }
 .menu.fixo { width: var(--menu-larg); }
-.menu-in { position: sticky; top: var(--cab-h); height: calc(100vh - var(--cab-h)); width: var(--menu-trilho); overflow: hidden auto; background: #fff; border-right: 1px solid #d7dfee; transition: width .16s ease, box-shadow .16s ease; }
+.menu-in { position: sticky; top: var(--cab-h); height: calc(100vh - var(--cab-h)); height: calc(100dvh - var(--cab-h)); width: var(--menu-trilho); overflow: hidden auto; background: #fff; border-right: 1px solid #d7dfee; transition: width .16s ease, box-shadow .16s ease; }
 .menu.fixo .menu-in, .menu.sobre .menu-in { width: var(--menu-larg); }
 .menu.sobre .menu-in { box-shadow: 6px 0 24px rgba(0, 30, 80, .18); }
 .menu:not(.fixo):not(.sobre) .rot, .menu:not(.fixo):not(.sobre) .chev, .menu:not(.fixo):not(.sobre) .m-filhos { display: none; }
@@ -514,9 +514,12 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .m-grupo.aberto > .m-filhos { display: block; }
 .m-sub { padding: 7px 18px 7px 50px; min-height: 34px; font-size: 13.5px; position: relative; }
 .m-neto { padding: 6px 18px 6px 64px; min-height: 30px; font-size: 13px; color: var(--gray-500); }
-.m-netos { border-left: 2px solid #d7dfee; margin-left: 50px; }
+.m-netos { display: none; border-left: 2px solid #d7dfee; margin-left: 50px; }
 .m-netos .m-neto { padding-left: 14px; }
 .m-item.ativo { background: var(--wave); color: var(--blue-2728); font-weight: 700; box-shadow: inset 4px 0 0 var(--blue-2728); }
+.m-pai.aberto > .m-netos { display: block; }
+.m-sub .chev { display: inline-flex; transition: transform .15s; color: var(--gray-500); }
+.m-pai.aberto > .m-sub .chev { transform: rotate(90deg); }
 .m-sub.tem-ativo { color: var(--blue-2728); font-weight: 700; }
 .menu:not(.fixo):not(.sobre) .m-raiz.ativo, .menu:not(.fixo):not(.sobre) .m-grupo.tem-ativo > .m-cab { background: var(--wave); box-shadow: inset 4px 0 0 var(--blue-2728); }
 .menu:not(.fixo):not(.sobre) .m-item, .menu:not(.fixo):not(.sobre) .menu-pino, .menu:not(.fixo):not(.sobre) .menu-busca { justify-content: center; padding-left: 0; padding-right: 0; }
@@ -553,7 +556,7 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 
 @media (max-width: 900px) {
   .menu, .menu.fixo { width: 0; }
-  .menu-in, .menu.fixo .menu-in { position: fixed; left: 0; top: var(--cab-h); height: calc(100vh - var(--cab-h)); width: var(--menu-larg); transform: translateX(-100%); transition: transform .18s ease; }
+  .menu-in, .menu.fixo .menu-in { position: fixed; left: 0; top: var(--cab-h); height: calc(100vh - var(--cab-h)); height: calc(100dvh - var(--cab-h)); width: var(--menu-larg); padding-bottom: env(safe-area-inset-bottom); transform: translateX(-100%); transition: transform .18s ease; }
   .menu.sobre .menu-in { transform: none; }
   .menu .rot, .menu .chev { display: revert !important; }
   .menu .m-grupo.aberto > .m-filhos { display: block !important; }
@@ -725,3 +728,65 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .tar-conf .form-grade { margin-top: 8px; }
 .tar-err { color: var(--red); margin: 4px 0 0; min-height: 0; }
 @media (max-width: 600px) { .tar-grade { grid-template-columns: 1fr; padding: 8px; } .tar-cab { padding: 8px; } }
+
+/* ---------- Início: itens com subitens ---------- */
+.cg-pai summary { list-style: none; display: flex; justify-content: space-between; align-items: center; }
+.cg-pai summary::-webkit-details-marker { display: none; }
+.cg-pai summary .ico { color: var(--gray-500); transition: transform .15s; }
+.cg-pai[open] summary .ico { transform: rotate(90deg); }
+.cg-neto { padding-left: 58px; font-size: 13px; color: var(--gray-500); }
+
+/* ---------- Celular: tudo na largura da tela, sem rolagem lateral ---------- */
+.ord-cel { display: none; }
+@media screen and (max-width: 760px) {
+  .ord-cel { display: flex; align-items: center; gap: 8px; margin: 10px 0 8px; font-size: 13px; color: var(--ink-700); }
+  .ord-cel label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; white-space: nowrap; }
+  .ord-cel .ord-sel { flex: none; margin-right: 6px; font-weight: 600; } .ord-cel .ord-sel input { width: 20px; height: 20px; accent-color: var(--blue-2728); }
+  .ord-cel select { flex: 1; min-width: 0; min-height: 38px; }
+  .ord-cel .btn { min-width: 42px; min-height: 38px; }
+
+  .tab-wrap.com-cartao { overflow: visible; max-height: none !important; border: 0; background: none; }
+  table.cartao, table.cartao.col-fixas { display: block; width: 100% !important; min-width: 0 !important; table-layout: auto; background: none; }
+  table.cartao > thead { display: none; }
+  table.cartao > tbody, table.cartao > tfoot { display: block; }
+  table.cartao > tbody > tr, table.cartao > tfoot > tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px 10px; padding: 11px 12px; margin-bottom: 8px; background: #fff; border: 1px solid #d7dfee; position: relative; }
+  table.cartao > tbody > tr.clicavel { border-left: 3px solid var(--blue-2728); }
+  table.cartao > tbody > tr.selecionada { background: var(--wave); }
+  table.cartao > * > tr > td, table.cartao > * > tr > th { display: block; grid-column: span 6; width: auto !important; min-width: 0; padding: 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 13.5px; background: none; position: static; }
+  table.cartao > * > tr > td.ct-p { grid-column: span 2; }
+  table.cartao > * > tr > td.ct-m { grid-column: span 3; }
+  table.cartao > * > tr > td.ct-tit { font-size: 14.5px; font-weight: 700; }
+  table.cartao > * > tr > td.ct-vz { display: none; }
+  table.cartao td[data-rot]::before { content: attr(data-rot); display: block; font-size: 11px; font-weight: 600; line-height: 1.3; color: var(--gray-500); margin-bottom: 1px; }
+  table.cartao td.ct-tit::before { display: none; }
+  table.cartao td.td-sel { position: absolute; top: 9px; right: 10px; width: auto !important; }
+  table.cartao td.td-sel input { width: 20px; height: 20px; }
+  table.cartao td .btn { margin: 2px 4px 2px 0; }
+  table.cartao td select, table.cartao td input:not([type=checkbox]):not([type=radio]) { max-width: 100%; min-height: 38px; }
+  table.cartao td.vazio { text-align: center; }
+  table.tab-cel, table.tab-cel > tbody { display: block; width: 100% !important; }
+  table.tab-cel > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; border-bottom: 1px solid var(--gray-100); }
+  table.tab-cel > tbody > tr > td { padding: 0; border: 0; width: auto !important; min-width: 0; max-width: 100%; text-align: left; }
+  .modal .tab-wrap.com-cartao { max-height: none !important; }
+
+  /* filtros em duas colunas; campos e botões aproveitam a largura */
+  .filtros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; }
+  .filtros > * { min-width: 0 !important; margin-left: 0 !important; }
+  .filtros .campo input, .filtros .campo select, .filtros .campo .cam-wrap { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .filtros > .campo[style*="flex:1"], .filtros > .bi-comp, .filtros > .bi-acoes, .filtros > .nota { grid-column: 1 / -1; }
+  .filtros > .btn { width: 100%; }
+  .form-grade, .form-grade.form-mat, .form-grade.grade4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .form-grade > *, .form-grade .campo > * { min-width: 0; max-width: 100%; }
+  .form-grade .campo:has(textarea), .form-grade .campo:has(.nota) { grid-column: 1 / -1; }
+  .rodape-form, .barra-lista { flex-wrap: wrap; }
+  .rodape-form .btn { flex: 0 1 auto; } .rodape-form .btn.prim { flex: 1 1 0; min-width: 140px; white-space: normal; }
+  .ficha-atalhos { position: static; }
+  .ficha-atalhos button { white-space: nowrap; padding: 7px 9px; }
+  .modal-fundo { padding: 8px !important; }
+  .modal .corpo { padding: 12px 12px 16px; }
+  .painel { padding: 12px; }
+  .g2, .g3, .perf-grade, .lay-corpo, .lay-corpo.montar, .est-duas, .ferr-cols, .te-grade { grid-template-columns: minmax(0, 1fr) !important; }
+  .conteudo [style*="grid-template-columns"] > *, .modal [style*="grid-template-columns"] > *, .g2 > *, .g3 > *, .perf-grade > *, .perf-lista > * { min-width: 0; }
+  .bi-q-acoes { flex-wrap: wrap; }
+  .bi-q-acoes select { flex: 1 1 110px; min-width: 0; }
+}

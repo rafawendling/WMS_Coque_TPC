@@ -39,7 +39,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -138,6 +138,16 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   `lay3Render` projeta com câmera em órbita (`UI.lay.cam`), corta faces de costas e pinta da mais longe para a mais perto; o piso, corredores e áreas de piso vão antes.
   `lay3Pick` acha a face clicada (posição → mesmo detalhe do 2D). Topo/Frente/Canto/Ajustar em `LAY3_VISTAS`/`lay3Ajustar`. `laySvg()` desvia para `lay3d()` quando a vista é 3D.
 
+## Ajustes gerais e celular (ramo `ajustes-gerais`, criado do `tarefas`, só no teste)
+- Menu: item com subitens (`data-pai`) só abre/fecha a lista (`MENU.itens`/`itensFech`); a tela abre pelo subitem. No Início, os cards também abrem os subitens (`details.cg-pai`).
+- **Celular (até 760 px): nenhuma tela rola para o lado.** `cartoes()` (app.js, antes de `ajustarListas`) transforma em cartões a tabela com cabeçalho que tem mais de
+  4 colunas, texto longo ou não cabe: põe `data-rot` em cada campo, classe de largura (`ct-p` 1/3, `ct-m` 1/2, `ct-g` inteira), esconde campo vazio e cria a barra "Ordenar por" / "Todos".
+  Tabela sem cabeçalho ganha `tab-cel`. CSS no fim do `styles.css` (`@media screen and (max-width: 760px)`; não vale na impressão). Para deixar uma tabela de fora: classe `sem-cartao` num pai.
+- Gravação sempre pelo nome da coluna (`anexar_`), nunca pela ordem do `CAB`: a ordem no D1 pode ser outra.
+- `avisosLancamento_` (em `validarGrupos_`): NF repetida (E01, mesmo número e fornecedor) e devolução de EPI maior que o pendente da pessoa (exige justificativa) viram aviso em
+  `ctx.avisosLote`, que o usuário confirma (`confirmarArmz`). `fracaoInvalida_`: UN, PAR, CJ… só aceitam quantidade inteira. S02 só para pessoa cadastrada e ativa.
+- Estorno recusa tirar saldo ou lote reservado em tarefa aberta. Cadastro de patrimônio com entrada lança direto no endereço (`opc.direto`, sem RECEBIMENTO) e só cria as unidades se a entrada for gravada.
+
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
 - Sem bibliotecas novas. Já existem só duas: `assets/qr.js` (MIT, embutido) e ZXing (baixado na publicação).
@@ -151,7 +161,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs` (Node 22+).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.

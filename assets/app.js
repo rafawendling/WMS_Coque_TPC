@@ -340,7 +340,7 @@
   /** janela "Avisos de armazenagem": resolve true para lançar mesmo assim */
   function confirmarAvisosArmz(avisos) {
     return new Promise(ok => {
-      abrirModal('Avisos de armazenagem', '<ul class="lista-erros">' + avisos.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' +
+      abrirModal('Confira antes de lançar', '<ul class="lista-erros">' + avisos.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' +
         '<p class="nota">Se lançar mesmo assim, o aviso fica registrado na observação da movimentação.</p>' +
         '<div class="rodape-form"><button class="btn" type="button" id="azVoltar">Voltar e corrigir</button><button class="btn prim" type="button" id="azLancar">Lançar mesmo assim</button></div>', 'peq', true);
       const fim = v => { fecharModal(); ok(v); };
@@ -2084,7 +2084,7 @@
       (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
       '<div class="campo"><label>Quantidade</label><div style="display:flex;gap:6px"><input type="number" id="iQ" min="0" step="any" style="flex:1;min-width:80px">' +
       (SIN_T[t] < 0 || transf ? '<button class="btn peq" type="button" id="iTudo" title="Usar todo o saldo do item neste local">Tudo</button>' : '') + '</div></div>' +
-      (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" step="0.01"></div>' +
+      (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" min="0" step="0.01"></div>' +
         '<div class="campo"><label>Lote</label><input type="text" id="iLote"></div>' +
         '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '') +
       '<button class="btn" type="button" id="iAdd">Adicionar</button>' +
@@ -2407,7 +2407,7 @@
     }
     if (m.quimico && L.mov === 'S01' && m.fdsObrig && !fdsDe(m.cod).length) { toast(m.cod + ' é produto químico sem FDS cadastrada: cadastre a FDS antes da saída (Segurança → Químicos e FDS).', 'erro'); return; }
     if (t === 'Entrada') {
-      it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
+      it.valorUnitario = num($('#iVu').value); if (it.valorUnitario < 0) { toast('O valor unitário não pode ser negativo.', 'erro'); return; } it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
     }
     if ($('#iDevLoteWrap') && m.val) {
@@ -7188,7 +7188,7 @@
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
         (c[1].startsWith('opcoes:') ? '<select data-cfg="' + esc(c[0]) + '">' + c[1].slice(7).split('|').map(o => '<option' + (String(C.cfg[c[0]] || c[1].slice(7).split('|')[0]) === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>' :
-          c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? 0 : C.cfg[c[0]]) + '">' :
+          c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? (/^Inspeção/.test(c[0]) ? 30 : 0) : C.cfg[c[0]]) + '">' :
         c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
           : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
         '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
@@ -7439,7 +7439,7 @@
     const k = 'almoxRecentes:' + chaveUs(), L = ls.get(k, []).filter(x => x !== r);
     L.unshift(r); ls.set(k, L.slice(0, 8));
   }
-  const MENU = { aberto: ls.get('almoxMenuFixo', false), grupos: new Set(), fechados: new Set() };
+  const MENU = { aberto: ls.get('almoxMenuFixo', false), grupos: new Set(), fechados: new Set(), itens: new Set(), itensFech: new Set() };
   function desenharMenu() {
     const atual = rotaAtual(), base = UI.aba;
     const ativoGrupo = g => g.itens && g.itens.some(i => i.r === base || i.r.split('/')[0] === base);
@@ -7453,25 +7453,44 @@
           '<div class="m-filhos">' + g.itens.map(i => {
             const fs = i.filhos && i.filhos.length > 1 ? i.filhos : null;
             const ati = fs ? i.r === base : i.r === atual || i.r === base;
-            return '<button type="button" class="m-item m-sub' + (ati && !fs ? ' ativo' : '') + (ati && fs ? ' tem-ativo' : '') + '" data-r="' + (fs ? fs[0].r : i.r) + '"><span class="rot">' + esc(i.rot) + '</span></button>' +
-              (fs && ati ? '<div class="m-netos">' + fs.filter(f => !f.oculto).map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div>' : '');
+            // item com subitens: tocar só abre ou fecha a lista (a tela abre pelo subitem)
+            if (fs) {
+              const abI = ati ? !MENU.itensFech.has(i.r) : MENU.itens.has(i.r);
+              return '<div class="m-pai' + (abI ? ' aberto' : '') + '"><button type="button" class="m-item m-sub' + (ati ? ' tem-ativo' : '') + '" data-pai="' + i.r + '" aria-expanded="' + abI + '"><span class="rot">' + esc(i.rot) + '</span><span class="chev">' + svg('seta', 14) + '</span></button><div class="m-netos">' +
+                fs.filter(f => !f.oculto).map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div></div>';
+            }
+            return '<button type="button" class="m-item m-sub' + (ati ? ' ativo' : '') + '" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '"><span class="rot">' + esc(i.rot) + '</span></button>';
           }).join('') + '</div></div>';
       }).join('') + '</nav>';
+    const rolagem = $('#menuIn').scrollTop;
     $('#menuIn').innerHTML = html;
+    $('#menuIn').scrollTop = rolagem;
     const m = $('#menu');
     m.classList.toggle('fixo', MENU.aberto);
     $$('[data-r]', m).forEach(b => b.onclick = () => { irRota(b.dataset.r); if (!MENU.aberto || window.innerWidth <= 900) fecharMenuSobre(); });
+    $$('[data-pai]', m).forEach(b => b.onclick = () => {
+      const k = b.dataset.pai, box = b.closest('.m-pai'), abrir = !box.classList.contains('aberto');
+      if (abrir) { MENU.itens.add(k); MENU.itensFech.delete(k); } else { MENU.itens.delete(k); MENU.itensFech.add(k); }
+      box.classList.toggle('aberto', abrir); b.setAttribute('aria-expanded', abrir);
+      if (abrir) mostrarNoMenu(box);
+    });
     $$('[data-g]', m).forEach(b => b.onclick = () => {
       const g = b.dataset.g, gr = b.closest('.m-grupo'), set = gr.classList.contains('tem-ativo') ? MENU.fechados : MENU.grupos;
       if (!MENU.aberto && !m.classList.contains('sobre')) { MENU.grupos.add(g); MENU.fechados.delete(g); abrirMenuSobre(); desenharMenu(); return; }
       const abrir = !gr.classList.contains('aberto');
       if (set === MENU.fechados) abrir ? set.delete(g) : set.add(g); else abrir ? set.add(g) : set.delete(g);
       gr.classList.toggle('aberto', abrir); b.setAttribute('aria-expanded', abrir);
+      if (abrir) mostrarNoMenu(gr);
     });
     $('#menuPino').onclick = () => { MENU.aberto = !MENU.aberto; ls.set('almoxMenuFixo', MENU.aberto); fecharMenuSobre(); desenharMenu(); };
     $('#menuBusca').onclick = () => { fecharMenuSobre(); abrirIrPara(); };
   }
-  function abrirMenuSobre() { $('#menu').classList.add('sobre'); $('#menuFundo').classList.add('ativo'); }
+  /** rola o menu para a lista que abriu caber na tela (sem esconder o título dela) */
+  function mostrarNoMenu(box) {
+    const m = $('#menuIn'), a = m.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (b.bottom > a.bottom) m.scrollTop += Math.min(b.bottom - a.bottom + 8, b.top - a.top);
+  }
+  function abrirMenuSobre() { $('#menu').classList.add('sobre'); $('#menuFundo').classList.add('ativo'); const at = $('#menuIn .m-neto.ativo, #menuIn .m-sub.ativo'); if (at) mostrarNoMenu(at.closest('.m-pai') || at); }
   function fecharMenuSobre() { $('#menu').classList.remove('sobre'); $('#menuFundo').classList.remove('ativo'); }
   $('#menuFundo').onclick = fecharMenuSobre;
   const ajustarCab = () => document.documentElement.style.setProperty('--cab-h', $('#cabeca').offsetHeight + 'px');
@@ -7693,8 +7712,14 @@
     nav.innerHTML = chips.map(c => '<button type="button" data-fs="' + c[0] + '">' + esc(c[1]) + '</button>').join('');
     cab.after(nav);
     $$('[data-fs]', nav).forEach(b => b.onclick = () => { const s = document.getElementById(b.dataset.fs); if (s) window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY - (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cab-h')) || 60) - 60, behavior: 'smooth' }); });
-    // seções que ficaram vazias de propósito (campos ocultos, ex.: só ferramentas) somem
-    $$('.ficha-sec', formP).forEach(s => { const g = s.querySelector('.form-grade'); if (g && [...g.children].every(x => x.classList.contains('oculto'))) { s.classList.add('oculto'); const b = $('[data-fs="' + s.id + '"]', nav); if (b) b.classList.add('oculto'); } });
+    // seção só com campos ocultos some; volta quando a família escolhida mostra os campos (ex.: empréstimo e controle periódico)
+    const verSecoes = () => $$('.ficha-sec', formP).forEach(s => {
+      const g = s.querySelector('.form-grade'); if (!g || !g.children.length) return;
+      const vazia = [...g.children].every(x => x.classList.contains('oculto')), b = $('[data-fs="' + s.id + '"]', nav);
+      s.classList.toggle('oculto', vazia); if (b) b.classList.toggle('oculto', vazia);
+    });
+    verSecoes();
+    formP.addEventListener('change', () => setTimeout(verSecoes, 0));
   }
   /** listas com cabeçalho congelado: a 1ª tabela da tela ocupa a altura que sobra até o fim da janela e rola por dentro,
    *  assim a página quase não rola e o cabeçalho da tabela fica sempre à vista. As de baixo ficam com a altura da janela (CSS). */
@@ -7702,13 +7727,69 @@
     $$('.aba.ativa .tab-wrap').forEach(w => {
       if (w.closest('.modal, .ficha')) return;
       w.style.maxHeight = '';
+      if (w.classList.contains('com-cartao')) return; // cartões: a página rola inteira
       const topo = w.getBoundingClientRect().top + window.scrollY, livre = Math.floor(window.innerHeight - topo - 24);
       if (livre >= 320 && w.scrollHeight > livre) w.style.maxHeight = livre + 'px';
     });
   }
+  /** Celular: tabela que não cabe na largura vira cartões (um por linha, com o título da coluna em cada campo), sem rolagem lateral.
+   *  O CSS da classe .cartao faz o desenho; aqui só se decide quais tabelas e se marcam os campos. */
+  const CELULAR = window.matchMedia('(max-width: 760px)');
+  function cartoes() {
+    const cel = CELULAR.matches;
+    // prévia de etiqueta maior que a tela: reduz para caber (só na tela; a impressão não muda)
+    $$('#app main .ev, #modal .ev').forEach(ev => {
+      const e = /scale/.test(ev.parentElement.style.transform) ? ev.parentElement.parentElement : ev; // a caixa que já traz a escala da prévia
+      e.style.zoom = ''; if (!cel) return;
+      const livre = e.parentElement.clientWidth - 4, w = e.getBoundingClientRect().width;
+      if (w > livre && livre > 60) e.style.zoom = (livre / w).toFixed(3);
+    });
+    $$('#app main table, #modal table').forEach(t => {
+      if (t.closest('.sem-cartao, .previa, .cx-previa')) return;
+      const ths = t.tHead && t.tHead.rows.length === 1 ? [...t.tHead.rows[0].cells] : null;
+      if (!ths) { if (cel) t.classList.add('tab-cel'); return; }
+      const caixa = t.closest('.tab-wrap') || t.parentElement;
+      if (!cel) { if (t.classList.contains('cartao')) { t.classList.remove('cartao'); caixa.classList.remove('com-cartao'); } return; }
+      if (t.classList.contains('cartao')) return;
+      // até 4 colunas, sem texto longo e cabendo na caixa: continua tabela
+      const larg = document.documentElement.clientWidth, longo = ths.length > 2 && [...t.rows].some(l => [...l.cells].some(c => c.textContent.length > 70));
+      if (ths.length <= 4 && !longo && t.scrollWidth <= caixa.clientWidth + 1 && t.getBoundingClientRect().right <= larg) return;
+      const tit = ths.map(th => th.classList.contains('th-sel') ? '' : ((th.firstChild && th.firstChild.nodeType === 3 ? th.firstChild.nodeValue : th.textContent) || '').replace(/[▲▼\u200b]/g, '').trim());
+      const linhas = [...t.tBodies].concat(t.tFoot ? [t.tFoot] : []).reduce((a, b) => a.concat([...b.rows]), []);
+      const cheias = linhas.filter(l => l.cells.length === ths.length);
+      // largura de cada campo no cartão pelo conteúdo da coluna: curto (1/3), médio (1/2) ou linha inteira
+      const texto = td => td.textContent.replace(/\s+/g, ' ').trim();
+      const tam = ths.map((th, i) => {
+        if (cheias.some(l => l.cells[i].querySelector('button, select, textarea, input:not([type=checkbox]):not([type=number])'))) return 'ct-g';
+        const cp = cheias.slice(0, 120).map(l => texto(l.cells[i]).length).sort((x, y) => x - y), mx = cp[Math.floor((cp.length - 1) * .9)] || 0; // 90% das linhas: um texto fora do comum não alarga a coluna
+        return mx <= 12 && tit[i].length <= 16 ? 'ct-p' : mx <= 22 ? 'ct-m' : 'ct-g';
+      });
+      const prim = ths.findIndex((th, i) => tit[i] && !/^(foto|#|linha)$/i.test(tit[i]));
+      cheias.forEach(l => [...l.cells].forEach((td, i) => {
+        if (tit[i] && !(i === prim + 1 && /^(material|descrição|nome|centro de custo)$/i.test(tit[i]))) td.dataset.rot = tit[i]; // a descrição logo abaixo do código dispensa o título
+        const v = texto(td), vivo = td.querySelector('button, input, select, img, svg, textarea');
+        td.classList.add(i === prim ? 'ct-tit' : tam[i]);
+        if (!vivo && (v === '' || v === '—' || v === '-')) td.classList.add('ct-vz');
+      }));
+      t.classList.add('cartao'); caixa.classList.add('com-cartao');
+      // o cabeçalho some: a ordem e o "selecionar todos" vão para uma barra em cima dos cartões
+      const ord = ths.filter(th => th.dataset.t && !th.classList.contains('sem-ordem')), sel = t.tHead.querySelector('[data-selall]');
+      if ((ord.length && linhas.length > 1 || sel) && !(caixa.previousElementSibling && caixa.previousElementSibling.classList.contains('ord-cel'))) {
+        const at = ths.find(th => /[▲▼]/.test(th.textContent)), b = document.createElement('div'); b.className = 'ord-cel';
+        b.innerHTML = (sel ? '<label class="ord-sel"><input type="checkbox"' + (sel.checked ? ' checked' : '') + '> Todos</label>' : '') +
+          (ord.length ? '<label>Ordenar por <select>' + (at ? '' : '<option value="">—</option>') + ord.map(th => '<option value="' + th.dataset.c + '"' + (th === at ? ' selected' : '') + '>' + esc(tit[ths.indexOf(th)]) + '</option>').join('') + '</select></label>' +
+            (at ? '<button type="button" class="btn peq" aria-label="Inverter a ordem">' + (/▲/.test(at.textContent) ? '▲' : '▼') + '</button>' : '') : '');
+        caixa.before(b);
+        const s = b.querySelector('select'), inv = b.querySelector('button'), ck = b.querySelector('input');
+        if (s) { s.dataset.semBusca = '1'; s.onchange = () => { const th = ord.find(x => x.dataset.c === s.value); if (th) th.click(); }; }
+        if (inv) inv.onclick = () => at.click();
+        if (ck) ck.onchange = () => sel.click();
+      }
+    });
+  }
   let _ajL = 0;
-  const pedirAjusteListas = () => { cancelAnimationFrame(_ajL); _ajL = requestAnimationFrame(ajustarListas); };
-  try { new MutationObserver(pedirAjusteListas).observe(document.querySelector('#app main'), { childList: true, subtree: true }); } catch (e) { }
+  const pedirAjusteListas = () => { cancelAnimationFrame(_ajL); _ajL = requestAnimationFrame(() => { cartoes(); ajustarListas(); }); };
+  try { const ob = new MutationObserver(pedirAjusteListas); [document.querySelector('#app main'), $('#modal')].forEach(x => ob.observe(x, { childList: true, subtree: true })); } catch (e) { }
   window.addEventListener('resize', pedirAjusteListas);
   // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
   function renderInicio() {
@@ -7723,7 +7804,8 @@
       (rec.length ? '<div class="cards-atalho">' + rec.map(card).join('') + '</div>' : '<p class="nota">As telas que você abrir aparecem aqui.</p>') +
       '<h3 class="inicio-tit">Todas as telas</h3><div class="cards-grupo">' + estruturaMenu().filter(g => g.itens).map(g =>
         '<div class="card-grupo"><div class="cg-cab">' + svg(g.ico, 20) + '<b>' + esc(g.rot) + '</b></div>' +
-        g.itens.map(i => '<button type="button" class="cg-item" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '">' + esc(i.rot) + '</button>').join('') + '</div>').join('') + '</div>';
+        g.itens.map(i => i.filhos && i.filhos.length > 1 ? '<details class="cg-pai"><summary class="cg-item">' + esc(i.rot) + svg('seta', 13) + '</summary>' + i.filhos.filter(f => !f.oculto).map(f => '<button type="button" class="cg-item cg-neto" data-r="' + f.r + '">' + esc(f.rot) + '</button>').join('') + '</details>'
+          : '<button type="button" class="cg-item" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '">' + esc(i.rot) + '</button>').join('') + '</div>').join('') + '</div>';
     $$('[data-r]', el).forEach(b => b.onclick = () => irRota(b.dataset.r));
     $('#iniAvisos').onclick = e => { e.stopPropagation(); const s = $('#btnSino'); if (s) s.click(); };
   }

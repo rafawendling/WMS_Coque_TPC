@@ -1362,6 +1362,35 @@ function contexto_(opcoes) {
  * entrada/devolução/ajuste+ → 1º endereço fixo da estratégia; saída/ajuste-/transferência → o único local com saldo
  * ou o endereço fixo. Devolve a lista de erros (vazia = pode gravar).
  */
+/** unidades contadas por peça: não aceitam fração */
+function fracaoInvalida_(un, q) { return ['UN', 'UND', 'PAR', 'PR', 'PC', 'PÇ', 'CJ', 'JG', 'KIT'].indexOf(String(un || '').trim().toUpperCase()) >= 0 && Math.abs(q - Math.round(q)) > 1e-9; }
+/** NF já lançada (mesmo número e fornecedor) e devolução de EPI maior que o entregue: aviso, que o usuário confirma */
+function avisosLancamento_(g, c, ctx, err) {
+  const chave = function (v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' '); };
+  const avisar = function (msg) { (ctx.avisosLote = ctx.avisosLote || []).push({ g: g, msg: msg, pref: 'Aviso aceito: ' }); };
+  if (c === 'E01' && chave(g.nf) && chave(g.fornecedor)) {
+    const nf = function (v) { return chave(v).replace(/^0+(?=\d)/, ''); }, docs = {};
+    ctx.movs.forEach(function (m) { if (m['Status'] !== 'Estornado' && codMov_(m) === 'E01' && nf(m['NF']) === nf(g.nf) && chave(m['Fornecedor']) === chave(g.fornecedor)) docs[m['Documento']] = dataStr_(m['Data']); });
+    const ks = Object.keys(docs);
+    if (ks.length) avisar('A NF ' + g.nf + ' de ' + g.fornecedor + ' já foi lançada: ' + ks.map(function (k) { return k + ' em ' + dataBR_(docs[k]); }).join(', '));
+  }
+  if (['E03', 'E04', 'D02'].indexOf(c) >= 0 && chave(g.pessoa) && !/^EV-/i.test(String(g.docOrigem || '').trim())) {
+    const p = chave(g.pessoa), pede = {};
+    (g.itens || []).forEach(function (it) { const m = ctx.mats[it.codigo]; if (m && ehEPI_(m['Família'])) pede[it.codigo] = (pede[it.codigo] || 0) + num_(it.quantidade); });
+    if (!Object.keys(pede).length) return;
+    const com = {};
+    ctx.movs.forEach(function (m) {
+      if (m['Status'] === 'Estornado' || !(m['Código'] in pede) || chave(m['Entregue a / Devolvido por']) !== p) return;
+      const k = codMov_(m), s = ['S01', 'S02', 'H01'].indexOf(k) >= 0 ? 1 : ['E03', 'E04', 'D02'].indexOf(k) >= 0 ? -1 : 0;
+      com[m['Código']] = arred_((com[m['Código']] || 0) + s * num_(m['Quantidade']));
+    });
+    Object.keys(pede).forEach(function (cod) {
+      const t = Math.max(com[cod] || 0, 0); if (pede[cod] <= t + 1e-9) return;
+      const msg = g.pessoa + ' tem ' + t + ' ' + ctx.mats[cod]['Unidade'] + ' de ' + ctx.mats[cod]['Descrição'] + ' a devolver, e a devolução é de ' + arred_(pede[cod]);
+      if (!String(g.justificativa || '').trim()) err(msg + '. Corrija a quantidade ou preencha a justificativa.'); else avisar(msg);
+    });
+  }
+}
 function validarGrupos_(grupos, eu, ctx) {
   const erros = [];
   const fimHoje = new Date(); fimHoje.setHours(23, 59, 59, 999);
@@ -1379,6 +1408,11 @@ function validarGrupos_(grupos, eu, ctx) {
     const dt = parseData_(g.data);
     const mats = function () { return (g.itens || []).map(function (it) { return ctx.mats[it.codigo]; }).filter(Boolean); };
     if (c === 'E01' && (!String(g.nf || '').trim() || !String(g.fornecedor || '').trim())) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
+    if (c === 'S02' && String(g.pessoa || '').trim()) {
+      if (!ctx.pessoasAt) { ctx.pessoasAt = {}; ler_(ABA.PESSOAS).forEach(function (x) { ctx.pessoasAt[String(x['Nome']).trim().toLowerCase()] = sim_(x['Ativo']); }); }
+      const at = ctx.pessoasAt[String(g.pessoa).trim().toLowerCase()];
+      if (at === undefined) err('Pessoa não cadastrada: ' + g.pessoa + ' (Cadastros → Pessoas).'); else if (!at) err('Pessoa inativa: ' + g.pessoa + '.');
+    }
     if (c === 'S01' && mats().some(function (m) { return ehEntregaEPI_(m['Família']); })) err('EPI e acessório de EPI se entregam pela tela Entrega de EPI (S02), com assinatura.');
     if ((c === 'S02' || c === 'S03') && mats().some(function (m) { return !ehEntregaEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI ou acessório de EPI.');
     if (c === 'E04' && mats().some(function (m) { return !ehEPI_(m['Família']); })) err(c + ' aceita somente materiais de famílias de EPI.');
@@ -1421,6 +1455,8 @@ function validarGrupos_(grupos, eu, ctx) {
       const pat = String(it.patrimonio || '').trim().toUpperCase();
       it.patrimonio = pat;
       if (!pat) {
+        // recém-recebido: a unidade ainda não tem patrimônio, só vai do RECEBIMENTO para o endereço
+        if (c === 'T01' && String(it.local || '').trim().toUpperCase() === LOCAL_RECEBIMENTO) return;
         if (comPatr[it.codigo] && c !== 'S01') err(it.codigo + ' é controlado por patrimônio: informe a unidade (ex.: ' + it.codigo + '-01).');
         else if (comPatr[it.codigo]) err(it.codigo + ' é ferramenta com patrimônio: use o empréstimo (F01), não a requisição.');
         else if (['F01', 'F02', 'F03'].indexOf(c) >= 0) err('Cadastre as unidades (patrimônio) de ' + it.codigo + ' em Cadastros → Ferramentas antes de emprestar.');
@@ -1506,6 +1542,7 @@ function validarGrupos_(grupos, eu, ctx) {
       }
     }
     if ((g.tipo === 'Devolução' || g.tipo === 'Devolução p/ descarte') && !String(g.pessoa || '').trim()) err('Informe quem devolveu o material.');
+    avisosLancamento_(g, c, ctx, err);
     if (g.tipo === 'Descarte' && !String(g.justificativa || '').trim()) err('Descarte exige o motivo (sucata, vencido, avariado...).');
     if (g.tipo === 'Saída' && temEPI) {
       if (c !== 'S03' && MOTIVOS_EPI.indexOf(g.motivo) < 0) err('Informe o motivo da entrega do EPI.');
@@ -1530,6 +1567,8 @@ function validarGrupos_(grupos, eu, ctx) {
       if (!sim_(mat['Ativo']) && g.tipo !== 'Ajuste -' && !transf) err('Material inativo: ' + it.codigo);
       const q = num_(it.quantidade);
       if (!(q > 0)) { err('Quantidade inválida para ' + it.codigo); return; }
+      if (!g.inventario && fracaoInvalida_(mat['Unidade'], q)) { err('Quantidade de ' + nome + ' precisa ser inteira (' + mat['Unidade'] + ').'); return; }
+      if (g.tipo === 'Entrada' && num_(it.valorUnitario) < 0) err('Valor unitário de ' + nome + ' não pode ser negativo.');
       if (g.tipo === 'Entrada' && sim_(mat['Controla validade']) && !parseData_(it.validade)) err('Informe a validade de ' + nome + ' (material controla validade).');
       it.lote = String(it.lote || '').trim().toUpperCase();
       if (g.tipo === 'Entrada' && ctx.loteOn && sim_(mat['Controla validade']) && sim_(ctx.cfg['Armazenagem: lote obrigatório na entrada']) && !it.lote) err('Informe o lote de ' + nome + ' (material controla validade).');
@@ -1750,10 +1789,10 @@ function gravarGrupos_(grupos, eu, ctx) {
         if (c === 'F03' || c === 'D01') unidAtual.push([it.patrimonio, { 'Situação': 'Baixada', 'Motivo da situação': documento + ': ' + (g.justificativa || '') }]);
         if (c === 'T01') unidAtual.push([it.patrimonio, { 'Local': it.localDestino }]);
       }
-      linhas.push(CAB.Movimentacoes.map(function (c) { return reg[c] === undefined ? '' : reg[c]; }));
+      linhas.push(reg);
     });
   });
-  sh.getRange(sh.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
+  anexar_(ABA.MOV, linhas); // pelo nome da coluna
   // Entrada de EPI com CA novo: o material passa a ter esse CA como padrão se ainda não tiver
   const shM0 = SpreadsheetApp.getActive().getSheetByName(ABA.MATERIAIS);
   const vm0 = shM0.getDataRange().getValues();
@@ -1776,7 +1815,7 @@ function gravarGrupos_(grupos, eu, ctx) {
     g.itens.forEach(function (it) { if (num_(it.valorUnitario) > 0) comCusto[it.codigo] = true; });
   });
   atualizarUltimoCusto_(Object.keys(comCusto), false);
-  const ids = linhas.map(function (l) { return l[0]; });
+  const ids = linhas.map(function (l) { return l['ID']; });
   ids.documentos = docs;
   // checklist digital do empréstimo: uma linha por patrimônio avaliado, ligada ao documento
   const chk = [];
@@ -1852,7 +1891,8 @@ function movimentar_(d, eu, token, interno, opc) {
   const c = resolverMov_(d, ctx);
   // tarefas de estoque: a entrega de EPI vira tarefa (assina na confirmação); a entrada vai para o RECEBIMENTO e gera a armazenagem
   const tarEpi = !interno && (c === 'S02' || c === 'S03') && tarefasEpiLig_(ctx.cfg);
-  const tarEnt = !interno && TAR_ENTRADAS.indexOf(c) >= 0 && tarefasEntLig_(ctx.cfg);
+  // opc.direto: cadastro de patrimônio (a unidade já nasce no endereço, não passa pelo RECEBIMENTO)
+  const tarEnt = !interno && !(opc || {}).direto && TAR_ENTRADAS.indexOf(c) >= 0 && tarefasEntLig_(ctx.cfg);
   delete d._assinaNaTarefa; // só o servidor liga (a pessoa assina na confirmação da tarefa)
   if (tarEpi) { d.assinatura = ''; d.declaracao = ''; d._assinaNaTarefa = true; }
   if (c === 'S01' && !interno && tarefasReqLig_(ctx.cfg)) erro_('As tarefas de estoque estão ligadas: a requisição é criada na tela Requisição e a baixa sai pela confirmação da tarefa (WMS → Tarefas).');
@@ -2003,7 +2043,8 @@ function estornar_(d, eu) {
   const alvos = movs.filter(function (m) { return doc ? String(m['Documento']).toUpperCase() === doc : m['ID'] === d.id; })
     .filter(function (m) { return m['Status'] !== 'Estornado'; });
   if (!alvos.length) erro_('Lançamento não encontrado ou já estornado.');
-  const tAbDoc = tarefasAbertas_().filter(function (t) { return alvos.some(function (m) { return String(m['Documento']).toUpperCase() === String(t['Requisição']).toUpperCase(); }); });
+  const tAbertas = tarefasAbertas_();
+  const tAbDoc = tAbertas.filter(function (t) { return alvos.some(function (m) { return String(m['Documento']).toUpperCase() === String(t['Requisição']).toUpperCase(); }); });
   if (tAbDoc.length) erro_('O documento tem tarefa de estoque aberta (' + tAbDoc.map(function (t) { return t['Nº']; }).join(', ') + '). Confirme ou cancele em WMS → Tarefas antes de estornar.');
   if (alvos.some(function (m) { return codMov_(m) === 'X01'; })) erro_('Um estorno não pode ser estornado. Lance de novo o movimento correto.');
   if (alvos.some(function (m) { return codMov_(m) === 'H01'; }) && eu.permissoes.indexOf('historico') < 0) erro_('Só o administrador estorna entregas históricas.');
@@ -2036,12 +2077,23 @@ function estornar_(d, eu) {
   Object.keys(tira).forEach(function (k) {
     const p = k.split('|'), locs = (est[p[0]] || { locais: {} }).locais;
     if ((locs[p[1]] || 0) - tira[k] < -1e-9) erro_('O estorno deixaria o saldo de ' + p[0] + ' negativo em ' + p[1] + '. Estorne antes as saídas/transferências desse material nesse local.');
+    // saldo reservado em tarefas: sem ele a tarefa não teria o que separar
+    const ts = tAbertas.filter(function (t) { return t['Código'] === p[0] && String(t['Local'] || '').trim().toUpperCase() === p[1]; });
+    const resv = ts.reduce(function (a, t) { return a + num_(t['Quantidade']); }, 0);
+    if (resv > 0 && (locs[p[1]] || 0) - tira[k] < resv - 1e-9) erro_('O saldo de ' + p[0] + ' em ' + p[1] + ' está reservado em tarefas de estoque (' + ts.map(function (t) { return t['Nº']; }).join(', ') + '). Confirme ou cancele em WMS → Tarefas antes de estornar.');
   });
   // saldo por lote: o lote que o lançamento criou não pode já ter saído
   if (loteLigado_()) {
     const ids = {}, cods = {};
     alvos.forEach(function (m) { ids[m['ID']] = true; cods[m['Código']] = true; });
     const antes = lotes_(movs), depois = lotes_(movs.filter(function (m) { return !ids[m['ID']]; }));
+    // o lote reservado numa tarefa também não pode sumir
+    tAbertas.forEach(function (t) {
+      const lt = cods[t['Código']] && loteTarefa_(t); if (!lt) return;
+      const loc = String(t['Local'] || '').trim().toUpperCase(), k = chaveLote_(lt);
+      const q = function (L) { return ((L[t['Código']] || {})[loc] || []).filter(function (x) { return chaveLote_(x) === k; }).reduce(function (a, x) { return a + x.q; }, 0); };
+      const qd = q(depois); if (qd < q(antes) - 1e-9 && qd < num_(t['Quantidade']) - 1e-9) erro_('O lote ' + (lt.lote || 's/ lote') + ' de ' + t['Código'] + ' em ' + loc + ' está reservado na tarefa ' + t['Nº'] + '. Confirme ou cancele em WMS → Tarefas antes de estornar.');
+    });
     Object.keys(cods).forEach(function (cod) {
       Object.keys(depois[cod] || {}).forEach(function (loc) {
         (depois[cod][loc] || []).forEach(function (l) {
@@ -2070,9 +2122,9 @@ function estornar_(d, eu) {
     reg['Responsável'] = eu.nome; reg['Justificativa'] = d.justificativa; reg['Status'] = 'Ativo'; reg['Aceite'] = '';
     reg['Observação'] = 'Estorno de ' + m['ID'] + ' (' + codMov_(m) + ' · ' + (m['Movimento'] || m['Tipo']) + ')';
     reg['Cód. mov.'] = 'X01'; reg['Movimento'] = MOV.X01[0]; reg['Documento'] = docEst; reg['Doc. origem'] = m['Documento'] || m['ID'];
-    linhas.push(CAB.Movimentacoes.map(function (c) { return reg[c]; }));
+    linhas.push(reg);
   });
-  sh.getRange(sh.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
+  anexar_(ABA.MOV, linhas); // pelo nome da coluna
   alvos.forEach(function (m) {
     if (m['Patrimônio'] && ['F03', 'D01'].indexOf(codMov_(m)) >= 0) atualizarUnidade_(m['Patrimônio'], { 'Situação': 'Disponível', 'Motivo da situação': 'Baixa estornada (' + docEst + ')' }, eu);
   });
@@ -2124,6 +2176,7 @@ function solicitar_(d, eu) {
     if (ehEntregaEPI_(m['Família'])) erro_('EPI e acessório de EPI não entram na requisição: são entregues na tela Entrega de EPI (S02).');
     const q = num_(it.quantidade);
     if (!(q > 0)) erro_('Quantidade inválida para ' + it.codigo);
+    if (fracaoInvalida_(m['Unidade'], q)) erro_('Quantidade de ' + m['Descrição'] + ' precisa ser inteira (' + m['Unidade'] + ').');
     return { codigo: it.codigo, desc: m['Descrição'], un: m['Unidade'], q: q, aprovada: aprov ? null : q };
   });
   if (!itens.length) erro_('Inclua pelo menos um item.');
@@ -2387,6 +2440,7 @@ function confirmarTarefas_(d, eu) {
     const p = porNum[String(t['Nº']).toUpperCase()], q = num_(t['Quantidade']), qc = p.quantidade === '' || p.quantidade == null ? q : num_(p.quantidade);
     if (!(qc >= 0) || qc > q + 1e-9) erro_('Quantidade da tarefa ' + t['Nº'] + ': de 0 a ' + q + ' ' + t['Unidade'] + '.');
     const mot = qc < q - 1e-9 ? String(p.motivo || '').trim() : '';
+    if (!fracaoInvalida_(t['Unidade'], q) && fracaoInvalida_(t['Unidade'], qc)) erro_('Quantidade da tarefa ' + t['Nº'] + ' precisa ser inteira (' + t['Unidade'] + ').');
     if (qc < q - 1e-9 && motivos.indexOf(mot) < 0) erro_('Tarefa ' + t['Nº'] + ': ' + (arm ? 'armazenou ' : 'separou ') + qc + ' de ' + q + ' ' + t['Unidade'] + '. Informe o motivo da diferença (' + motivos.join(' ou ') + ').');
     const dest = arm ? String(p.destino || t['Local destino'] || '').trim().toUpperCase() : '';
     if (arm && qc > 1e-9 && !dest) erro_('Tarefa ' + t['Nº'] + ': informe o endereço de destino.');
@@ -2495,13 +2549,15 @@ function salvarFerramenta_(d, eu) {
     const livre = Math.round(est.saldo + emprestado - ativas);
     if (n > livre) erro_('O estoque de ' + d.codigo + ' comporta mais ' + Math.max(livre, 0) + ' unidade(s) (saldo ' + est.saldo + ' + emprestadas ' + emprestado + ' − já cadastradas ' + ativas + '). Marque "dar entrada" para lançar as novas unidades no estoque.');
   }
-  sh.getRange(sh.getLastRow() + 1, 1, novos.length, novos[0].length).setValues(novos);
+  // a entrada vem antes: se ela não puder ser gravada (erro ou aviso a confirmar), as unidades também não são
   let doc = '';
   if (d.darEntrada) {
-    const r = movimentar_({ mov: 'E02', data: fmtData_(agora), fornecedor: 'Cadastro de patrimônio', observacao: 'Unidades ' + novos[0][0] + (n > 1 ? ' a ' + novos[n - 1][0] : ''),
-      itens: [{ codigo: d.codigo, quantidade: n, valorUnitario: num_(d.valorUnitario), local: local }] }, eu);
+    const r = movimentar_({ mov: 'E02', confirmarArmz: d.confirmarArmz, data: fmtData_(agora), fornecedor: 'Cadastro de patrimônio', observacao: 'Unidades ' + novos[0][0] + (n > 1 ? ' a ' + novos[n - 1][0] : ''),
+      itens: [{ codigo: d.codigo, quantidade: n, valorUnitario: num_(d.valorUnitario), local: local }] }, eu, null, false, { direto: true });
+    if (!r.ok) return r;
     doc = r.documento;
   }
+  sh.getRange(sh.getLastRow() + 1, 1, novos.length, novos[0].length).setValues(novos);
   return { ok: true, patrimonios: novos.map(function (l) { return l[0]; }), documento: doc };
 }
 
@@ -2636,6 +2692,7 @@ function situacaoFerramenta_(d, eu) {
     // sai do estoque como sucata (D01) e a unidade fica baixada
     const r = movimentar_({ mov: 'D01', data: fmtData_(new Date()), justificativa: d.justificativa,
       itens: [{ codigo: u.codigo, quantidade: 1, patrimonio: u.patrimonio, local: u.local }] }, eu);
+    if (!r.ok) return r;
     return { ok: true, documento: r.documento };
   }
   atualizarUnidade_(u.patrimonio, { 'Situação': d.situacao, 'Motivo da situação': d.justificativa }, eu);
@@ -2732,7 +2789,8 @@ function salvarMaterial_(d, eu) {
   valores['Código'] = codigo;
   valores['Cadastrado em'] = new Date();
   valores['Cadastrado por'] = eu ? eu.nome : '';
-  sh.appendRow(CAB.Materiais.map(function (c) { return valores[c] === undefined ? '' : valores[c]; }));
+  garantirColunas_(ABA.MATERIAIS);
+  anexar_(ABA.MATERIAIS, [valores]); // pelo nome da coluna: a ordem no banco pode ser outra
   return { ok: true, codigo: codigo };
 }
 
@@ -2829,7 +2887,7 @@ function salvarUsuario_(d, eu) {
   const reg = { 'Usuário': login, 'Nome': String(d.nome).trim(), 'E-mail': String(d.email || '').trim(), 'Perfil': d.perfil,
     'Ativo': ativo ? 'Sim' : 'Não', 'Trocar senha': d.trocarSenha === false ? 'Não' : 'Sim', 'Hash': hash_(senha, salt), 'Salt': salt,
     'Criado em': new Date(), 'Criado por': eu ? eu.nome : '' };
-  sh.appendRow(CAB.Usuarios.map(function (c) { return reg[c] === undefined ? '' : reg[c]; }));
+  anexar_(ABA.USUARIOS, [reg]);
   return { ok: true, usuario: login };
 }
 
@@ -2922,7 +2980,7 @@ function salvarConfig_(d) {
     if (CONFIG_EDITAVEIS.indexOf(k) < 0) return;
     const numerico = typeof CONFIG_PADRAO.filter(function (l) { return l[0] === k; })[0][1] === 'number';
     const v = numerico ? num_(p[k]) : String(p[k] || '').trim();
-    if (numerico && !(v > 0) && !(v === 0 && /^Inventário: aprovar/.test(k))) erro_('Valor inválido para "' + k + '".');
+    if (numerico && !(v > 0) && !(v === 0 && /^(Inventário: aprovar|Inspeção \/ calibração: avisar)/.test(k))) erro_('Valor inválido para "' + k + '".');
     if (k === 'Dia de início do período de medição' && !(v >= 1 && v <= 28 && v === Math.floor(v))) erro_('O dia de início da medição deve ser de 1 a 28.');
     if (k === 'Ambiente' && ['Produção', 'Testes'].indexOf(v) < 0) erro_('Ambiente: use "Produção" ou "Testes".');
     if (k === 'Tipo de fechamento' && ['Período de medição', 'Mês civil'].indexOf(v) < 0) erro_('Tipo de fechamento: use "Período de medição" ou "Mês civil".');
