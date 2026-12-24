@@ -6,9 +6,16 @@ import { doBanco, paraBanco, DataSP } from './gas.js';
 const TRANSITORIAS = ['Saldo', 'SaldoPorLocal', 'LogEdicoes', 'CargaInicial', 'Destinos'];
 const q = n => '"' + String(n).replace(/"/g, '""') + '"';
 let ESQUEMA = null; // { tabela: [colunas] } (cache por instância do Worker)
+// Cada instância guarda o esquema em memória. Quando uma instância acrescenta colunas, grava Controle.esquema;
+// as outras comparam no carregamento e recarregam o esquema (senão leem a tabela sem as colunas novas).
+let ESQ_VER = null;
 
 // tabelas criadas depois da migração inicial (criadas sozinhas na primeira leitura)
 const NOVAS_TABELAS = {
+  // tarefas de estoque (requisição com reserva de saldo e confirmação pelo almoxarife)
+  Tarefas: ['Nº', 'Criada em', 'Criada por', 'Requisição', 'Movimento', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Validade', 'Entrada do lote',
+    'Quantidade', 'Retirar por', 'Destino', 'Status', 'Responsável', 'Pegou em', 'Confirmada em', 'Confirmada por', 'Qtd confirmada',
+    'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento', 'CA', 'Local destino', 'Dados'],
   Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
   Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por'],
   // FDS dos produtos químicos (o arquivo fica em FdsPartes, fora da "planilha") e o código do link público de cada material
@@ -18,7 +25,13 @@ const NOVAS_TABELAS = {
   ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
   ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por'],
   // tamanhos de etiqueta do gerador único (A4, rolo e Zebra)
-  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por']
+  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por'],
+  // armazenagem: tipos de posição (medidas e peso máximo) e áreas de armazenamento (subdivisão do tipo de depósito)
+  TiposPosicao: ['Tipo', 'Descrição', 'Altura (m)', 'Largura (m)', 'Profundidade (m)', 'Volume (m³)', 'Peso máximo (kg)', 'Ativo', 'Alterado em', 'Alterado por'],
+  AreasArmazenamento: ['Área', 'Descrição', 'Tipo de depósito', 'Ativo', 'Alterado em', 'Alterado por'],
+  Layouts: ['Planta', 'Descrição', 'Largura (m)', 'Comprimento (m)', 'Peças', 'Versão', 'Alterado em', 'Alterado por'],
+  EstrategiaMaterial: ['Código', 'Seq.', 'Tipo de depósito', 'Área de armazenamento', 'Área fixa', 'Tipo de posição', 'Tipo fixo',
+    'Nº máx. de endereços', 'Nº máx. fixo', 'Quantidade máxima', 'Limite ao juntar (%)', 'Sempre posição vazia', 'Ignorar na entrada', 'Alterado em', 'Alterado por', 'Endereço fixo']
 };
 let novasOk = false;
 export async function esquema(db, recarregar) {
@@ -112,6 +125,12 @@ export class Planilha {
     naoCarregar.forEach(n => { p.abas[n] = new Aba(n, esq[n].slice(), [], [], { soAnexar: true }); });
     res[res.length - 1].results.forEach(r => { p.ctrlDados.set(r.chave, { v: r.valor, e: r.expira }); });
     p.versao = (p.ctrlDados.get('versao') || { v: '0' }).v;
+    const ver = (p.ctrlDados.get('esquema') || { v: '' }).v;
+    if (ver !== ESQ_VER) {
+      const primeira = ESQ_VER === null;
+      ESQ_VER = ver;
+      if (!opc._esqRecarregado && !primeira) { await esquema(db, true); return Planilha.carregar(db, Object.assign({}, opc, { _esqRecarregado: true })); }
+    }
     return p;
   }
   constructor(db) {
@@ -164,7 +183,16 @@ export class Planilha {
   /** Grava. Lança {conflito:true} se outro usuário gravou desde a leitura. */
   async gravar() {
     const db = this.db, { cmds, novasColunas } = this.comandos();
-    if (novasColunas.length) { await db.batch(novasColunas.map(([t, c]) => db.prepare('ALTER TABLE ' + q(t) + ' ADD COLUMN ' + q(c)))); await esquema(db, true); return this.gravar(); }
+    if (novasColunas.length) {
+      // uma a uma: se outra instância já criou a coluna, segue
+      for (const [t, c] of novasColunas) {
+        try { await db.prepare('ALTER TABLE ' + q(t) + ' ADD COLUMN ' + q(c)).run(); }
+        catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; }
+      }
+      ESQ_VER = String(Date.now());
+      await db.prepare('INSERT INTO Controle (chave, valor) VALUES (\'esquema\', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor').bind(ESQ_VER).run();
+      await esquema(db, true); return this.gravar();
+    }
     const ctrl = [];
     this.ctrlMudou.forEach((x, k) => {
       ctrl.push(x === null ? db.prepare('DELETE FROM Controle WHERE chave = ?').bind(k)

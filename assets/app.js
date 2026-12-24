@@ -13,7 +13,7 @@
   let DB = null;   // dados brutos da planilha
   let C = null;    // dados calculados
   const UI = {
-    aba: 'painel', painel: { preset: '30', de: '', ate: '' }, famPainel: '',
+    aba: 'inicio', pAss: 'geral',
     est: { busca: '', fam: '', sit: '', local: '' },
     mov: { preset: '', de: '', ate: '', tipo: '', fam: '', local: '', busca: '', estornados: false },
     adm: 'usuarios',
@@ -57,6 +57,23 @@
     : '<span class="' + (r.sinal > 0 ? 'q-mais' : 'q-menos') + '">' + (r.sinal > 0 ? '+' : '−') + qtd(r.q) + '</span> ' + esc(r.un);
   const fmtD = s => { s = dataStr(s); return s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : ''; };
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  // ---- saldo por lote (WMS etapa 4), igual ao Code.gs: it.lotesLoc = { local: [{ lote, val, ent, q }] }
+  const chaveLote = l => [l.lote || '', l.val || '', l.ent || ''].join('|');
+  const ordemLotes = (a, b) => (!!a.val !== !!b.val ? (a.val ? -1 : 1) : String(a.val).localeCompare(String(b.val)) || String(a.ent).localeCompare(String(b.ent)) || String(a.lote).localeCompare(String(b.lote)));
+  function lotesAdd(it, loc, lote, val, ent, q) {
+    const ls = ((it.lotesLoc = it.lotesLoc || {})[loc] = it.lotesLoc[loc] || []), k = chaveLote({ lote, val, ent });
+    let l = ls.find(x => chaveLote(x) === k);
+    if (!l) { l = { lote: lote || '', val: val || '', ent: ent || '', q: 0 }; ls.push(l); }
+    l.q = Math.round((l.q + q) * 1000) / 1000;
+  }
+  function lotesTirar(it, loc, q, f, o) {
+    const ls = ((it.lotesLoc = it.lotesLoc || {})[loc] = it.lotesLoc[loc] || []); f = f || {}; o = o || {};
+    const cand = ls.filter(l => l.q > 1e-9 && (!f.lote || String(l.lote).toUpperCase() === String(f.lote).toUpperCase()) && (!f.val || l.val === f.val) && (!f.ent || l.ent === f.ent) && !(o.pular && o.pular(l))).sort(ordemLotes);
+    const partes = []; let resta = q;
+    cand.forEach(l => { if (resta <= 1e-9) return; const t = Math.round(Math.min(l.q, resta) * 1000) / 1000; l.q = Math.round((l.q - t) * 1000) / 1000; resta = Math.round((resta - t) * 1000) / 1000; partes.push({ lote: l.lote, val: l.val, ent: l.ent, q: t }); });
+    if (resta > 1e-9 && o.forcar) { lotesAdd(it, loc, f.lote || '', f.val || '', f.ent || '', -resta); partes.push({ lote: f.lote || '', val: f.val || '', ent: f.ent || '', q: resta }); resta = 0; }
+    return { partes, falta: resta };
+  }
   const norm = s => String(s == null ? '' : s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const somaDias = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -95,7 +112,7 @@
     E05: ['Carga inicial', 'Entrada', 'carga', 'CI'],
     S01: ['Requisição de material', 'Saída', 'saida', 'RQ'], S02: ['Entrega de EPI', 'Saída', 'epi', 'EP'], S03: ['Entrega de EPI a convidado', 'Saída', 'epi', 'EV'],
     D01: ['Sucata / descarte', 'Descarte', 'descartar', 'DS'], D02: ['Devolução de EPI p/ descarte', 'Devolução p/ descarte', 'descartar', 'DS'],
-    T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'],
+    T01: ['Transferência entre locais', 'Transferência', 'transferir', 'TR'], T02: ['Identificação de lote', 'Transferência', 'transferir', 'TR'],
     A01: ['Ajuste de inventário: sobra', 'Ajuste +', 'ajuste', 'IV'], A02: ['Ajuste de inventário: falta', 'Ajuste -', 'ajuste', 'IV'],
     H01: ['Entrega histórica de EPI', 'Entrega histórica', 'historico', 'HI'], X01: ['Estorno', 'Estorno', 'estornar', 'ES'],
     F01: ['Empréstimo (ferramenta, EPC ou equipamento)', 'Empréstimo', 'emprestar', 'EM'], F02: ['Devolução de empréstimo', 'Retorno de empréstimo', 'emprestar', 'RE'],
@@ -115,6 +132,13 @@
   const podeTela = tela => TELAS[tela].codigos.some(podeMov);
   const podeLancar = () => Object.keys(TELAS).some(podeTela);
   const exigeAprovacao = () => sim(C && C.cfg['Requisição exige aprovação']);
+  // tarefas de estoque (modelo EWM): a requisição reserva o saldo e o almoxarife confirma a tarefa (WMS → Tarefas)
+  const TAR_ABERTA = ['Aguardando aprovação', 'Aberta', 'Em execução'];
+  const tarefasLig = () => !!(C && C.cfg['Armazenagem: tarefas na requisição (S01)'] === 'Sim');
+  const tarefasEpiLig = () => !!(C && C.cfg['Armazenagem: tarefas na entrega de EPI (S02/S03)'] === 'Sim');
+  const tarefasEntLig = () => !!(C && C.cfg['Armazenagem: tarefas na entrada (E01/E02/E05)'] === 'Sim');
+  const algumaTarefaLig = () => tarefasLig() || tarefasEpiLig() || tarefasEntLig();
+  const assinaEPI = () => sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI']);
   // tipo da família (Cadastros → Famílias): Consumo, EPI, EPC, Ferramenta ou Equipamento de apoio. Sem tipo: pelo nome (regra antiga).
   const TIPOS_FAM = ['Consumo', 'EPI', 'Acessório de EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
   let MAPA_FAM = {};
@@ -223,7 +247,8 @@
     $('#app').classList.add('oculto');
     $('#carregando').classList.add('oculto');
     $('#usuarioTopo').innerHTML = '';
-    $('#btnAtualizar').classList.add('oculto');
+    $('#btnInicio').classList.add('oculto');
+    $('#btnMenu').classList.add('oculto'); $('#btnIrPara').classList.add('oculto'); $('#migalhas').textContent = 'Controle de estoque · Almoxarifado';
     $('#atualizadoEm').textContent = '';
     const el = $('#login');
     el.classList.remove('oculto');
@@ -244,7 +269,7 @@
       b.disabled = false; b.textContent = 'Entrar';
       if (!r.ok) { toast(r.erro || 'Não foi possível entrar.', 'erro'); return; }
       localStorage.setItem(CHAVE_TOKEN, r.token);
-      UI.aba = 'painel';
+      { const h = decodeURIComponent((location.hash || '').slice(1)).split('/'); UI.aba = RENDER[h[0]] ? h[0] : 'inicio'; if (h[1] && SUBROTA[h[0]]) SUBROTA[h[0]][1](h[1]); }
       if (window.almoxColunasRecarregar) window.almoxColunasRecarregar();
       carregar();
     };
@@ -287,12 +312,41 @@
 
   async function gravar(acao, dados, botao, msgOk) {
     if (botao) { botao.disabled = true; botao.dataset.t = botao.textContent; botao.textContent = 'Gravando…'; }
-    const r = await enviar(acao, dados);
+    let r = await enviar(acao, dados);
+    // avisos de armazenagem (capacidade / estratégia em "Avisar"): confirma e reenvia
+    if (!r.ok && r.avisosArmz && await confirmarAvisosArmz(r.avisosArmz)) r = await enviar(acao, Object.assign({}, dados, { confirmarArmz: true }));
+    else if (!r.ok && r.avisosArmz) r = { ok: false, sessao: true };
     if (botao) { botao.disabled = false; botao.textContent = botao.dataset.t; }
     if (!r.ok) { if (!r.sessao && !r.trocarSenha) toast(r.erro || 'Erro ao gravar.', 'erro'); return null; }
     toast(typeof msgOk === 'function' ? msgOk(r) : msgOk);
+    if (r.semMedida && r.semMedida.length) setTimeout(() => toast('Capacidade não conferida para ' + r.semMedida.length + ' item(ns) sem peso ou medidas: ' + r.semMedida.slice(0, 5).join(', ') + (r.semMedida.length > 5 ? '…' : '') + '.', 'erro'), 3500);
     await recarregar();
     return r;
+  }
+
+  /** exclusão de cadastro (endereços, depósitos…): pede confirmação, mostra a lista de impedimentos se houver */
+  async function excluirCad(pergunta, acao, dados, botao, msgOk) {
+    if (!confirmar(pergunta)) return null;
+    if (botao) { botao.disabled = true; botao.dataset.t = botao.textContent; botao.textContent = 'Excluindo…'; }
+    const r = await enviar(acao, dados);
+    if (botao) { botao.disabled = false; botao.textContent = botao.dataset.t; }
+    if (!r.ok) {
+      if (r.erros && r.erros.length > 1) abrirModal('Não foi possível excluir', '<p>' + esc(r.erro) + '</p><ul class="nota" style="margin:0 0 10px 18px;line-height:1.7">' + r.erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="rodape-form"><button class="btn prim" type="button" id="exFechar">Fechar</button></div>', 'peq'), $('#exFechar').onclick = fecharModal;
+      else if (!r.sessao) toast((r.erros && r.erros[0]) || r.erro || 'Erro ao excluir.', 'erro');
+      return null;
+    }
+    toast(msgOk); UI.edit = null; await recarregar(); return r;
+  }
+  /** janela "Avisos de armazenagem": resolve true para lançar mesmo assim */
+  function confirmarAvisosArmz(avisos) {
+    return new Promise(ok => {
+      abrirModal('Confira antes de lançar', '<ul class="lista-erros">' + avisos.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' +
+        '<p class="nota">Se lançar mesmo assim, o aviso fica registrado na observação da movimentação.</p>' +
+        '<div class="rodape-form"><button class="btn" type="button" id="azVoltar">Voltar e corrigir</button><button class="btn prim" type="button" id="azLancar">Lançar mesmo assim</button></div>', 'peq', true);
+      const fim = v => { fecharModal(); ok(v); };
+      $('#azVoltar').onclick = () => fim(false);
+      $('#azLancar').onclick = () => fim(true);
+    });
   }
 
   async function recarregar() {
@@ -324,7 +378,8 @@
     const mapaCC = {}; destinos.forEach(d => { mapaCC[d.cod] = d; mapaCC['n:' + norm(d.nome)] = d; });
     const ccDe = v => mapaCC[String(v || '').trim()] || mapaCC['n:' + norm(v)] || null;
     const mats = (DB.materiais || []).map(m => ({
-      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: String(m['Local'] || '').trim().toUpperCase(),
+      cod: String(m['Código']), desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: '', // local = 1º endereço fixo da estratégia (preenchido abaixo)
+
       min: num(m['Estoque mínimo']), max: num(m['Estoque máximo']),
       prazoProprio: m['Prazo de reposição (dias)'] === '' || m['Prazo de reposição (dias)'] == null ? null : num(m['Prazo de reposição (dias)']),
       val: sim(m['Controla validade']), ativo: sim(m['Ativo']), obs: m['Observação'],
@@ -332,13 +387,17 @@
       uc: num(m['Último custo']), ucData: dataStr(m['Data do último custo']), ucOrigem: m['Origem do custo'] || '',
       ctl: ['Calibração', 'Inspeção', 'Teste'].includes(m['Controle periódico']) ? m['Controle periódico'] : '', per: num(m['Periodicidade (dias)']),
       quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
+      alt: num(m['Altura (m)']), larg: num(m['Largura (m)']), prof: num(m['Profundidade (m)']), vol: num(m['Volume (m³)']), peso: num(m['Peso (kg)']),
+      ctlSaida: String(m['Controle de saída'] || '').trim().toUpperCase(),
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
     const SINAL = { 'Entrada': 1, 'Devolução': 1, 'Ajuste +': 1, 'Saída': -1, 'Ajuste -': -1, 'Transferência': 0, 'Descarte': -1, 'Empréstimo': -1, 'Retorno de empréstimo': 1 };
     const locais = (DB.locais || []).map(l => ({ cod: String(l['Código']).trim().toUpperCase(), desc: l['Descrição'] || '', area: String(l['Área'] || '').trim().toUpperCase(), ativo: sim(l['Ativo']),
       prat: l['Prateleira'] === '' || l['Prateleira'] == null ? '' : num(l['Prateleira']), nivel: l['Nível'] === '' || l['Nível'] == null ? '' : num(l['Nível']), tipoLoc: l['Tipo'] || 'Armazenagem',
-      partes: [1, 2, 3, 4].map(i => String(l['Posição ' + i] == null ? '' : l['Posição ' + i]).trim()).filter(Boolean) }))
+      partes: [1, 2, 3, 4].map(i => String(l['Posição ' + i] == null ? '' : l['Posição ' + i]).trim()).filter(Boolean),
+      aArm: String(l['Área de armazenamento'] || '').trim().toUpperCase(), tipoPos: String(l['Tipo de posição'] || '').trim().toUpperCase(),
+      blEnt: sim(l['Bloqueio de entrada']), blSai: sim(l['Bloqueio de saída']), motBloq: String(l['Motivo do bloqueio'] || '').trim() }))
       .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
     const mapaLoc = {}; locais.forEach(l => { mapaLoc[l.cod] = l; });
 
@@ -351,6 +410,7 @@
       just: m['Justificativa'], obs: m['Observação'], status: m['Status'] || 'Ativo', inv: m['Inventário'],
       loc: String(m['Local'] || '').trim().toUpperCase() || '(sem local)', locDest: String(m['Local destino'] || '').trim().toUpperCase(),
       ca: String(m['CA'] || '').trim(), motivo: m['Motivo'] || '', aceite: String(m['Aceite'] || '').trim(),
+      entL: dataStr(m['Entrada do lote']), loteD: String(m['Lote destino'] || '').trim(), valD: dataStr(m['Validade destino']),
       mov: codMovDe(m), doc: String(m['Documento'] || '').trim(), docOrig: String(m['Doc. origem'] || '').trim(), prevista: dataStr(m['Devolução prevista']), pat: String(m['Patrimônio'] || '').trim().toUpperCase(), frente: String(m['Frente'] || '').trim(),
       sinal: SINAL[m['Tipo']] || 0
     }));
@@ -364,7 +424,8 @@
       dataBase = dataStr(b['Data base']) || dataBase;
       if (num(b['Custo médio'])) it.cm = num(b['Custo médio']);
       const q = num(b['Saldo']);
-      if (q) { const l = String(b['Local'] || '').trim().toUpperCase() || '(sem local)'; it.saldo = r3(it.saldo + q); it.locs[l] = r3((it.locs[l] || 0) + q); it.base = r3((it.base || 0) + q); }
+      if (q) { const l = String(b['Local'] || '').trim().toUpperCase() || '(sem local)'; it.saldo = r3(it.saldo + q); it.locs[l] = r3((it.locs[l] || 0) + q); it.base = r3((it.base || 0) + q);
+        lotesAdd(it, l, String(b['Lote'] || '').trim(), dataStr(b['Validade']), dataStr(b['Entrada do lote']) || dataStr(b['Data base']), q); }
       const u = dataStr(b['Última movimentação']); if (u > it.ultMov) it.ultMov = u;
     });
     const ordem = movs.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -376,20 +437,12 @@
         const base = Math.max(it.saldo, 0);
         if (base + m.q > 0) it.cm = (base * it.cm + m.q * m.vu) / (base + m.q);
         if (!it.primeira || m.data < it.primeira) it.primeira = m.data;
-        if (it.val && m.validade) it.lotes.push({ lote: m.lote, validade: m.validade, q: m.q, local: m.loc });
       }
-      if ((m.sinal < 0 || m.tipo === 'Transferência') && it.lotes.length) {
-        // vencimento mais próximo primeiro, dentro do local de origem; a transferência leva os lotes junto
-        let resta = m.q;
-        it.lotes.sort((a, b) => a.validade.localeCompare(b.validade));
-        const levados = [];
-        for (const l of it.lotes) {
-          if (resta <= 0) break;
-          if (l.local !== m.loc) continue;
-          const t = Math.min(l.q, resta); l.q -= t; resta -= t;
-          if (m.tipo === 'Transferência' && t > 0) levados.push({ lote: l.lote, validade: l.validade, q: t, local: m.locDest });
-        }
-        it.lotes = it.lotes.concat(levados);
+      // saldo por lote (igual ao lotes_ do Code.gs): entrada cria o lote; saída tira do lote gravado ou do que vence primeiro / entrou antes
+      if (m.sinal > 0) lotesAdd(it, m.loc, String(m.lote || '').trim(), m.validade, m.entL || m.data, m.q);
+      else if (m.sinal < 0 || m.tipo === 'Transferência') {
+        const partes = lotesTirar(it, m.loc, m.q, m.entL ? { lote: String(m.lote || '').trim(), val: m.validade, ent: m.entL } : null, { forcar: true }).partes;
+        if (m.tipo === 'Transferência') partes.forEach(p => lotesAdd(it, m.locDest, m.mov === 'T02' ? m.loteD : p.lote, m.mov === 'T02' ? m.valD : p.val, p.ent, p.q));
       }
       it.saldo = Math.round((it.saldo + m.sinal * m.q) * 1000) / 1000;
       if (m.tipo === 'Transferência') {
@@ -428,7 +481,9 @@
       else it.sit = 'OK';
       const alvo = it.max > 0 ? it.max : Math.max(it.ponto * 2, it.min * 2);
       it.sugestao = ['Zerado', 'Abaixo do mínimo', 'Repor'].includes(it.sit) ? Math.max(Math.ceil(alvo - Math.max(it.saldo, 0)), 0) : 0;
-      it.lotes = it.lotes.filter(l => l.q > 0.0001);
+      // lotesTodos: todos os lotes com saldo (endereço, lote, validade, entrada); lotes: só os com validade (alertas e etiquetas)
+      it.lotesTodos = [].concat(...Object.keys(it.lotesLoc || {}).map(loc => it.lotesLoc[loc].filter(l => Math.abs(l.q) > 1e-9).map(l => Object.assign({ loc }, l)))).sort((a, b) => a.loc.localeCompare(b.loc) || ordemLotes(a, b));
+      it.lotes = it.val ? it.lotesTodos.filter(l => l.val && l.q > 0.0001).map(l => ({ lote: l.lote, validade: l.val, q: l.q, local: l.loc, ent: l.ent })) : [];
       Object.keys(it.locs).forEach(k => { if (Math.abs(it.locs[k]) < 1e-9) delete it.locs[k]; });
       it.locsTxt = Object.keys(it.locs).sort().map(k => k + ': ' + qtd(it.locs[k])).join(' · ');
       it.lotes.forEach(l => {
@@ -437,6 +492,25 @@
       });
     });
     lotesAlerta.sort((a, b) => a.validade.localeCompare(b.validade));
+    // tarefas de estoque: o que está reservado (disponível = saldo − reservado), igual ao reservarTarefas_ do Code.gs
+    const tarefas = (DB.tarefas || []).map(t => ({
+      num: t['Nº'], criada: t['Criada em'], criadaPor: t['Criada por'] || '', rq: t['Requisição'] || '', mov: t['Movimento'] || 'S01', cod: t['Código'],
+      desc: t['Material'] || (mapa[t['Código']] || {}).desc || '', un: t['Unidade'] || (mapa[t['Código']] || {}).un || '', loc: String(t['Local'] || '').trim().toUpperCase(),
+      lote: String(t['Lote'] || ''), val: dataStr(t['Validade']), ent: dataStr(t['Entrada do lote']), q: num(t['Quantidade']), pessoa: t['Retirar por'] || '',
+      destCod: t['Destino'] || '', dest: (ccDe(t['Destino']) || { nome: t['Destino'] }).nome, status: t['Status'] || '', resp: t['Responsável'] || '', pegou: t['Pegou em'] || '',
+      confEm: t['Confirmada em'] || '', confPor: t['Confirmada por'] || '', qc: t['Qtd confirmada'] === '' || t['Qtd confirmada'] == null ? null : num(t['Qtd confirmada']),
+      motivo: t['Motivo da diferença'] || '', doc: t['Documento'] || '', obs: t['Observação'] || '', cancEm: t['Cancelada em'] || '', cancPor: t['Cancelada por'] || '',
+      motCanc: t['Motivo do cancelamento'] || '', aberta: TAR_ABERTA.includes(t['Status']),
+      ca: String(t['CA'] || ''), para: String(t['Local destino'] || '').trim().toUpperCase(), dados: (() => { try { return JSON.parse(t['Dados'] || '{}') || {}; } catch (e) { return {}; } })()
+    })).sort((a, b) => String(a.num).localeCompare(String(b.num)));
+    mats.forEach(it => { it.res = 0; it.resLocs = {}; it.locsDisp = it.locs; it.lotesLocDisp = it.lotesLoc || {}; it.disp = it.saldo; });
+    tarefas.filter(t => t.aberta && t.q > 0).forEach(t => {
+      const it = mapa[t.cod]; if (!it) return;
+      if (it.locsDisp === it.locs) { it.locsDisp = Object.assign({}, it.locs); it.lotesLocDisp = JSON.parse(JSON.stringify(it.lotesLoc || {})); }
+      it.res = r3(it.res + t.q); it.resLocs[t.loc] = r3((it.resLocs[t.loc] || 0) + t.q);
+      it.locsDisp[t.loc] = r3((it.locsDisp[t.loc] || 0) - t.q); it.disp = r3(it.saldo - it.res);
+      lotesTirar({ lotesLoc: it.lotesLocDisp }, t.loc, t.q, t.ent ? { lote: t.lote, val: t.val, ent: t.ent } : null, {});
+    });
 
 
     const invs = (DB.inventarios || []).map(i => ({
@@ -472,6 +546,23 @@
       .sort((a, b) => a.cod.localeCompare(b.cod));
     // o tipo do endereço é sempre o da área
     locais.forEach(l => { const ar = areas.find(x => x.cod === l.area); if (ar) l.tipoLoc = ar.tipo; });
+    // armazenagem: tipos de posição (medidas e peso máximo) e áreas de armazenamento (subdivisão do tipo de depósito)
+    const tiposPos = (DB.tiposPosicao || []).map(t => ({ cod: String(t['Tipo'] || '').trim().toUpperCase(), desc: t['Descrição'] || '', alt: num(t['Altura (m)']), larg: num(t['Largura (m)']), prof: num(t['Profundidade (m)']),
+      vol: num(t['Volume (m³)']), pesoMax: num(t['Peso máximo (kg)']), ativo: sim(t['Ativo']), em: t['Alterado em'] || '', por: t['Alterado por'] || '' })).filter(t => t.cod).sort((a, b) => ordTxt(a.cod, b.cod));
+    const mapaTP = {}; tiposPos.forEach(t => { mapaTP[t.cod] = t; });
+    const areasArm = (DB.areasArm || []).map(a => ({ cod: String(a['Área'] || '').trim().toUpperCase(), desc: a['Descrição'] || '', dep: String(a['Tipo de depósito'] || '').trim().toUpperCase(), ativo: sim(a['Ativo']),
+      em: a['Alterado em'] || '', por: a['Alterado por'] || '' })).filter(a => a.cod).sort((a, b) => ordTxt(a.cod, b.cod));
+    const mapaAA = {}; areasArm.forEach(a => { mapaAA[a.cod] = a; });
+    // estratégia de armazenagem por material (linhas em sequência)
+    const estrat = {};
+    (DB.estrategias || []).map(x => ({ cod: String(x['Código'] || '').trim().toUpperCase(), seq: num(x['Seq.']), tipoDeposito: String(x['Tipo de depósito'] || '').trim().toUpperCase(),
+      areaArm: String(x['Área de armazenamento'] || '').trim().toUpperCase(), areaFixa: sim(x['Área fixa']), tipoPos: String(x['Tipo de posição'] || '').trim().toUpperCase(), tipoFixo: sim(x['Tipo fixo']),
+      nMax: x['Nº máx. de endereços'] === '' || x['Nº máx. de endereços'] == null ? '' : num(x['Nº máx. de endereços']), nMaxFixo: sim(x['Nº máx. fixo']),
+      qtdMax: x['Quantidade máxima'] === '' || x['Quantidade máxima'] == null ? '' : num(x['Quantidade máxima']), limite: x['Limite ao juntar (%)'] === '' || x['Limite ao juntar (%)'] == null ? '' : num(x['Limite ao juntar (%)']),
+      vazia: sim(x['Sempre posição vazia']), ignorar: sim(x['Ignorar na entrada']), fixo: String(x['Endereço fixo'] || '').trim().toUpperCase() }))
+      .sort((a, b) => a.seq - b.seq).forEach(x => { (estrat[x.cod] = estrat[x.cod] || []).push(x); });
+    // o endereço fixo da estratégia faz o papel do antigo local padrão
+    mats.forEach(m => { m.fixos = (estrat[m.cod] || []).filter(x => x.fixo && !x.ignorar).map(x => x.fixo); m.local = m.fixos[0] || ''; });
     const fechamentos = (DB.fechamentos || []).map(f => ({ comp: String(f['Competência']).replace(/^'/, '').slice(0, 7), ini: dataStr(f['Início']), fim: dataStr(f['Fim']), tipo: f['Tipo'], status: f['Status'],
       em: f['Fechado em'], por: f['Fechado por'], valor: num(f['Valor do estoque']), entradas: num(f['Entradas (R$)']), consumo: num(f['Consumo (R$)']), descarte: num(f['Descarte (R$)']),
       ajustes: num(f['Ajustes de inventário (R$)']), reabEm: f['Reaberto em'] || '', reabPor: f['Reaberto por'] || '', reabJust: f['Justificativa da reabertura'] || '' }))
@@ -538,7 +629,7 @@
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
       return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
-    C = { tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    C = { tarefas, estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -617,120 +708,676 @@
     return Object.keys(g).map(k => ({ r: k, v: g[k] })).filter(x => x.v > 0.004).sort((a, b) => b.v - a.v);
   }
 
-  // ------------------------------------------------------------------ PAINEL
-  function modoPainel() {
-    const temEPI = C.mats.some(m => m.epi);
-    return temEPI ? '<div class="sub-abas" style="margin-top:0"><button type="button" data-modo="geral" class="' + (UI.painelModo !== 'epi' ? 'ativa' : '') + '">Visão geral</button>' +
-      '<button type="button" data-modo="epi" class="' + (UI.painelModo === 'epi' ? 'ativa' : '') + '">EPI · durabilidade e consumo por pessoa</button>' +
-      '<button type="button" data-modo="ficha" class="' + (UI.painelModo === 'ficha' ? 'ativa' : '') + '">Ficha de EPI</button></div>' : '';
+  // ------------------------------------------------------------------ PAINEL (BI por assuntos)
+  // Cada assunto é uma rota painel/<assunto> (itens do menu Painel). Filtros globais: período (padrão 30 dias), comparação com o
+  // período anterior, família, centro de custo e tipo de depósito; clique numa barra vira filtro (chip). "Agrupar por" em cada quadro.
+  // Visões salvas: do usuário (lerPrefs/salvarPrefs → paineis) e compartilhadas (Config "Painel: visões compartilhadas",
+  // gravada pela ação salvarVisoesPainel, só com a permissão config).
+  const BI_ASSUNTOS = [
+    ['geral', 'Visão geral', () => true],
+    ['estoque', 'Estoque', () => true],
+    ['consumo', 'Consumo', () => true],
+    ['armazenagem', 'Armazenagem', () => C.locais.some(l => l.ativo)],
+    ['epi', 'EPI', () => C.mats.some(m => m.epi)],
+    ['emprestimos', 'Empréstimos', () => Object.keys(ABA_EMP).some(verMod)],
+    ['requisicoes', 'Requisições', () => VISIVEL.requisicao()],
+    ['inventario', 'Inventário', () => VISIVEL.inventario()]
+  ];
+  const biAssuntos = () => C ? BI_ASSUNTOS.filter(a => a[2]()) : [];
+  const BI_PRESETS = [['30', 'Últimos 30 dias'], ['mes', 'Mês atual'], ['med', 'Medição atual'], ['medAnt', 'Medição anterior'], ['mesAnt', 'Mês anterior'],
+    ['90', 'Últimos 90 dias'], ['ano', 'Ano atual'], ['tudo', 'Tudo'], ['pers', 'Personalizado']];
+  const BI_SELECTS = ['fam', 'cc', 'dep'];
+  function biEstado() { return UI.bi = UI.bi || { preset: '30', de: '', ate: '', comparar: true, f: {}, frot: {}, grp: {}, tab: {} }; }
+  const compAnt = comp => { const [y, m] = comp.split('-').map(Number); const d = new Date(y, m - 2, 1, 12); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+  const rotComp = c => c.slice(5) + '/' + c.slice(0, 4);
+  const menorData = (a, b) => a < b ? a : b;
+  function biIntervalo(B) {
+    const h = C.hoje;
+    if (B.preset === 'med' || B.preset === 'medAnt') {
+      const c = B.preset === 'med' ? compDe(h) : compAnt(compDe(h)), p = periodoDe(c);
+      return { de: p.ini, ate: B.preset === 'med' ? menorData(p.fim, h) : p.fim, comp: c, rot: 'Medição ' + rotComp(c) + ' · ' + fmtD(p.ini) + ' a ' + fmtD(p.fim) };
+    }
+    const i = intervalo(B.preset, B.de, B.ate);
+    return Object.assign(i, { rot: B.preset === 'tudo' ? 'Todo o histórico' : rotIntervalo(i) });
   }
-  function ligarModo(el) { $$('[data-modo]', el).forEach(b => b.onclick = () => { UI.painelModo = b.dataset.modo; renderPainel(); }); }
+  /** período anterior para comparar: medição/mês anterior até o mesmo dia, mesmo trecho do ano anterior ou a janela anterior de mesmo tamanho */
+  function biAnterior(B, iv) {
+    if (!B.comparar || !iv.de) return null;
+    const n = dias(iv.de, iv.ate || C.hoje);
+    if (iv.comp) { const c = compAnt(iv.comp), p = periodoDe(c); return { de: p.ini, ate: B.preset === 'med' ? menorData(somaDias(p.ini, n), p.fim) : p.fim, rot: 'medição ' + rotComp(c) }; }
+    if (B.preset === 'mes' || B.preset === 'mesAnt') { const fimM = somaDias(iv.de, -1), ini = fimM.slice(0, 8) + '01'; return { de: ini, ate: B.preset === 'mes' ? menorData(somaDias(ini, n), fimM) : fimM, rot: rotMes(ini.slice(0, 7)) }; }
+    if (B.preset === 'ano') { const a = +iv.de.slice(0, 4) - 1; return { de: a + iv.de.slice(4), ate: a + iv.ate.slice(4), rot: 'mesmo período de ' + a }; }
+    return { de: somaDias(iv.de, -(n + 1)), ate: somaDias(iv.de, -1), rot: (n + 1) + ' dias anteriores' };
+  }
+  const dentroIv = (d, iv) => !!iv && (!iv.de || d >= iv.de) && (!iv.ate || d <= iv.ate);
+  const depDe = loc => ((C.mapaLoc[loc] || {}).area) || '';
+  let BI_FUN = {};
+  const biFuncao = p => BI_FUN[String(p || '').trim().toLowerCase()] || (p ? '(sem função)' : '');
+  const semEPI = f => String(f || '').replace(/^EPI\s*-\s*/i, '');
+  const periodoMes = ym => ({ de: ym + '-01', ate: somaDias(proxComp(ym) + '-01', -1) });
+  const periodoComp = c => { const p = periodoDe(c); return { de: p.ini, ate: p.fim }; };
+  /** dimensões das movimentações (as chaves também são as chaves dos filtros) */
+  const BI_DIM = {
+    comp: { rot: 'Competência', v: m => compDe(m.data), txt: rotComp, ordem: 1, periodo: periodoComp },
+    mes: { rot: 'Mês', v: m => m.data.slice(0, 7), txt: rotMes, ordem: 1, periodo: periodoMes },
+    fam: { rot: 'Família', v: m => m.fam || '' },
+    cc: { rot: 'Centro de custo', v: m => m.dest || '' },
+    mat: { rot: 'Material', v: m => m.cod, txt: c => c + ' · ' + ((C.mapa[c] || {}).desc || '') },
+    pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' },
+    funcao: { rot: 'Função', v: m => biFuncao(m.pessoa) },
+    dep: { rot: 'Tipo de depósito', v: m => depDe(m.loc) },
+    loc: { rot: 'Endereço', v: m => m.loc },
+    mov: { rot: 'Movimento', v: m => m.mov, txt: c => c + ' · ' + ((MOVS[c] || [c])[0]) }
+  };
+  /** aplica os filtros que a dimensão do assunto entende (os outros ficam como chip apagado) */
+  function biAplica(fatos, D, ignorar) {
+    const f = biEstado().f, ks = Object.keys(f).filter(k => f[k] && D[k] && k !== ignorar);
+    return ks.length ? fatos.filter(x => ks.every(k => String(D[k].v(x)) === String(f[k]))) : fatos;
+  }
+  const biMovs = (iv, pred) => biAplica(C.movs.filter(m => m.ativo && dentroIv(m.data, iv) && pred(m)), BI_DIM);
+  const soma = (l, fn) => l.reduce((s, x) => s + (fn(x) || 0), 0);
+  /** janela das séries no tempo: os 6 últimos períodos (competência ou mês) até o fim do período escolhido */
+  function biJanela(iv, porComp) {
+    const fim = iv.ate || C.hoje;
+    let k = porComp ? compDe(fim) : fim.slice(0, 7);
+    for (let i = 0; i < 5; i++) k = compAnt(k);
+    return { de: porComp ? periodoDe(k).ini : k + '-01', ate: fim };
+  }
 
+  // ---------- quadros (gráfico + tabela + CSV) ----------
+  let BI_Q = {};
+  function biAgrega(fatos, D, d, med) {
+    const g = {};
+    fatos.forEach(x => { const v = D[d].v(x), k = v == null ? '' : String(v); g[k] = (g[k] || 0) + (med(x) || 0); });
+    return Object.keys(g).map(k => ({ k, r: k === '' ? '(sem informação)' : (D[d].txt ? D[d].txt(k) : k), v: g[k] }));
+  }
+  /** o: { id, tit, dados, D, dims, padrao, med, fmt, curto, tipo: 'barras'|'colunas'|'rosca', top, nota, agg(d) → linhas prontas, atual (chave destacada), filtra:false } */
+  function quadro(o) {
+    const B = biEstado(), D = o.D || BI_DIM, dims = o.dims.filter(k => D[k]);
+    const d = dims.includes(B.grp[o.id]) ? B.grp[o.id] : o.padrao;
+    let L = o.agg ? o.agg(d) : biAgrega(o.dados, D, d, o.med);
+    const ordem = D[d] && D[d].ordem;
+    L = L.filter(x => ordem || Math.abs(x.v) > 0.004);
+    if (ordem) L.sort((a, b) => a.k.localeCompare(b.k, 'pt-BR', { numeric: true })); else L.sort((a, b) => b.v - a.v);
+    const tipo = o.tipo || (ordem ? 'colunas' : 'barras'), lim = o.top || (tipo === 'rosca' ? 6 : 10);
+    let mostra = L;
+    if (!ordem && L.length > lim) { const resto = L.slice(lim - 1); mostra = L.slice(0, lim - 1).concat([{ k: null, r: 'Outros (' + resto.length + ')', v: soma(resto, x => x.v) }]); }
+    if (ordem && L.length > 12) mostra = L.slice(-12);
+    BI_Q[o.id] = { o, d, D, linhas: L, mostra };
+    const fmt = o.fmt || qtd, curto = o.curto || fmt;
+    const verTab = !!B.tab[o.id];
+    const ativo = k => B.f[d] != null && String(B.f[d]) === k;
+    let corpo;
+    if (!L.length) corpo = '<div class="vazio">Sem dados com estes filtros.</div>';
+    else if (verTab) {
+      const tot = soma(L, x => x.v);
+      corpo = '<div class="tab-wrap bi-tab"><table><thead><tr><th class="sem-ordem">' + esc(D[d].rot) + '</th><th class="sem-ordem num">Valor</th><th class="sem-ordem num">%</th></tr></thead><tbody>' +
+        L.map(x => '<tr><td>' + esc(x.r) + '</td><td class="num">' + fmt(x.v) + '</td><td class="num">' + (tot ? qtd(Math.round(x.v / tot * 1000) / 10) + '%' : '—') + '</td></tr>').join('') + '</tbody></table></div>';
+    } else if (tipo === 'colunas') {
+      const max = Math.max.apply(null, mostra.map(x => x.v).concat([0])) || 1;
+      corpo = '<div class="colunas bi-col">' + mostra.map((x, i) => '<div class="coluna' + (o.atual && o.atual(x.k) ? ' atual' : '') + (ativo(x.k) ? ' sel' : '') + '" data-qi="' + i + '" data-dica="' + esc(x.r + ': ' + fmt(x.v)) + '"><span class="v">' + curto(x.v) + '</span><span class="enche" style="height:' + Math.max(x.v / max * 100, 0.5) + '%"></span></div>').join('') +
+        '</div><div class="rot-colunas">' + mostra.map(x => '<span>' + esc(x.r) + '</span>').join('') + '</div>';
+    } else if (tipo === 'rosca') {
+      const tot = soma(mostra, x => Math.max(x.v, 0)) || 1, cores = ['#0047bb', '#69b3e7', '#80e0a7', '#3a5dae', '#e0a43a', '#b3261e', '#9aa5b8'];
+      let acc = 0;
+      const arcos = mostra.map((x, i) => { const p = Math.max(x.v, 0) / tot * 100, a = '<circle r="15.915" cx="20" cy="20" fill="none" stroke="' + (o.cores && o.cores[x.k] || cores[i % cores.length]) + '" stroke-width="7" stroke-dasharray="' + p + ' ' + (100 - p) + '" stroke-dashoffset="' + (25 - acc) + '" data-qi="' + i + '"><title>' + esc(x.r + ': ' + fmt(x.v)) + '</title></circle>'; acc += p; return a; }).join('');
+      corpo = '<div class="bi-rosca"><svg viewBox="0 0 40 40" width="150" height="150" role="img" aria-label="' + esc(o.tit) + '">' + arcos + '<text x="20" y="21.5" text-anchor="middle" class="bi-rosca-t">' + esc(curto(soma(mostra, x => x.v))) + '</text></svg>' +
+        '<ul class="bi-leg">' + mostra.map((x, i) => '<li data-qi="' + i + '"' + (ativo(x.k) ? ' class="sel"' : '') + '><span class="cor" style="background:' + (o.cores && o.cores[x.k] || cores[i % cores.length]) + '"></span><span class="r">' + esc(x.r) + '</span><b>' + fmt(x.v) + '</b><span class="nota">' + qtd(Math.round(Math.max(x.v, 0) / tot * 100)) + '%</span></li>').join('') + '</ul></div>';
+    } else {
+      const max = Math.max.apply(null, mostra.map(x => Math.abs(x.v))) || 1;
+      corpo = '<div class="barras">' + mostra.map((x, i) => '<div class="barra' + ' clicavel' + (ativo(x.k) ? ' sel' : '') + '" data-qi="' + i + '" data-dica="' + esc(x.r + ': ' + fmt(x.v)) + '"><span class="rot">' + esc(x.r) + '</span>' +
+        '<span class="trilho"><span class="enche' + (x.v < 0 ? ' neg' : '') + '" style="display:block;width:' + Math.max(Math.abs(x.v) / max * 100, 0.5) + '%"></span></span><span class="v">' + fmt(x.v) + '</span></div>').join('') + '</div>';
+    }
+    const sel = dims.length > 1 ? '<select class="q-grp" data-q="' + o.id + '" aria-label="Agrupar por">' + dims.map(k => '<option value="' + k + '"' + (k === d ? ' selected' : '') + '>' + esc(D[k].rot) + '</option>').join('') + '</select>' : '';
+    return '<div class="painel bi-q" id="q-' + o.id + '"><div class="bi-q-cab"><h3>' + esc(o.tit) + '</h3><div class="bi-q-acoes">' + (sel ? '<span class="nota">Agrupar por</span>' + sel : '') +
+      '<button class="btn peq" type="button" data-qtab="' + o.id + '">' + (verTab ? 'Gráfico' : 'Tabela') + '</button><button class="btn peq" type="button" data-qcsv="' + o.id + '" title="Baixar os valores deste quadro">CSV</button></div></div>' +
+      corpo + (o.nota ? '<p class="nota">' + o.nota + '</p>' : '') + '</div>';
+  }
+  // ---------- detalhamento (janela com os registros por trás de uma barra) ----------
+  const BI_DET_Q = { gSerie: 'mov', gPor: 'mov', gEst: 'est', gEnt: 'mov', eVal: 'est', eSit: 'mat', eCob: 'mat', cSerie: 'mov', cPor1: 'mov', cPor2: 'mov', cDesc: 'mov',
+    aOc: 'end', aFx: 'end', aMov: 'mov', aFora: 'mov', mPor: 'mov', mSerie: 'mov', mUn: 'uni', mAtr: 'mov', rSit: 'sol', rPor: 'sol', rSerie: 'doc', rDocs: 'doc',
+    iAcur: 'inv', iAj: 'mov', iDiv: 'div', iRot: 'rot', epSerie: 'epi', epPor: 'epi', epKit: 'epi', epUni: 'epi' };
+  const kardexDe = cod => { const m = C.mapa[cod]; if (m) abrirKardex(m); };
+  /** colunas e clique de cada tipo de registro */
+  function biDetCols(tipo) {
+    const sc = semCusto(), dt = r => fmtD(r.data);
+    const T = {
+      mov: { cols: [{ t: 'Data', k: r => r.data, h: dt }, { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) }, { t: 'Mov.', k: r => r.mov, h: r => '<span title="' + esc(r.movNome || '') + '">' + esc(r.mov) + '</span>' },
+        { t: 'Material', k: r => r.cod + ' ' + r.desc, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) }, { t: 'Qtd.', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.un) }]
+        .concat(sc ? [] : [{ t: 'Valor', num: 1, k: r => r.vt, h: r => brl(r.vt) }])
+        .concat([{ t: 'Centro de custo', k: r => r.dest, h: r => esc(r.dest || '') }, { t: 'Pessoa / frente', k: r => r.frente || r.pessoa, h: r => esc(r.frente || r.pessoa || '') }, { t: 'Endereço', k: r => r.loc, h: r => esc(r.loc) }]),
+        clique: r => kardexDe(r.cod) },
+      est: { cols: [{ t: 'Material', k: x => x.m.cod, h: x => '<strong>' + esc(x.m.cod) + '</strong> ' + esc(x.m.desc) }, { t: 'Endereço', k: x => x.loc, h: x => esc(x.loc) },
+        { t: 'Saldo', num: 1, k: x => x.q, h: x => qtd(x.q) + ' ' + esc(x.m.un) }].concat(sc ? [] : [{ t: 'Valor', num: 1, k: x => x.valor, h: x => brl(x.valor) }]), clique: x => abrirKardex(x.m) },
+      mat: { cols: [{ t: 'Material', k: m => m.cod, h: m => '<strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) }, { t: 'Família', k: m => m.fam, h: m => esc(m.fam) },
+        { t: 'Saldo', num: 1, k: m => m.saldo, h: m => qtd(m.saldo) + ' ' + esc(m.un) }, { t: 'Cobertura', num: 1, k: m => m.cobertura == null ? 1e9 : m.cobertura, h: m => m.cobertura == null ? '—' : qtd(Math.floor(m.cobertura)) + ' dias' }]
+        .concat(sc ? [] : [{ t: 'Valor', num: 1, k: m => m.valor, h: m => brl(m.valor) }]).concat([{ t: 'Situação', k: m => m.sit, h: m => seloSit(m.sit) }]), clique: m => abrirKardex(m) },
+      end: { cols: [{ t: 'Endereço', k: l => l.cod, h: l => '<strong>' + esc(l.cod) + '</strong>' }, { t: 'Tipo de depósito', k: l => l.area, h: l => esc(l.area) },
+        { t: 'Área', k: l => l.aArm, h: l => esc(l.aArm || '—') }, { t: 'Tipo de posição', k: l => l.tipoPos, h: l => esc(l.tipoPos || '—') },
+        { t: 'Ocupação', k: l => { const x = ocupacao()[l.cod]; return x ? Math.max(x.pPeso || 0, x.pVol || 0) : -1; }, h: l => seloOcup(ocupacao()[l.cod]) },
+        { t: 'Materiais', h: l => esc(C.mats.filter(m => (m.locs[l.cod] || 0) > 1e-9).map(m => m.cod + ' (' + qtd(m.locs[l.cod]) + ')').join(', ') || '—') },
+        { t: 'Bloqueio', k: l => (l.blEnt ? 'E' : '') + (l.blSai ? 'S' : ''), h: l => l.blEnt || l.blSai ? '<span class="selo repor" title="' + esc(l.motBloq) + '">' + [l.blEnt ? 'entrada' : '', l.blSai ? 'saída' : ''].filter(Boolean).join(' e ') + '</span>' : '' }] },
+      uni: { cols: [{ t: 'Patrimônio', k: u => u.pat, h: u => '<strong>' + esc(u.pat) + '</strong>' }, { t: 'Material', k: u => u.desc, h: u => esc(u.desc) }, { t: 'Situação', k: u => u.sit, h: u => esc(u.sit) },
+        { t: 'Com', k: u => u.com, h: u => esc(u.com || '') }, { t: 'Devolução prevista', k: u => u.prevista, h: u => fmtD(u.prevista) }, { t: 'Próxima inspeção', k: u => u.proxInsp, h: u => fmtD(u.proxInsp) }],
+        nav: 1, clique: u => irRota(abaDoCod(u.cod) + '/unidades') },
+      sol: { cols: [{ t: 'Nº', k: s => s.num, h: s => '<strong>' + esc(s.num) + '</strong>' }, { t: 'Criada em', k: s => s.criada, h: s => fmtD(String(s.criada).slice(0, 10)) + ' ' + String(s.criada).slice(11, 16) },
+        { t: 'Solicitante', k: s => s.solicitante, h: s => esc(s.solicitante) }, { t: 'Retirar por', k: s => s.pessoa, h: s => esc(s.pessoa || '') }, { t: 'Centro de custo', k: s => s.dest, h: s => esc(s.dest || '') },
+        { t: 'Itens', h: s => s.itens.map(i => qtd(i.aprovada != null && s.status !== 'Pendente' ? i.aprovada : i.q) + ' ' + esc(i.un || '') + ' ' + esc(i.codigo)).join('<br>') }, { t: 'Situação', k: s => s.status, h: s => esc(s.status) }],
+        nav: 1, clique: () => irPara('requisicao') },
+      doc: { cols: [{ t: 'Documento', k: d => d.doc, h: d => '<strong>' + esc(d.doc) + '</strong>' }, { t: 'Data', k: d => d.data, h: d => fmtD(d.data) }, { t: 'Centro de custo', k: d => d.dest, h: d => esc(d.dest || '') },
+        { t: 'Pessoa', k: d => d.pessoa, h: d => esc(d.pessoa || '') }, { t: 'Itens', num: 1, k: d => d.n, h: d => qtd(d.n) }].concat(sc ? [] : [{ t: 'Valor', num: 1, k: d => d.vt, h: d => brl(d.vt) }]),
+        nav: 1, clique: d => { UI.mov.preset = 'pers'; UI.mov.de = d.data; UI.mov.ate = d.data; UI.mov.tipo = ''; irPara('movimentacoes'); } },
+      inv: { cols: [{ t: 'Inventário', k: i => i.id, h: i => '<strong>' + esc(i.id) + '</strong>' }, { t: 'Data', k: i => i.data, h: i => fmtD(i.data) }, { t: 'Tipo', k: i => i.tipo, h: i => esc(i.tipo) },
+        { t: 'Contados', num: 1, k: i => i.contados, h: i => qtd(i.contados) }, { t: 'Divergências', num: 1, k: i => i.diverg, h: i => qtd(i.diverg) }, { t: 'Acuracidade', num: 1, k: i => i.acur, h: i => qtd(i.acur) + '%' }].concat(sc ? [] : [{ t: 'Valor ajustado', num: 1, k: i => i.valor, h: i => brl(i.valor) }]) },
+      div: { cols: [{ t: 'Material', k: x => x.cod, h: x => '<strong>' + esc(x.cod) + '</strong> ' + esc((C.mapa[x.cod] || {}).desc || '') }, { t: 'Vezes com diferença', num: 1, k: x => x.n, h: x => qtd(x.n) }], clique: x => kardexDe(x.cod) },
+      rot: { cols: [{ t: 'Classe', k: x => x.classe, h: x => '<strong>' + esc(x.classe) + '</strong>' }, { t: 'Material', k: x => x.m.cod, h: x => esc(x.m.cod + ' · ' + x.m.desc) },
+        { t: 'Última contagem', k: x => x.ult || '', h: x => x.ult ? fmtD(x.ult) : 'nunca' }, { t: 'Deveria contar em', k: x => x.prox || '', h: x => fmtD(x.prox) }], clique: x => abrirKardex(x.m) },
+      epi: { cols: [{ t: 'Data', k: m => m.data, h: dt }, { t: 'Pessoa', k: m => m.pessoa, h: m => '<strong>' + esc(m.pessoa) + '</strong>' }, { t: 'Função', k: m => m.funcao, h: m => esc(m.funcao || '') },
+        { t: 'EPI', k: m => m.cod, h: m => esc(m.cod + ' · ' + m.desc) }, { t: 'CA', k: m => m.ca, h: m => esc(m.ca || '—') }, { t: 'Qtd.', num: 1, k: m => m.q, h: m => qtd(m.q) }]
+        .concat(sc ? [] : [{ t: 'Custo', num: 1, k: m => m.custo, h: m => brl(m.custo) }]).concat([{ t: 'Motivo', k: m => m.motivo, h: m => esc(m.motivo || (m.kit ? 'Kit de admissão' : '')) }]),
+        clique: m => abrirFichaEPI(m.pessoa) }
+    };
+    return T[tipo] || T.mov;
+  }
+  /** abre a janela com os registros da barra i do quadro id */
+  function biDetalhe(id, i) {
+    const q = BI_Q[id], x = q && q.mostra[i], B = biEstado();
+    if (!x) return;
+    const Dd = q.D[q.d], chave = r => { const v = Dd.v(r); return v == null ? '' : String(v); };
+    const doTopo = new Set(q.mostra.filter(y => y.k != null).map(y => y.k));
+    const linhas = (q.o.dados || []).filter(r => x.k == null ? !doTopo.has(chave(r)) : chave(r) === x.k);
+    const tipo = q.o.det || BI_DET_Q[id] || 'mov', T = biDetCols(tipo);
+    const fmt = q.o.fmt || qtd, med = q.o.med;
+    const cols = T.cols.concat(med && !q.o.agg ? [{ t: 'No quadro', num: 1, k: r => med(r) || 0, h: r => '<strong>' + fmt(med(r) || 0) + '</strong>' }] : []);
+    const ordem = cols.findIndex(c => c.t === 'Data' || c.t === 'Criada em');
+    const t = tabela('biDet', cols, linhas, { clique: T.clique ? r => { if (T.nav) { UI.aoFecharModal = null; fecharModal(); } else UI.aoFecharModal = () => biDetalhe(id, i); T.clique(r); } : null, limite: 300, ordem: ordem >= 0 ? { c: ordem, d: -1 } : null });
+    const ativo = x.k != null && B.f[q.d] != null && String(B.f[q.d]) === x.k;
+    const botao = x.k == null ? '' : Dd.periodo ? '<button class="btn" type="button" id="dtAcao">Usar este período na página</button>'
+      : q.o.filtra === false ? '' : '<button class="btn" type="button" id="dtAcao">' + (ativo ? 'Tirar o filtro da página' : 'Filtrar a página por isto') + '</button>';
+    abrirModal(q.o.tit.replace(/…$/, '') + ' · ' + x.r,
+      '<div class="dt-cab"><div><span class="nota">' + esc(Dd.rot) + '</span><br><strong>' + esc(x.r) + '</strong></div>' +
+      '<div class="dt-tot"><span class="nota">Total no quadro</span><br><strong>' + fmt(x.v) + '</strong></div>' +
+      '<div class="dt-tot"><span class="nota">Registros</span><br><strong>' + qtd(linhas.length) + '</strong></div>' +
+      '<div class="dt-acoes">' + botao + '<button class="btn" type="button" id="dtCsv">CSV</button></div></div>' +
+      '<p class="nota">' + esc(biIntervalo(B).rot) + (Object.keys(B.f).some(k => B.f[k]) ? ' · com os filtros da página' : '') + (T.clique ? ' · clique numa linha para abrir o detalhe' : '') + '</p>' +
+      '<div id="dtTab">' + t.html + '</div>');
+    const ligar = () => {
+      $$('#dtTab th[data-t]').forEach(th => th.onclick = () => { const c = +th.dataset.c, s = UI.sort.biDet; UI.sort.biDet = s && s.c === c ? { c, d: -s.d } : { c, d: 1 }; biDetalhe(id, i); });
+      if (T.clique) $$('#dtTab tbody tr[data-i]').forEach(tr => tr.onclick = () => t.opc.clique(t.rows[+tr.dataset.i]));
+    };
+    ligar();
+    $('#dtCsv').onclick = () => csv('detalhe_' + id, cols, t.todas);
+    if ($('#dtAcao')) $('#dtAcao').onclick = () => {
+      if (Dd.periodo) { const p = Dd.periodo(x.k); B.preset = 'pers'; B.de = p.de; B.ate = menorData(p.ate, C.hoje); }
+      else if (ativo) { delete B.f[q.d]; delete B.frot[q.d]; }
+      else { B.f[q.d] = x.k; B.frot[q.d] = Dd.rot + ': ' + x.r; }
+      fecharModal(); renderPainel();
+    };
+  }
+  /** KPI com comparação (ant = valor do período anterior; inverso = subir é ruim) */
+  function kpiC(rot, val, det, atual, ant, X, opc) {
+    opc = opc || {};
+    let v = '';
+    if (X.ant && ant != null) {
+      if (Math.abs(ant) < 1e-9) v = Math.abs(atual) < 1e-9 ? '<span class="var">igual a ' + esc(X.ant.rot) + '</span>' : '<span class="var">sem base em ' + esc(X.ant.rot) + '</span>';
+      else { const p = (atual - ant) / Math.abs(ant) * 100, bom = opc.inverso ? p <= 0 : p >= 0; v = '<span class="var ' + (Math.abs(p) < 0.5 ? '' : bom ? 'bom' : 'ruim') + '">' + (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + qtd(Math.round(Math.abs(p))) + '% vs ' + esc(X.ant.rot) + '</span>'; }
+    }
+    return '<div class="kpi ' + (opc.cls || '') + '"' + (opc.ir ? ' data-ir="' + opc.ir + '" title="Ver detalhes"' : '') + '><div class="rot">' + esc(rot) + '</div><div class="val">' + esc(val) + '</div><div class="det">' + esc(det) + '</div>' + v + '</div>';
+  }
+  const fmtV = () => semCusto() ? qtd : brl, curtoV = () => semCusto() ? qtd : brlCurto;
+  const dur = h => h == null ? '—' : h < 48 ? qtd(Math.round(h)) + ' h' : qtd(Math.round(h / 24 * 10) / 10) + ' dias';
+  const horas = (a, b) => { const x = Date.parse(String(a).replace(' ', 'T')), y = Date.parse(String(b).replace(' ', 'T')); return isNaN(x) || isNaN(y) ? null : (y - x) / 36e5; };
+
+  // ---------- cabeçalho: filtros, chips e visões ----------
+  function biCabecalho(X, extra, Dass) {
+    const B = X.B, f = B.f;
+    const fams = C.familias.filter(x => x.ativo || x.nome === f.fam).map(x => x.nome);
+    const ccs = Array.from(new Set(C.destinos.filter(d => d.ativo || d.nome === f.cc).map(d => d.nome))).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const opt = (lista, v, todos) => '<option value="">' + todos + '</option>' + lista.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
+    const chips = Object.keys(f).filter(k => f[k] && !BI_SELECTS.includes(k)).map(k => '<span class="chip' + (Dass[k] ? '' : ' fora') + '"' + (Dass[k] ? '' : ' title="Este filtro não se aplica a este assunto"') + '>' + esc(B.frot[k] || k + ': ' + f[k]) + '<button type="button" data-chip="' + k + '" aria-label="Tirar o filtro">✕</button></span>').join('');
+    const temFiltro = Object.keys(f).some(k => f[k]) || B.preset !== '30';
+    return '<div class="filtros bi-filtros">' +
+      '<div class="campo"><label>Período</label><select id="biPreset">' + BI_PRESETS.map(p => '<option value="' + p[0] + '"' + (p[0] === B.preset ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></div>' +
+      (B.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="biDe" value="' + esc(B.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="biAte" value="' + esc(B.ate) + '"></div>' : '') +
+      '<div class="campo"><label>Família</label><select id="biFam">' + opt(fams.map(x => [x, x]), f.fam, 'Todas') + '</select></div>' +
+      '<div class="campo"><label>Centro de custo</label><select id="biCC">' + opt(ccs.map(x => [x, x]), f.cc, 'Todos') + '</select></div>' +
+      (C.areas.length ? '<div class="campo"><label>Tipo de depósito</label><select id="biDep">' + opt(C.areas.filter(a => a.ativo || a.cod === f.dep).map(a => [a.cod, a.cod + (a.desc ? ' · ' + a.desc : '')]), f.dep, 'Todos') + '</select></div>' : '') +
+      (extra || '') +
+      '<label class="check bi-comp"><input type="checkbox" id="biComp"' + (B.comparar ? ' checked' : '') + (B.preset === 'tudo' ? ' disabled' : '') + '> Comparar com o período anterior</label>' +
+      '<div class="bi-acoes">' + (temFiltro ? '<button class="btn" type="button" id="biLimpar">Limpar filtros</button>' : '') + '<button class="btn" type="button" id="biVisoes">Visões ▾</button></div>' +
+      '</div><div class="bi-linha"><span class="nota">' + esc(X.iv.rot) + (X.ant ? ' · comparado com ' + esc(X.ant.rot) + ' (' + fmtD(X.ant.de) + ' a ' + fmtD(X.ant.ate) + ')' : '') + ' · saldos e alertas em tempo real</span>' +
+      (chips ? '<span class="bi-chips">' + chips + '</span>' : '') + (Object.keys(Dass).length ? '<span class="nota bi-dica">Clique numa barra para ver o detalhamento.</span>' : '') + '</div>';
+  }
+  function ligarCabecalho(el) {
+    const B = biEstado();
+    $('#biPreset').onchange = e => { B.preset = e.target.value; if (B.preset === 'pers' && !B.de) { const x = intervalo('30'); B.de = x.de; B.ate = x.ate; } renderPainel(); };
+    if ($('#biDe')) { $('#biDe').onchange = e => { B.de = e.target.value; renderPainel(); }; $('#biAte').onchange = e => { B.ate = e.target.value; renderPainel(); }; }
+    const sel = (id, k) => { const s = $(id); if (s) s.onchange = e => { if (e.target.value) B.f[k] = e.target.value; else delete B.f[k]; renderPainel(); }; };
+    sel('#biFam', 'fam'); sel('#biCC', 'cc'); sel('#biDep', 'dep');
+    $$('[data-bisel]', el).forEach(s => s.onchange = () => { const k = s.dataset.bisel; if (s.value) { B.f[k] = s.value; B.frot[k] = s.dataset.rot + ': ' + s.options[s.selectedIndex].text; } else { delete B.f[k]; delete B.frot[k]; } renderPainel(); });
+    $('#biComp').onchange = e => { B.comparar = e.target.checked; renderPainel(); };
+    $$('[data-chip]', el).forEach(b => b.onclick = () => { delete B.f[b.dataset.chip]; delete B.frot[b.dataset.chip]; renderPainel(); });
+    if ($('#biLimpar')) $('#biLimpar').onclick = () => { B.preset = '30'; B.de = ''; B.ate = ''; B.f = {}; B.frot = {}; renderPainel(); };
+    $('#biVisoes').onclick = abrirVisoes;
+    $$('.q-grp', el).forEach(s => s.onchange = () => { B.grp[s.dataset.q] = s.value; renderPainel(); });
+    $$('[data-qtab]', el).forEach(b => b.onclick = () => { B.tab[b.dataset.qtab] = !B.tab[b.dataset.qtab]; renderPainel(); });
+    $$('[data-qcsv]', el).forEach(b => b.onclick = () => { const q = BI_Q[b.dataset.qcsv]; csv('painel_' + b.dataset.qcsv, [{ t: q.D[q.d].rot, k: r => r.r }, { t: 'Valor', k: r => Math.round(r.v * 100) / 100 }], q.linhas); });
+    $$('.bi-q', el).forEach(q => { const id = q.id.slice(2); $$('[data-qi]', q).forEach(x => x.onclick = () => biDetalhe(id, +x.dataset.qi)); });
+    $$('.kpi[data-ir], .alerta-card[data-ir]', el).forEach(k => k.onclick = () => biIr(k.dataset.ir));
+  }
+  /** select de filtro próprio do assunto (vira chip quando muda) */
+  const biSelExtra = (k, rot, lista, todos) => { const v = biEstado().f[k] || ''; return '<div class="campo"><label>' + esc(rot) + '</label><select data-bisel="' + k + '" data-rot="' + esc(rot) + '"><option value="">' + esc(todos) + '</option>' + lista.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></div>'; };
+  function biIr(alvo) {
+    const [aba, filtro] = alvo.split(':'), B = biEstado(), iv = biIntervalo(B);
+    if (aba === 'lotes') { const t = $('#tLotes'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); else irRota('painel/estoque'); return; }
+    if (aba === 'painel') { irRota('painel/' + filtro); return; }
+    if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
+    if (aba === 'administracao') { irRota('administracao/' + filtro); return; }
+    if (ABA_EMP[aba] && filtro) { irRota(aba + '/' + filtro); return; }
+    if (aba === 'wmsEnderecos') { irRota('wmsEnderecos/' + (filtro || 'enderecos')); return; }
+    if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = B.f.fam || ''; }
+    if (aba === 'movimentacoes') { UI.mov.preset = 'pers'; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = filtro || 'Saída'; UI.mov.fam = B.f.fam || ''; }
+    irPara(aba);
+  }
+
+  // ---------- visões salvas ----------
+  const visoesComp = () => { try { const v = JSON.parse(C.cfg['Painel: visões compartilhadas'] || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+  async function visoesMinhas() {
+    if (UI.biMinhas) return UI.biMinhas;
+    let v = null;
+    if (!DEMO) { try { const r = await chamar('lerPrefs', {}); if (r && r.ok) v = (r.prefs && r.prefs.paineis) || []; } catch (e) { v = null; } }
+    if (!v) v = ls.get('almoxPaineis:' + chaveUs(), []);
+    return UI.biMinhas = Array.isArray(v) ? v : [];
+  }
+  async function gravarMinhas(lista) {
+    UI.biMinhas = lista;
+    ls.set('almoxPaineis:' + chaveUs(), lista);
+    if (DEMO) return true;
+    const r = await enviar('salvarPrefs', { paineis: lista });
+    if (!r.ok) { if (!r.sessao) toast(r.erro || 'Não foi possível salvar a visão.', 'erro'); return false; }
+    return true;
+  }
+  function aplicarVisao(v) {
+    const B = biEstado();
+    Object.assign(B, { preset: v.preset || '30', de: v.de || '', ate: v.ate || '', comparar: v.comparar !== false, f: Object.assign({}, v.f || {}), frot: Object.assign({}, v.frot || {}), grp: Object.assign({}, v.grp || {}), tab: {} });
+    fecharModal(); irRota('painel/' + (BI_ASSUNTOS.some(a => a[0] === v.ass) ? v.ass : 'geral'));
+  }
+  async function abrirVisoes() {
+    const minhas = await visoesMinhas(), comp = visoesComp(), adm = pode('config');
+    const rotA = k => (BI_ASSUNTOS.find(a => a[0] === k) || [, k])[1];
+    const lista = (L, tipo, podeExcluir) => L.length ? '<table class="tab-simples"><tbody>' + L.map((v, i) => '<tr><td><strong>' + esc(v.nome) + '</strong><br><span class="nota">' + esc(rotA(v.ass) + ' · ' + ((BI_PRESETS.find(p => p[0] === v.preset) || [, ''])[1]) + (Object.keys(v.f || {}).length ? ' · ' + Object.keys(v.f).length + ' filtro(s)' : '')) + (v.por ? ' · por ' + esc(v.por) : '') + '</span></td>' +
+      '<td style="text-align:right;white-space:nowrap"><button class="btn peq prim" type="button" data-vab="' + tipo + ':' + i + '">Abrir</button>' + (podeExcluir ? ' <button class="btn peq perigo" type="button" data-vex="' + tipo + ':' + i + '">Excluir</button>' : '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="nota">Nenhuma.</p>';
+    abrirModal('Visões do painel', '<h3>Minhas visões</h3>' + lista(minhas, 'm', true) +
+      '<h3 style="margin-top:16px">Compartilhadas</h3>' + lista(comp, 'c', adm) +
+      '<div class="painel" style="margin-top:16px"><h3>Salvar a visão atual</h3><p class="nota">Guarda o assunto (' + esc(rotA(UI.pAss || 'geral')) + '), o período, os filtros e os agrupamentos.</p><div class="form-grade">' +
+      '<div class="campo largo"><label>Nome</label><input type="text" id="vNome" maxlength="60" placeholder="Ex.: Consumo do descoque na medição"></div>' +
+      (adm ? '<label class="check"><input type="checkbox" id="vComp"> Compartilhar com todos os usuários</label>' : '') +
+      '</div><div class="rodape-form"><button class="btn prim" type="button" id="vSalvar">Salvar visão</button></div></div>');
+    const pega = s => { const [t, i] = s.split(':'); return { t, i: +i, v: (t === 'm' ? minhas : comp)[+i] }; };
+    $$('[data-vab]').forEach(b => b.onclick = () => aplicarVisao(pega(b.dataset.vab).v));
+    $$('[data-vex]').forEach(b => b.onclick = async () => {
+      const x = pega(b.dataset.vex);
+      if (!confirm('Excluir a visão "' + x.v.nome + '"?')) return;
+      if (x.t === 'm') { if (await gravarMinhas(minhas.filter((_, i) => i !== x.i))) { toast('Visão excluída.'); abrirVisoes(); } }
+      else if (await gravar('salvarVisoesPainel', { visoes: comp.filter((_, i) => i !== x.i) }, null, 'Visão compartilhada excluída.')) abrirVisoes();
+    });
+    $('#vSalvar').onclick = async () => {
+      const nome = $('#vNome').value.trim(); if (!nome) { toast('Dê um nome para a visão.', 'erro'); return; }
+      const B = biEstado(), v = { id: Date.now().toString(36), nome, ass: UI.pAss || 'geral', preset: B.preset, de: B.de, ate: B.ate, comparar: B.comparar, f: B.f, frot: B.frot, grp: B.grp };
+      if ($('#vComp') && $('#vComp').checked) { v.por = C.eu.nome || ''; if (await gravar('salvarVisoesPainel', { visoes: comp.filter(x => x.nome !== nome).concat([v]) }, $('#vSalvar'), 'Visão compartilhada salva.')) fecharModal(); return; }
+      if (await gravarMinhas(minhas.filter(x => x.nome !== nome).concat([v]))) { toast('Visão salva.'); fecharModal(); }
+    };
+  }
+
+  // ---------- tela ----------
   function renderPainel() {
-    if (UI.painelModo === 'epi') return renderPainelEPI();
-    if (UI.painelModo === 'ficha') return renderPainelFicha();
     const el = $('#aba-painel');
-    const fam = UI.famPainel;
-    const P = UI.painel;
-    const iv = intervalo(P.preset, P.de, P.ate);
-    const dentro = m => (!iv.de || m.data >= iv.de) && (!iv.ate || m.data <= iv.ate);
-    const mats = C.mats.filter(m => m.ativo && (!fam || m.fam === fam));
-    const movsF = C.movs.filter(m => m.ativo && consumoMov(m) && dentro(m) && (!fam || m.fam === fam));
-    const valorEst = mats.reduce((s, m) => s + m.valor, 0);
-    const abaixo = mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit));
-    const zerados = mats.filter(m => m.sit === 'Zerado');
-    const parados = mats.filter(m => m.parado);
-    const lotes = C.lotesAlerta.filter(l => !fam || l.it.fam === fam);
-    const ultInv = C.invs[0];
-    const consF = movsF.reduce((s, m) => s + consumoMov(m) * m.vt, 0);
+    const ass = biAssuntos();
+    if (!ass.some(a => a[0] === UI.pAss)) UI.pAss = ass.length ? ass[0][0] : 'geral';
+    const B = biEstado(), iv = biIntervalo(B);
+    BI_FUN = {}; C.pessoas.forEach(p => { BI_FUN[String(p.nome).trim().toLowerCase()] = p.funcao || '(sem função)'; });
+    BI_Q = {};
+    const X = { B, iv, ant: biAnterior(B, iv), f: B.f };
+    const R = ({ geral: biGeral, estoque: biEstoque, consumo: biConsumo, armazenagem: biArmazenagem, epi: biEPI, emprestimos: biEmprestimos, requisicoes: biRequisicoes, inventario: biInventario })[UI.pAss](X);
+    el.innerHTML = '<h2 class="secao">Painel · ' + esc(ass.find(a => a[0] === UI.pAss)[1]) + '</h2>' + biCabecalho(X, R.extra, R.D || {}) + R.html;
+    ligarCabecalho(el);
+    if (R.ligar) R.ligar(el);
+  }
 
-    // consumo mensal (últimos 6 meses do calendário)
-    const meses = [];
-    { let a = +C.hoje.slice(0, 4), m = +C.hoje.slice(5, 7); for (let k = 0; k < 6; k++) { meses.unshift(a + '-' + pad(m)); m--; if (!m) { m = 12; a--; } } }
-    const serie = meses.map(ym => ({ ym, v: C.movs.filter(m => m.ativo && consumoMov(m) && m.data.slice(0, 7) === ym && (!fam || m.fam === fam)).reduce((s, m) => s + consumoMov(m) * m.vt, 0) }));
-    const maxS = Math.max.apply(null, serie.map(s => s.v).concat([1]));
+  // ---------- Visão geral ----------
+  function biGeral(X) {
+    const V = semCusto() ? m => consumoMov(m) * m.q : m => consumoMov(m) * m.vt, VE = semCusto() ? m => m.q : m => m.vt;
+    const cons = biMovs(X.iv, consumoMov), consA = X.ant ? biMovs(X.ant, consumoMov) : null;
+    const ent = biMovs(X.iv, m => m.tipo === 'Entrada'), entA = X.ant ? biMovs(X.ant, m => m.tipo === 'Entrada') : null;
+    const mats = biMats();
+    const valorEst = soma(biEstFatos(mats), x => x.valor);
+    const cob = mediana(mats.filter(m => m.saldo > 0 && m.cobertura != null).map(m => m.cobertura));
+    const ultInv = C.invs.find(i => i.status === 'Concluído');
+    const pendReq = exigeAprovacao() ? C.solicitacoes.filter(s => s.status === 'Pendente' || s.status === 'Aprovada').length : 0;
+    const atr = C.emprestimos.filter(e => e.atraso > 0 && verMod(abaDoCod(e.cod))).length;
+    const pend = pendReq + C.invAbertos.length + atr;
+    const porComp = (biEstado().grp.gSerie || 'comp') === 'comp', jan = biJanela(X.iv, porComp);
+    const serie = biMovs(jan, consumoMov);
+    const f = X.f;
+    const alertas = quadroAlertas(f.fam || '', {
+      abaixo: mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit)), zerados: mats.filter(m => m.sit === 'Zerado'),
+      parados: mats.filter(m => m.parado), lotes: C.lotesAlerta.filter(l => mats.includes(l.it))
+    });
+    const html = '<div class="kpis">' +
+      kpiC('Valor em estoque', semCusto() ? qtd(mats.length) + ' itens' : brlCurto(valorEst), semCusto() ? 'itens ativos' : 'pelo último custo', 0, null, X, { ir: 'painel:estoque' }) +
+      kpiC('Consumo', curtoV()(soma(cons, V)), 'saídas − devoluções', soma(cons, V), consA && soma(consA, V), X, { inverso: true, ir: 'painel:consumo' }) +
+      kpiC('Entradas', curtoV()(soma(ent, VE)), qtd(new Set(ent.map(m => m.doc)).size) + ' documento(s)', soma(ent, VE), entA && soma(entA, VE), X, { ir: 'movimentacoes:Entrada' }) +
+      kpiC('Cobertura mediana', cob == null ? '—' : qtd(Math.round(cob)) + ' dias', 'itens com consumo e saldo', 0, null, X) +
+      kpiC('Acuracidade', ultInv ? qtd(ultInv.acur) + '%' : '—', ultInv ? 'último inventário · ' + fmtD(ultInv.data) : 'nenhum inventário ainda', 0, null, X, { cls: ultInv && ultInv.acur < 95 ? 'atencao' : '', ir: VISIVEL.inventario() ? 'painel:inventario' : '' }) +
+      kpiC('Pendências', qtd(pend), [pendReq ? pendReq + ' requisição(ões)' : '', C.invAbertos.length ? C.invAbertos.length + ' inventário(s)' : '', atr ? atr + ' empréstimo(s) atrasado(s)' : ''].filter(Boolean).join(' · ') || 'nada pendente', 0, null, X, { cls: pend ? 'atencao' : '' }) +
+      '</div>' + alertas +
+      '<div class="grade g2" style="margin-top:16px">' +
+      quadro({ id: 'gSerie', tit: 'Consumo nos últimos 6 períodos', dados: serie, dims: ['comp', 'mes'], padrao: 'comp', med: V, fmt: fmtV(), curto: curtoV(), atual: k => porComp ? k === (X.iv.comp || compDe(X.iv.ate || C.hoje)) : k === (X.iv.ate || C.hoje).slice(0, 7), nota: 'Clique numa coluna para ver o detalhamento.' }) +
+      quadro({ id: 'gPor', tit: 'Consumo no período por…', dados: cons, dims: ['cc', 'fam', 'mat', 'pessoa', 'funcao', 'dep'], padrao: 'cc', med: V, fmt: fmtV() }) +
+      quadro({ id: 'gEst', tit: 'Estoque por…', dados: biEstFatos(mats), D: BI_EST, dims: ['fam', 'dep', 'abc', 'sit'], padrao: 'fam', med: semCusto() ? x => x.peso : x => x.valor, fmt: semCusto() ? x => qtd(Math.round(x)) + ' itens' : brl, curto: curtoV(), tipo: 'rosca' }) +
+      quadro({ id: 'gEnt', tit: 'Entradas no período por…', dados: ent, dims: ['fam', 'mat', 'dep', 'mov'], padrao: 'fam', med: VE, fmt: fmtV() }) +
+      '</div>';
+    return { html, D: Object.assign({}, BI_DIM, BI_EST) };
+  }
 
-    const porMat = {};
-    movsF.forEach(m => { const k = m.cod; porMat[k] = porMat[k] || { q: 0, v: 0, desc: m.desc, un: m.un }; porMat[k].q += consumoMov(m) * m.q; porMat[k].v += consumoMov(m) * m.vt; });
-    const top = Object.keys(porMat).map(k => ({ r: k + ' · ' + porMat[k].desc, v: porMat[k].v, dica: qtd(porMat[k].q) + ' ' + porMat[k].un + ' · ' + brl(porMat[k].v) }))
-      .filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 10);
-
-    const famOpts = '<option value="">Todas as famílias</option>' + C.familias.map(f => '<option' + (f.nome === fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('');
-    const rotF = PRESETS.find(p => p[0] === P.preset)[1];
-
-    const repor = mats.filter(m => ['Zerado', 'Abaixo do mínimo', 'Repor'].includes(m.sit))
-      .sort((a, b) => (a.saldo / (a.ponto || 1)) - (b.saldo / (b.ponto || 1)));
+  // ---------- Estoque ----------
+  const FAIXAS_COB = [[15, '1 até 15 dias'], [30, '2 16 a 30 dias'], [60, '3 31 a 60 dias'], [90, '4 61 a 90 dias'], [180, '5 91 a 180 dias'], [1e12, '6 mais de 180 dias']];
+  const faixaCob = m => m.cobertura == null ? '7 sem consumo' : FAIXAS_COB.find(x => m.cobertura <= x[0])[1];
+  const BI_EST = {
+    fam: { rot: 'Família', v: x => (x.m || x).fam || '' },
+    dep: { rot: 'Tipo de depósito', v: x => x.loc ? depDe(x.loc) : depDe((x.m || x).local) },
+    loc: { rot: 'Endereço', v: x => x.loc || (x.m || x).local },
+    mat: { rot: 'Material', v: x => (x.m || x).cod, txt: c => c + ' · ' + ((C.mapa[c] || {}).desc || '') },
+    sit: { rot: 'Situação', v: x => (x.m || x).sit },
+    abc: { rot: 'Classe ABC', v: x => (C.abc[(x.m || x).cod] || {}).classe || 'Sem consumo em 12 meses', txt: c => /^[ABC]$/.test(c) ? 'Classe ' + c : c },
+    cob: { rot: 'Cobertura', v: x => faixaCob(x.m || x), txt: c => c.slice(2), ordem: 1 }
+  };
+  /** materiais ativos que passam nos filtros (tipo de depósito: tem saldo lá ou o endereço fixo é de lá) */
+  function biMats() {
+    const f = biEstado().f;
+    return C.mats.filter(m => m.ativo && (!f.dep || Object.keys(m.locs).some(l => m.locs[l] > 1e-9 && depDe(l) === f.dep) || (!(m.saldo > 0) && depDe(m.local) === f.dep)))
+      .filter(m => ['fam', 'mat', 'sit', 'abc', 'cob', 'loc'].every(k => !f[k] || (k === 'loc' ? (m.locs[f.loc] || 0) > 1e-9 : String(BI_EST[k].v(m)) === String(f[k]))));
+  }
+  /** saldo por material × endereço (peso = fração do material, para contar itens sem custo) */
+  function biEstFatos(mats) {
+    const f = biEstado().f, L = [];
+    mats.forEach(m => { const ls2 = Object.keys(m.locs).filter(l => m.locs[l] > 1e-9 && (!f.dep || depDe(l) === f.dep) && (!f.loc || l === f.loc)); ls2.forEach(l => L.push({ m, loc: l, q: m.locs[l], valor: m.locs[l] * m.cm, peso: 1 / ls2.length })); });
+    return L;
+  }
+  function biEstoque(X) {
+    const mats = biMats(), fatos = biEstFatos(mats), sc = semCusto();
+    const valor = soma(fatos, x => x.valor), comSaldo = mats.filter(m => m.saldo > 0);
+    const zer = mats.filter(m => m.sit === 'Zerado'), rep = mats.filter(m => ['Abaixo do mínimo', 'Repor'].includes(m.sit)), par = mats.filter(m => m.parado);
+    const cons = biMovs(X.iv, consumoMov), consV = soma(cons, m => consumoMov(m) * m.vt), nd = Math.max(dias(X.iv.de || (C.movs.reduce((a, m) => !a || m.data < a ? m.data : a, '') || C.hoje), X.iv.ate || C.hoje) + 1, 1);
+    const giro = valor > 0 ? consV * 365 / nd / valor : null;
+    const cob = mediana(comSaldo.filter(m => m.cobertura != null).map(m => m.cobertura));
+    // curva ABC
+    const abcL = ['A', 'B', 'C'].map(c => { const ms = mats.filter(m => (C.abc[m.cod] || {}).classe === c); return { c, n: ms.length, v: soma(ms, m => (C.abc[m.cod] || {}).valor) }; });
+    const nT = soma(abcL, x => x.n) || 1, vT = soma(abcL, x => x.v) || 1;
+    const tAbc = '<div class="painel bi-q"><div class="bi-q-cab"><h3>Curva ABC</h3></div><table class="tab-simples"><thead><tr><th>Classe</th><th class="num">Itens</th><th class="num">% itens</th>' + (sc ? '' : '<th class="num">Consumo 12 meses</th>') + '<th class="num">% consumo</th></tr></thead><tbody>' +
+      abcL.map(x => '<tr class="clicavel" data-abc="' + x.c + '"><td><strong>' + x.c + '</strong></td><td class="num">' + qtd(x.n) + '</td><td class="num">' + qtd(Math.round(x.n / nT * 100)) + '%</td>' + (sc ? '' : '<td class="num">' + brl(x.v) + '</td>') + '<td class="num">' + qtd(Math.round(x.v / vT * 100)) + '%</td></tr>').join('') +
+      '</tbody></table><p class="nota">Pelo valor consumido nos últimos 12 meses. Clique numa classe para ver os itens.</p></div>';
+    const repor = rep.concat(zer).sort((a, b) => (a.saldo / (a.ponto || 1)) - (b.saldo / (b.ponto || 1)));
     const tRepor = tabela('repor', [
-      { t: 'Código', k: r => r.cod, h: r => esc(r.cod) },
-      { t: 'Material', k: r => r.desc, h: r => esc(r.desc) },
-      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
-      { t: 'Mínimo', num: 1, k: r => r.min, h: r => qtd(r.min) },
+      { t: 'Código', k: r => r.cod, h: r => esc(r.cod) }, { t: 'Material', k: r => r.desc, h: r => esc(r.desc) },
+      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) }, { t: 'Mínimo', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Ponto de reposição', num: 1, k: r => r.ponto, h: r => qtd(r.ponto) },
       { t: 'Cobertura', num: 1, k: r => r.cobertura == null ? 1e9 : r.cobertura, h: r => r.cobertura == null ? '—' : qtd(Math.floor(r.cobertura)) + ' dias' },
-      { t: 'Sugestão de compra', num: 1, k: r => r.sugestao, h: r => '<strong>' + qtd(r.sugestao) + ' ' + esc(r.un) + '</strong>' },
-      { t: 'Situação', k: r => r.sit, h: r => seloSit(r.sit) }
+      { t: 'Sugestão de compra', num: 1, k: r => r.sugestao, h: r => '<strong>' + qtd(r.sugestao) + ' ' + esc(r.un) + '</strong>' }, { t: 'Situação', k: r => r.sit, h: r => seloSit(r.sit) }
     ], repor, { clique: abrirKardex, limite: 50 });
-
+    const lotes = C.lotesAlerta.filter(l => mats.includes(l.it));
     const tLotes = tabela('lotes', [
-      { t: 'Material', k: r => r.it.desc, h: r => esc(r.it.cod + ' · ' + r.it.desc) },
-      { t: 'Lote', k: r => r.lote, h: r => esc(r.lote || '—') },
-      { t: 'Validade', k: r => r.validade, h: r => fmtD(r.validade) },
-      { t: 'Qtd. no lote', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.it.un) },
+      { t: 'Material', k: r => r.it.desc, h: r => esc(r.it.cod + ' · ' + r.it.desc) }, { t: 'Lote', k: r => r.lote, h: r => esc(r.lote || '—') },
+      { t: 'Validade', k: r => r.validade, h: r => fmtD(r.validade) }, { t: 'Qtd. no lote', num: 1, k: r => r.q, h: r => qtd(r.q) + ' ' + esc(r.it.un) },
       { t: 'Situação', k: r => r.dias, h: r => seloSit(r.sit) + ' <span class="nota">' + (r.dias < 0 ? 'há ' + (-r.dias) + ' dias' : 'em ' + r.dias + ' dias') + '</span>' }
     ], lotes, { clique: r => abrirKardex(r.it), limite: 30 });
-
     const tParados = tabela('parados', [
-      { t: 'Material', k: r => r.desc, h: r => esc(r.cod + ' · ' + r.desc) },
-      { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
-      { t: 'Valor parado', num: 1, k: r => r.valor, h: r => brl(r.valor) },
-      { t: 'Última saída', k: r => r.ultSaida, h: r => r.ultSaida ? fmtD(r.ultSaida) : 'nunca saiu' },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.cod + ' · ' + r.desc) }, { t: 'Saldo', num: 1, k: r => r.saldo, h: r => qtd(r.saldo) + ' ' + esc(r.un) },
+      { t: 'Valor parado', num: 1, k: r => r.valor, h: r => brl(r.valor) }, { t: 'Última saída', k: r => r.ultSaida, h: r => r.ultSaida ? fmtD(r.ultSaida) : 'nunca saiu' },
       { t: 'Dias sem saída', num: 1, k: r => r.diasSemSaida, h: r => qtd(r.diasSemSaida) }
-    ], parados, { clique: abrirKardex, limite: 30, ordem: { c: 2, d: -1 } });
-
-    el.innerHTML = modoPainel() +
-      '<div class="filtros">' +
-      '<div class="campo"><label>Consumo de</label>' + selPreset('pPreset', P.preset) + '</div>' +
-      (P.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="pDe" value="' + esc(P.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="pAte" value="' + esc(P.ate) + '"></div>' : '') +
-      '<div class="campo"><label>Família</label><select id="pFam">' + famOpts + '</select></div>' +
-      '<span class="nota" style="padding-bottom:10px">Saldo e alertas em tempo real · consumo de ' + esc(rotIntervalo(iv)) + '</span>' +
-      '</div>' +
-      '<div class="kpis">' +
-      kpi('Itens ativos', qtd(mats.length), C.familias.filter(f => f.ativo).length + ' famílias', '', 'estoque') +
-      kpi('Valor em estoque', brlCurto(valorEst), 'pelo último custo', '') +
-      kpi('Consumo', brlCurto(consF), rotF.toLowerCase() + ' · saídas − devoluções', '', 'movimentacoes') +
-      kpi('Acuracidade', ultInv ? qtd(ultInv.acur) + '%' : '—', ultInv ? 'último inventário · ' + fmtD(ultInv.data) : 'nenhum inventário ainda', ultInv && ultInv.acur < 95 ? 'atencao' : '', pode('inventario') ? 'inventario' : '') +
-      '</div>' + quadroAlertas(fam, { abaixo, zerados, parados, lotes }) +
-      '<div class="grade g2">' +
-      '<div class="painel"><h3>Consumo mensal (R$)</h3>' +
-      (serie.some(s => s.v) ? '<div class="colunas">' + serie.map(s => '<div class="coluna' + (s.ym === C.hoje.slice(0, 7) ? ' atual' : '') + '" data-dica="' + esc(rotMes(s.ym) + ': ' + brl(s.v)) + '"><span class="v">' + brlCurto(s.v) + '</span><span class="enche" style="height:' + (s.v / maxS * 100) + '%"></span></div>').join('') +
-        '</div><div class="rot-colunas">' + serie.map(s => '<span>' + rotMes(s.ym) + '</span>').join('') + '</div>' : '<div class="vazio">Sem consumo registrado.</div>') +
-      '<p class="nota">Saídas menos devoluções, pelo valor de cada saída (último custo). Barra mais escura = mês atual.</p></div>' +
-      '<div class="painel"><h3>Consumo por centro de custo · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.dest), brl) + '</div>' +
-      '<div class="painel"><h3>Consumo por família · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(agrupa(movsF, m => m.fam), brl) + '</div>' +
-      '<div class="painel"><h3>10 materiais mais consumidos · ' + esc(rotF.toLowerCase()) + '</h3>' + barras(top, brl) + '</div>' +
-      '</div>' +
+    ], par, { clique: abrirKardex, limite: 30, ordem: { c: 2, d: -1 } });
+    const html = '<div class="kpis">' +
+      kpiC('Valor em estoque', sc ? '—' : brlCurto(valor), 'pelo último custo', 0, null, X) +
+      kpiC('Itens ativos', qtd(mats.length), qtd(comSaldo.length) + ' com saldo', 0, null, X, { ir: 'estoque' }) +
+      kpiC('Zerados', qtd(zer.length), 'itens sem saldo', 0, null, X, { cls: zer.length ? 'alerta' : '', ir: 'estoque:Zerado' }) +
+      kpiC('Para repor', qtd(rep.length), 'abaixo do mínimo ou no ponto', 0, null, X, { cls: rep.length ? 'atencao' : '', ir: 'estoque:baixo' }) +
+      kpiC('Parados', sc ? qtd(par.length) : brlCurto(soma(par, m => m.valor)), qtd(par.length) + ' itens sem saída há ' + C.diasParado + '+ dias', 0, null, X, { ir: 'estoque:Parado' }) +
+      kpiC('Giro', giro == null ? '—' : qtd(Math.round(giro * 10) / 10) + '×/ano', 'consumo do período anualizado ÷ valor em estoque', 0, null, X) +
+      kpiC('Cobertura mediana', cob == null ? '—' : qtd(Math.round(cob)) + ' dias', 'itens com saldo e consumo', 0, null, X) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'eVal', tit: sc ? 'Itens em estoque por…' : 'Valor em estoque por…', dados: fatos, D: BI_EST, dims: ['fam', 'dep', 'loc', 'mat', 'abc', 'sit'], padrao: 'fam', med: sc ? x => x.peso : x => x.valor, fmt: sc ? x => qtd(Math.round(x)) : brl }) +
+      quadro({ id: 'eSit', tit: 'Situação dos itens', dados: mats, D: BI_EST, dims: ['sit', 'abc'], padrao: 'sit', med: () => 1, tipo: 'rosca', cores: { OK: '#80e0a7', Zerado: '#b3261e', 'Abaixo do mínimo': '#e0a43a', Repor: '#f2c94c', 'Acima do máximo': '#69b3e7' } }) +
+      quadro({ id: 'eCob', tit: 'Cobertura do estoque (itens com saldo)', dados: comSaldo, D: BI_EST, dims: ['cob'], padrao: 'cob', med: () => 1, tipo: 'colunas', nota: 'Saldo ÷ consumo médio diário dos últimos ' + C.janela + ' dias.' }) +
+      tAbc + '</div>' +
       '<h2 class="secao" style="margin-top:28px">Para repor</h2><p class="nota">Ponto de reposição = estoque mínimo + consumo médio diário (últimos ' + C.janela + ' dias) × prazo de reposição. Sugestão = quantidade para chegar ao estoque máximo.</p><div id="tRepor">' + tRepor.html + '</div>' +
       '<div class="grade g2" style="margin-top:24px">' +
-      '<div><h2 class="secao">Validade</h2><p class="nota">Lotes consumidos pela regra do vencimento mais próximo primeiro.</p><div id="tLotes">' + tLotes.html + '</div></div>' +
-      '<div><h2 class="secao">Itens parados</h2><p class="nota">Itens com saldo e sem saída há mais de ' + C.diasParado + ' dias.</p><div id="tParados">' + tParados.html + '</div></div>' +
-      '</div>';
+      '<div><h2 class="secao">Validade</h2><p class="nota">Lotes vencidos ou que vencem em ' + C.alertaVal + ' dias.</p><div id="tLotes">' + tLotes.html + '</div></div>' +
+      '<div><h2 class="secao">Itens parados</h2><p class="nota">Itens com saldo e sem saída há mais de ' + C.diasParado + ' dias.</p><div id="tParados">' + tParados.html + '</div></div></div>';
+    return { html, D: BI_EST, ligar: el => {
+      ligarTabela($('#tRepor'), tRepor); ligarTabela($('#tLotes'), tLotes); ligarTabela($('#tParados'), tParados);
+      $$('[data-abc]', el).forEach(tr => tr.onclick = () => {
+        const c = tr.dataset.abc, lin = mats.filter(m => (C.abc[m.cod] || {}).classe === c);
+        BI_Q.eAbc = { o: { id: 'eAbc', tit: 'Curva ABC', dados: lin, det: 'mat', med: m => (C.abc[m.cod] || {}).valor || 0, fmt: sc ? qtd : brl }, d: 'abc', D: BI_EST, linhas: [], mostra: [{ k: c, r: 'Classe ' + c, v: soma(lin, m => (C.abc[m.cod] || {}).valor || 0) }] };
+        biDetalhe('eAbc', 0);
+      });
+    } };
+  }
 
-    ligarModo(el);
-    $('#pPreset').onchange = e => { P.preset = e.target.value; if (P.preset === 'pers' && !P.de) { const x = intervalo('30'); P.de = x.de; P.ate = x.ate; } renderPainel(); };
-    if ($('#pDe')) { $('#pDe').onchange = e => { P.de = e.target.value; renderPainel(); }; $('#pAte').onchange = e => { P.ate = e.target.value; renderPainel(); }; }
-    $('#pFam').onchange = e => { UI.famPainel = e.target.value; renderPainel(); };
-    ligarTabela($('#tRepor'), tRepor); ligarTabela($('#tLotes'), tLotes); ligarTabela($('#tParados'), tParados);
-    $$('.kpi[data-ir], .alerta-card[data-ir]', el).forEach(k => k.onclick = () => {
-      const [aba, filtro] = k.dataset.ir.split(':');
-      if (aba === 'lotes') { $('#tLotes').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-      if (aba === 'painel') { UI.painelModo = filtro; renderPainel(); window.scrollTo(0, 0); return; }
-      if (aba === 'cadastros') { UI.cad = filtro; UI.edit = null; }
-      if (ABA_EMP[aba] && filtro) UI.ferrs[aba].vista = filtro;
-      if (aba === 'estoque') { UI.est.sit = filtro || ''; UI.est.fam = UI.famPainel; }
-      if (aba === 'movimentacoes') { UI.mov.preset = P.preset; UI.mov.de = iv.de; UI.mov.ate = iv.ate; UI.mov.tipo = 'Saída'; UI.mov.fam = UI.famPainel; }
-      irPara(aba);
-    });
-    if (semCusto()) { const g = $('#aba-painel .grade.g2'); if (g) g.outerHTML = '<p class="nota" style="margin-top:14px">Os gráficos de consumo em R$ não aparecem para o seu perfil (sem acesso a custos).</p>'; }
+  // ---------- Consumo ----------
+  function biConsumo(X) {
+    const sc = semCusto(), V = sc ? m => consumoMov(m) * m.q : m => consumoMov(m) * m.vt, VA = sc ? m => m.q : m => m.vt;
+    const cons = biMovs(X.iv, consumoMov), consA = X.ant ? biMovs(X.ant, consumoMov) : null;
+    const sai = cons.filter(m => consumoMov(m) > 0), dev = cons.filter(m => consumoMov(m) < 0);
+    const desc = biMovs(X.iv, m => m.mov === 'D01'), descA = X.ant ? biMovs(X.ant, m => m.mov === 'D01') : null;
+    const ent = biMovs(X.iv, m => m.tipo === 'Entrada'), entA = X.ant ? biMovs(X.ant, m => m.tipo === 'Entrada') : null;
+    const porComp = (biEstado().grp.cSerie || 'comp') === 'comp', jan = biJanela(X.iv, porComp), serie = biMovs(jan, consumoMov);
+    // matriz centro de custo × competência (6 últimas)
+    const jc = biJanela(X.iv, true), mz = biMovs(jc, consumoMov), comps = Array.from(new Set(mz.map(m => compDe(m.data)))).sort();
+    const linhasCC = {}; mz.forEach(m => { const c = m.dest || '(sem centro de custo)', k = compDe(m.data); const l = linhasCC[c] = linhasCC[c] || { cc: c, t: 0 }; l[k] = (l[k] || 0) + V(m); l.t += V(m); });
+    const lm = Object.values(linhasCC).sort((a, b) => b.t - a.t), maxC = Math.max.apply(null, lm.map(l => Math.max.apply(null, comps.map(c => l[c] || 0))).concat([1]));
+    const matriz = '<div class="painel bi-q" style="margin-top:16px"><div class="bi-q-cab"><h3>Centro de custo × competência</h3><div class="bi-q-acoes"><button class="btn peq" type="button" id="cMzCsv">CSV</button></div></div>' +
+      (lm.length ? '<div class="tab-wrap"><table class="bi-matriz"><thead><tr><th class="sem-ordem">Centro de custo</th>' + comps.map(c => '<th class="sem-ordem num">' + rotComp(c) + '</th>').join('') + '<th class="sem-ordem num">Total</th></tr></thead><tbody>' +
+        lm.map(l => '<tr><td>' + esc(l.cc) + '</td>' + comps.map(c => { const v = l[c] || 0; return '<td class="num" style="background:rgba(0,71,187,' + (Math.max(v, 0) / maxC * 0.35).toFixed(3) + ')">' + (v ? fmtV()(v) : '<span class="nota">—</span>') + '</td>'; }).join('') + '<td class="num"><strong>' + fmtV()(l.t) + '</strong></td></tr>').join('') +
+        '</tbody></table></div>' : '<div class="vazio">Sem consumo nas últimas competências.</div>') + '<p class="nota">Últimas 6 competências até o fim do período. Cor mais forte = maior consumo.</p></div>';
+    const lista = cons.slice().sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
+    const cols = [
+      { t: 'Data', k: r => r.data, h: r => fmtD(r.data) }, { t: 'Documento', k: r => r.doc, h: r => esc(r.doc) }, { t: 'Mov.', k: r => r.mov, h: r => esc(r.mov) },
+      { t: 'Material', k: r => r.cod + ' ' + r.desc, h: r => '<strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) }, { t: 'Qtd.', num: 1, k: r => consumoMov(r) * r.q, h: r => qtd(consumoMov(r) * r.q) + ' ' + esc(r.un) }
+    ].concat(sc ? [] : [{ t: 'Valor', num: 1, k: r => V(r), h: r => brl(V(r)) }]).concat([
+      { t: 'Centro de custo', k: r => r.dest, h: r => esc(r.dest || '') }, { t: 'Pessoa', k: r => r.pessoa, h: r => esc(r.pessoa || '') }]);
+    const tDet = tabela('biCons', cols, lista, { clique: r => C.mapa[r.cod] && abrirKardex(C.mapa[r.cod]), limite: 200 });
+    const html = '<div class="kpis">' +
+      kpiC('Consumo', curtoV()(soma(cons, V)), 'saídas − devoluções', soma(cons, V), consA && soma(consA, V), X, { inverso: true }) +
+      kpiC('Saídas', curtoV()(soma(sai, V)), qtd(new Set(sai.map(m => m.doc)).size) + ' documento(s)', soma(sai, V), consA && soma(consA.filter(m => consumoMov(m) > 0), V), X, { inverso: true, ir: 'movimentacoes:Saída' }) +
+      kpiC('Devoluções', curtoV()(-soma(dev, V)), 'voltaram ao estoque', -soma(dev, V), consA && -soma(consA.filter(m => consumoMov(m) < 0), V), X) +
+      kpiC('Descarte', curtoV()(soma(desc, VA)), 'sucata / descarte (D01)', soma(desc, VA), descA && soma(descA, VA), X, { inverso: true }) +
+      kpiC('Entradas', curtoV()(soma(ent, VA)), qtd(new Set(ent.map(m => m.doc)).size) + ' documento(s)', soma(ent, VA), entA && soma(entA, VA), X) +
+      kpiC('Materiais consumidos', qtd(new Set(sai.map(m => m.cod)).size), 'itens diferentes', new Set(sai.map(m => m.cod)).size, consA && new Set(consA.filter(m => consumoMov(m) > 0).map(m => m.cod)).size, X) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'cSerie', tit: 'Consumo nos últimos 6 períodos', dados: serie, dims: ['comp', 'mes'], padrao: 'comp', med: V, fmt: fmtV(), curto: curtoV(), atual: k => porComp ? k === (X.iv.comp || compDe(X.iv.ate || C.hoje)) : k === (X.iv.ate || C.hoje).slice(0, 7), nota: 'Clique numa coluna para ver o detalhamento.' }) +
+      quadro({ id: 'cPor1', tit: 'Consumo por…', dados: cons, dims: ['cc', 'fam', 'mat', 'pessoa', 'funcao', 'dep', 'mov'], padrao: 'cc', med: V, fmt: fmtV() }) +
+      quadro({ id: 'cPor2', tit: 'Materiais mais consumidos', dados: cons, dims: ['mat', 'fam', 'cc', 'pessoa'], padrao: 'mat', med: V, fmt: fmtV() }) +
+      quadro({ id: 'cDesc', tit: 'Descarte por…', dados: desc, dims: ['fam', 'mat', 'cc'], padrao: 'fam', med: VA, fmt: fmtV() }) +
+      '</div>' + matriz +
+      '<h2 class="secao" style="margin-top:28px">Movimentações do filtro <button class="btn peq" type="button" id="cDetCsv" style="margin-left:8px">CSV</button></h2><p class="nota">Saídas, entregas históricas e devoluções do período com os filtros. Clique para abrir o kardex.</p><div id="tBiCons">' + tDet.html + '</div>';
+    return { html, D: BI_DIM, ligar: () => {
+      ligarTabela($('#tBiCons'), tDet);
+      $('#cDetCsv').onclick = () => csv('consumo', cols, tDet.todas);
+      $('#cMzCsv').onclick = () => csv('consumo_cc_competencia', [{ t: 'Centro de custo', k: l => l.cc }].concat(comps.map(c => ({ t: rotComp(c), k: l => Math.round((l[c] || 0) * 100) / 100 }))).concat([{ t: 'Total', k: l => Math.round(l.t * 100) / 100 }]), lm);
+    } };
+  }
+
+  // ---------- Armazenagem ----------
+  const FAIXA_OC = ['1 Vazio', '2 Até 50%', '3 51 a 85%', '4 86 a 100%', '5 Acima de 100%', '6 Sem tipo de posição'];
+  function biArmazenagem(X) {
+    const occ = ocupacao(), f = X.f;
+    const pctDe = x => x ? Math.max(x.pPeso == null ? -1 : x.pPeso, x.pVol == null ? -1 : x.pVol) : 0;
+    const faixa = l => { const x = occ[l.cod], tp = C.mapaTP[l.tipoPos]; if (!x) return FAIXA_OC[0]; if (!tp || (!(tp.pesoMax > 0) && !(tp.vol > 0))) return FAIXA_OC[5]; const p = pctDe(x); return p > 100 ? FAIXA_OC[4] : p > 85 ? FAIXA_OC[3] : p > 50 ? FAIXA_OC[2] : FAIXA_OC[1]; };
+    const D = {
+      dep: { rot: 'Tipo de depósito', v: l => l.area }, aArm: { rot: 'Área de armazenamento', v: l => l.aArm }, tipoPos: { rot: 'Tipo de posição', v: l => l.tipoPos },
+      faixa: { rot: 'Ocupação', v: faixa, txt: c => c.slice(2), ordem: 1 }, loc: { rot: 'Endereço', v: l => l.cod }
+    };
+    const ends = biAplica(C.locais.filter(endArmz), D);
+    const ocup = ends.filter(l => occ[l.cod]), bloq = ends.filter(l => l.blEnt || l.blSai);
+    const capV = soma(ends, l => (C.mapaTP[l.tipoPos] || {}).vol || 0), usoV = soma(ends.filter(l => (C.mapaTP[l.tipoPos] || {}).vol > 0), l => (occ[l.cod] || {}).vol || 0);
+    const capP = soma(ends, l => (C.mapaTP[l.tipoPos] || {}).pesoMax || 0), usoP = soma(ends.filter(l => (C.mapaTP[l.tipoPos] || {}).pesoMax > 0), l => (occ[l.cod] || {}).peso || 0);
+    const ativosSaldo = C.mats.filter(m => m.ativo && m.saldo > 0 && (!f.fam || m.fam === f.fam));
+    const pend = ativosSaldo.filter(m => ['SEM_ESTRATEGIA', 'TRANSITORIO'].some(k => (m.locs[k] || 0) > 1e-9));
+    const semMed = ativosSaldo.filter(m => !(m.peso > 0) || !(m.vol > 0)), semEst = ativosSaldo.filter(m => !(C.estrat[m.cod] || []).some(x => !x.ignorar));
+    const acima = ends.filter(l => { const x = occ[l.cod]; return x && (pctDe(x) > 100 || x.naoPassa.length); });
+    const fora = biMovs(X.iv, m => /fora da ordem/i.test(String(m.obs || ''))), foraA = X.ant ? biMovs(X.ant, m => /fora da ordem/i.test(String(m.obs || ''))) : null;
+    const movsEnd = biMovs(X.iv, m => m.loc && m.loc !== '(sem local)' && C.mapaLoc[m.loc]);
+    const agOc = d => { const g = {}; ends.forEach(l => { const k = String(D[d].v(l) || ''); const x = g[k] = g[k] || { cap: 0, uso: 0 }; const tp = C.mapaTP[l.tipoPos] || {}; if (tp.vol > 0) { x.cap += tp.vol; x.uso += (occ[l.cod] || {}).vol || 0; } });
+      return Object.keys(g).filter(k => g[k].cap > 0).map(k => ({ k, r: k || '(sem informação)', v: g[k].uso / g[k].cap * 100 })); };
+    const pct = v => qtd(Math.round(v)) + '%';
+    const tAcima = tabela('biAcima', [
+      { t: 'Endereço', k: l => l.cod, h: l => '<strong>' + esc(l.cod) + '</strong>' }, { t: 'Tipo de posição', k: l => l.tipoPos, h: l => esc(l.tipoPos || '—') },
+      { t: 'Ocupação', k: l => pctDe(occ[l.cod]), h: l => seloOcup(occ[l.cod]) }, { t: 'Itens que não cabem', h: l => esc(occ[l.cod].naoPassa.join(', ') || '—') }
+    ], acima, { limite: 50 });
+    const tPend = tabela('biPendArmz', [
+      { t: 'Material', k: m => m.cod, h: m => '<strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) },
+      { t: 'SEM_ESTRATEGIA', num: 1, k: m => m.locs.SEM_ESTRATEGIA || 0, h: m => qtd(m.locs.SEM_ESTRATEGIA || 0) },
+      { t: 'TRANSITORIO', num: 1, k: m => m.locs.TRANSITORIO || 0, h: m => qtd(m.locs.TRANSITORIO || 0) }
+    ], pend, { clique: abrirKardex, limite: 50 });
+    const html = '<div class="kpis">' +
+      kpiC('Endereços', qtd(ends.length), qtd(ocup.length) + ' ocupados · ' + qtd(ends.length - ocup.length) + ' vazios', 0, null, X, { ir: 'wmsEnderecos:enderecos' }) +
+      kpiC('Ocupação em volume', capV ? pct(usoV / capV * 100) : '—', capV ? qtd(Math.round(usoV * 100) / 100) + ' de ' + qtd(Math.round(capV * 100) / 100) + ' m³' : 'sem tipo de posição com volume', 0, null, X, { cls: capV && usoV / capV > 0.85 ? 'atencao' : '' }) +
+      kpiC('Ocupação em peso', capP ? pct(usoP / capP * 100) : '—', capP ? qtd(Math.round(usoP)) + ' de ' + qtd(Math.round(capP)) + ' kg' : 'sem tipo de posição com peso', 0, null, X, { cls: capP && usoP / capP > 0.85 ? 'atencao' : '' }) +
+      kpiC('Bloqueados', qtd(bloq.length), qtd(bloq.filter(l => l.blEnt).length) + ' para entrada · ' + qtd(bloq.filter(l => l.blSai).length) + ' para saída', 0, null, X, { cls: bloq.length ? 'atencao' : '' }) +
+      kpiC('A endereçar', qtd(pend.length), 'itens em SEM_ESTRATEGIA ou TRANSITORIO', 0, null, X, { cls: pend.length ? 'alerta' : '', ir: VISIVEL.transferencia() ? 'transferencia' : '' }) +
+      kpiC('Cadastro incompleto', qtd(semMed.length + semEst.length), qtd(semMed.length) + ' sem medida · ' + qtd(semEst.length) + ' sem estratégia', 0, null, X, { cls: semMed.length + semEst.length ? 'atencao' : '', ir: VISIVEL.wmsEnderecos() ? 'wmsEnderecos:pend' : '' }) +
+      kpiC('Saídas fora da ordem', qtd(fora.length), 'FIFO/FEFO/LIFO com aviso aceito', fora.length, foraA && foraA.length, X, { inverso: true }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'aOc', tit: 'Ocupação em volume por…', dados: ends, D, dims: ['dep', 'aArm', 'tipoPos'], padrao: 'dep', agg: agOc, fmt: pct, nota: 'Volume ocupado ÷ volume dos tipos de posição. Itens sem medida não entram.' }) +
+      quadro({ id: 'aFx', tit: 'Endereços por ocupação', dados: ends, D, dims: ['faixa', 'dep'], padrao: 'faixa', med: () => 1, tipo: 'rosca', cores: { '1 Vazio': '#d7dfee', '2 Até 50%': '#80e0a7', '3 51 a 85%': '#69b3e7', '4 86 a 100%': '#e0a43a', '5 Acima de 100%': '#b3261e', '6 Sem tipo de posição': '#9aa5b8' } }) +
+      quadro({ id: 'aMov', tit: 'Endereços mais movimentados no período', dados: movsEnd, dims: ['loc', 'dep', 'mov'], padrao: 'loc', med: () => 1, fmt: v => qtd(v) + ' mov.' }) +
+      quadro({ id: 'aFora', tit: 'Saídas fora da ordem por…', dados: fora, dims: ['mat', 'pessoa', 'loc'], padrao: 'mat', med: () => 1, fmt: qtd }) +
+      '</div>' +
+      '<div class="grade g2" style="margin-top:24px"><div><h2 class="secao">Acima da capacidade</h2><p class="nota">Endereços acima de 100% em peso ou volume, ou com item maior que a posição.</p><div id="tBiAcima">' + tAcima.html + '</div></div>' +
+      '<div><h2 class="secao">A endereçar</h2><p class="nota">Saldo em locais de sistema: resolva em WMS → Transferência → Endereçar pendentes.</p><div id="tBiPend">' + tPend.html + '</div></div></div>';
+    return { html, D: Object.assign({ fam: BI_DIM.fam, mat: BI_DIM.mat, pessoa: BI_DIM.pessoa, mov: BI_DIM.mov }, D), ligar: () => { ligarTabela($('#tBiAcima'), tAcima); ligarTabela($('#tBiPend'), tPend); } };
+  }
+
+  // ---------- Empréstimos ----------
+  function biEmprestimos(X) {
+    const abas = Object.keys(ABA_EMP).filter(verMod), f = X.f;
+    const D = {
+      tipoEmp: { rot: 'Tipo', v: x => abaDoCod(x.cod), txt: a => (ABA_EMP[a] || {}).tipo || a },
+      mat: BI_DIM.mat, pessoa: { rot: 'Pessoa', v: x => x.pessoa || '' }, frente: { rot: 'Equipe / frente', v: x => x.frente || '' }, cc: { rot: 'Centro de custo', v: x => x.dest || '' },
+      comp: BI_DIM.comp, mes: BI_DIM.mes, fam: { rot: 'Família', v: x => (C.mapa[x.cod] || {}).fam || '' }, sitU: { rot: 'Situação', v: u => u.sit }
+    };
+    const doTipo = x => abas.includes(abaDoCod(x.cod));
+    const emp = biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, X.iv) && doTipo(m)), D);
+    const empA = X.ant ? biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, X.ant) && doTipo(m)), D) : null;
+    const f01 = {}; C.movs.forEach(m => { if (m.ativo && m.mov === 'F01') f01[m.doc + '|' + m.cod + '|' + m.pat] = m; });
+    const devs = (iv) => biAplica(C.movs.filter(m => m.ativo && m.mov === 'F02' && dentroIv(m.data, iv) && doTipo(m)).map(m => { const o = f01[m.docOrig + '|' + m.cod + '|' + m.pat]; return Object.assign({}, m, { pessoa: o ? o.pessoa : m.pessoa, frente: o ? o.frente : m.frente, dias: o ? dias(o.data, m.data) : null, atrasou: !!(o && o.prevista && m.data > o.prevista) }); }), D);
+    const dv = devs(X.iv), dvA = X.ant ? devs(X.ant) : null;
+    const abertos = biAplica(C.emprestimos.filter(e => e.q > 1e-9 && doTipo(e)), D), atr = abertos.filter(e => e.atraso > 0);
+    const uns = biAplica(C.unidades.filter(u => u.sit !== 'Baixada' && doTipo(u)), Object.assign({}, D, { pessoa: null, frente: null, cc: null }));
+    const manut = uns.filter(u => /manuten/i.test(u.sit)), insp = uns.filter(u => u.insp === 'vencida' || u.insp === 'sem'), inspV = uns.filter(u => u.insp === 'vence');
+    const taxa = l => l.length ? l.filter(x => x.atrasou).length / l.length * 100 : null;
+    const tm = l => { const v = l.filter(x => x.dias != null).map(x => x.dias); return v.length ? media(v) : null; };
+    const tAtr = tabela('biAtr', [
+      { t: 'Patrimônio', k: e => e.pat, h: e => '<strong>' + esc(e.pat || e.cod) + '</strong>' }, { t: 'Material', k: e => e.desc, h: e => esc(e.desc) },
+      { t: 'Com', k: e => e.frente || e.pessoa, h: e => esc(e.frente ? e.frente + ' (resp. ' + e.pessoa + ')' : e.pessoa) },
+      { t: 'Devolução prevista', k: e => e.prevista, h: e => fmtD(e.prevista) }, { t: 'Atraso', num: 1, k: e => e.atraso, h: e => '<span class="selo zerado">' + e.atraso + ' dia(s)</span>' }
+    ], atr.sort((a, b) => b.atraso - a.atraso), { clique: e => irRota(abaDoCod(e.cod) + '/abertos'), limite: 100 });
+    const extra = abas.length > 1 ? biSelExtra('tipoEmp', 'Tipo', abas.map(a => [a, ABA_EMP[a].tipo]), 'Todos') : '';
+    const html = '<div class="kpis">' +
+      kpiC('Em uso agora', qtd(abertos.length), 'emprestados e não devolvidos', 0, null, X, { ir: abas[0] + ':abertos' }) +
+      kpiC('Atrasados agora', qtd(atr.length), atr.length ? 'o mais antigo há ' + Math.max.apply(null, atr.map(e => e.atraso)) + ' dias' : 'nenhum', 0, null, X, { cls: atr.length ? 'alerta' : '' }) +
+      kpiC('Empréstimos no período', qtd(emp.length), qtd(new Set(emp.map(m => m.doc)).size) + ' documento(s)', emp.length, empA && empA.length, X) +
+      kpiC('Devolvidos com atraso', taxa(dv) == null ? '—' : qtd(Math.round(taxa(dv))) + '%', qtd(dv.length) + ' devolução(ões) no período', taxa(dv) || 0, dvA && taxa(dvA), X, { inverso: true }) +
+      kpiC('Tempo médio emprestado', tm(dv) == null ? '—' : qtd(Math.round(tm(dv) * 10) / 10) + ' dias', 'dos devolvidos no período', tm(dv) || 0, dvA && tm(dvA), X) +
+      kpiC('Em manutenção', qtd(manut.length), 'unidades paradas', 0, null, X, { cls: manut.length ? 'atencao' : '', ir: abas[0] + ':unidades' }) +
+      kpiC('Inspeção / calibração', qtd(insp.length), qtd(inspV.length) + ' vencem em ' + C.alertaInsp + ' dias', 0, null, X, { cls: insp.length ? 'alerta' : inspV.length ? 'atencao' : '', ir: abas[0] + ':inspecoes' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'mPor', tit: 'Empréstimos no período por…', dados: emp, D, dims: ['mat', 'pessoa', 'frente', 'cc', 'fam', 'tipoEmp'], padrao: 'mat', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'mSerie', tit: 'Empréstimos nos últimos 6 períodos', dados: biAplica(C.movs.filter(m => m.ativo && m.mov === 'F01' && dentroIv(m.data, biJanela(X.iv, (biEstado().grp.mSerie || 'comp') === 'comp')) && doTipo(m)), D), D, dims: ['comp', 'mes'], padrao: 'comp', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'mUn', tit: 'Unidades por situação', dados: uns, D, dims: ['sitU', 'tipoEmp'], padrao: 'sitU', med: () => 1, tipo: 'rosca', cores: { 'Disponível': '#80e0a7', 'Emprestada': '#0047bb', 'Atrasada': '#b3261e', 'Em manutenção': '#e0a43a' } }) +
+      quadro({ id: 'mAtr', tit: 'Devoluções com atraso por…', dados: dv.filter(x => x.atrasou), D, dims: ['pessoa', 'frente', 'mat'], padrao: 'pessoa', med: () => 1, fmt: qtd }) +
+      '</div><h2 class="secao" style="margin-top:28px">Atrasados agora</h2><div id="tBiAtr">' + tAtr.html + '</div>';
+    return { html, extra, D, ligar: () => ligarTabela($('#tBiAtr'), tAtr) };
+  }
+
+  // ---------- Requisições ----------
+  function biRequisicoes(X) {
+    const apr = exigeAprovacao();
+    const D = {
+      status: { rot: 'Situação', v: s => s.status }, cc: { rot: 'Centro de custo', v: s => s.dest || '' }, solicitante: { rot: 'Solicitante', v: s => s.solicitante || '' },
+      pessoa: { rot: 'Retirar por', v: s => s.pessoa || '' }, comp: { rot: 'Competência', v: s => compDe(String(s.criada).slice(0, 10)), txt: rotComp, ordem: 1, periodo: periodoComp },
+      mes: { rot: 'Mês', v: s => String(s.criada).slice(0, 7), txt: rotMes, ordem: 1, periodo: periodoMes }
+    };
+    const sols = iv => biAplica(C.solicitacoes.filter(s => dentroIv(String(s.criada).slice(0, 10), iv)), D);
+    const S = apr ? sols(X.iv) : [], SA = apr && X.ant ? sols(X.ant) : null;
+    const abertas = apr ? biAplica(C.solicitacoes.filter(s => s.status === 'Pendente' || s.status === 'Aprovada'), D) : [];
+    const decid = S.filter(s => s.decidida && s.status !== 'Pendente' && s.status !== 'Cancelada');
+    const tAprov = media(decid.map(s => horas(s.criada, s.decidida)).filter(h => h != null && h >= 0));
+    const tAtend = media(S.filter(s => s.atendEm && s.decidida).map(s => horas(s.decidida, s.atendEm)).filter(h => h != null && h >= 0));
+    const aprovadas = S.filter(s => ['Aprovada', 'Atendida'].includes(s.status)), reduz = aprovadas.filter(s => s.itens.some(i => i.aprovada != null && i.aprovada < i.q));
+    const rej = S.filter(s => s.status === 'Rejeitada');
+    // requisições atendidas (S01), com ou sem aprovação: um fato por documento
+    const docs = iv => { const g = {}; biMovs(iv, m => m.mov === 'S01').forEach(m => { const d = g[m.doc] = g[m.doc] || { doc: m.doc, data: m.data, dest: m.dest, pessoa: m.pessoa, vt: 0, n: 0 }; d.vt += m.vt; d.n++; }); return Object.values(g); };
+    const rq = docs(X.iv), rqA = X.ant ? docs(X.ant) : null;
+    const DR = { cc: { rot: 'Centro de custo', v: d => d.dest || '' }, pessoa: { rot: 'Pessoa', v: d => d.pessoa || '' }, comp: BI_DIM.comp, mes: BI_DIM.mes };
+    const jan = biJanela(X.iv, (biEstado().grp.rSerie || 'comp') === 'comp'), rqS = docs(jan);
+    const agora = hojeStr() + 'T' + new Date().toTimeString().slice(0, 8);
+    const tAb = apr ? tabela('biReqAb', [
+      { t: 'Nº', k: s => s.num, h: s => '<strong>' + esc(s.num) + '</strong>' }, { t: 'Criada em', k: s => s.criada, h: s => fmtD(String(s.criada).slice(0, 10)) + ' ' + String(s.criada).slice(11, 16) },
+      { t: 'Solicitante', k: s => s.solicitante, h: s => esc(s.solicitante) }, { t: 'Centro de custo', k: s => s.dest, h: s => esc(s.dest || '') },
+      { t: 'Itens', num: 1, k: s => s.itens.length, h: s => qtd(s.itens.length) }, { t: 'Situação', k: s => s.status, h: s => '<span class="selo ' + (s.status === 'Pendente' ? 'repor' : 'maximo') + '">' + esc(s.status) + '</span>' },
+      { t: 'Esperando há', num: 1, k: s => horas(s.status === 'Pendente' ? s.criada : s.decidida, agora) || 0, h: s => dur(horas(s.status === 'Pendente' ? s.criada : s.decidida, agora)) }
+    ], abertas, { clique: () => irPara('requisicao'), limite: 100 }) : null;
+    const html = '<div class="kpis">' +
+      (apr ? kpiC('Abertas agora', qtd(abertas.length), qtd(abertas.filter(s => s.status === 'Pendente').length) + ' para aprovar · ' + qtd(abertas.filter(s => s.status === 'Aprovada').length) + ' para atender', 0, null, X, { cls: abertas.length ? 'atencao' : '', ir: 'requisicao' }) +
+        kpiC('Solicitações no período', qtd(S.length), qtd(S.filter(s => s.status === 'Atendida').length) + ' atendidas', S.length, SA && SA.length, X) +
+        kpiC('Tempo até aprovar', dur(tAprov), 'média, da criação à decisão', tAprov || 0, SA && media(SA.filter(s => s.decidida && s.status !== 'Pendente').map(s => horas(s.criada, s.decidida)).filter(h => h != null && h >= 0)), X, { inverso: true }) +
+        kpiC('Tempo até atender', dur(tAtend), 'média, da aprovação à entrega', tAtend || 0, SA && media(SA.filter(s => s.atendEm && s.decidida).map(s => horas(s.decidida, s.atendEm)).filter(h => h != null && h >= 0)), X, { inverso: true }) +
+        kpiC('Reduzidas', aprovadas.length ? qtd(Math.round(reduz.length / aprovadas.length * 100)) + '%' : '—', qtd(reduz.length) + ' aprovadas com quantidade menor', 0, null, X) +
+        kpiC('Rejeitadas', S.length ? qtd(Math.round(rej.length / S.length * 100)) + '%' : '—', qtd(rej.length) + ' no período', 0, null, X) : '') +
+      kpiC('Requisições atendidas', qtd(rq.length), 'documentos S01 no período', rq.length, rqA && rqA.length, X, { ir: 'movimentacoes:Saída' }) +
+      (semCusto() ? '' : kpiC('Valor requisitado', brlCurto(soma(rq, d => d.vt)), rq.length ? 'média ' + brl(soma(rq, d => d.vt) / rq.length) + ' por requisição' : 'S01 no período', soma(rq, d => d.vt), rqA && soma(rqA, d => d.vt), X, { inverso: true })) +
+      '</div><div class="grade g2">' +
+      (apr ? quadro({ id: 'rSit', tit: 'Solicitações do período por situação', dados: S, D, dims: ['status'], padrao: 'status', med: () => 1, tipo: 'rosca', cores: { Atendida: '#80e0a7', Pendente: '#e0a43a', Aprovada: '#69b3e7', Rejeitada: '#b3261e', Cancelada: '#9aa5b8' } }) +
+        quadro({ id: 'rPor', tit: 'Solicitações por…', dados: S, D, dims: ['cc', 'solicitante', 'pessoa'], padrao: 'cc', med: () => 1, fmt: qtd }) : '') +
+      quadro({ id: 'rSerie', tit: 'Requisições atendidas nos últimos 6 períodos', dados: rqS, D: DR, dims: ['comp', 'mes'], padrao: 'comp', med: () => 1, fmt: qtd }) +
+      quadro({ id: 'rDocs', tit: 'Requisições atendidas por…', dados: rq, D: DR, dims: ['cc', 'pessoa'], padrao: 'cc', med: semCusto() ? () => 1 : d => d.vt, fmt: semCusto() ? qtd : brl }) +
+      '</div>' + (apr ? '<h2 class="secao" style="margin-top:28px">Abertas agora</h2><div id="tBiReqAb">' + tAb.html + '</div>' : '<p class="nota" style="margin-top:14px">A aprovação de requisições está desligada: os indicadores usam só as requisições atendidas (S01).</p>');
+    return { html, D: Object.assign({}, D, DR), ligar: () => { if (tAb) ligarTabela($('#tBiReqAb'), tAb); } };
+  }
+
+  // ---------- Inventário ----------
+  function biInventario(X) {
+    const f = X.f;
+    const conc = C.invs.filter(i => i.status === 'Concluído' && (!f.fam || !i.fam || i.fam === f.fam));
+    const noP = conc.filter(i => dentroIv(i.data, X.iv)), noA = X.ant ? conc.filter(i => dentroIv(i.data, X.ant)) : null;
+    const aj = biMovs(X.iv, m => m.mov === 'A01' || m.mov === 'A02'), ajA = X.ant ? biMovs(X.ant, m => m.mov === 'A01' || m.mov === 'A02') : null;
+    const sc = semCusto(), VJ = sc ? m => (m.mov === 'A01' ? 1 : -1) * m.q : m => (m.mov === 'A01' ? 1 : -1) * m.vt;
+    const sobra = soma(aj.filter(m => m.mov === 'A01'), VJ), falta = -soma(aj.filter(m => m.mov === 'A02'), VJ);
+    const ult = conc[0];
+    const DI = { inv: { rot: 'Inventário', v: i => i.data + ' ' + i.id, txt: k => fmtD(k.slice(0, 10)) + ' · ' + k.slice(11), ordem: 1 } };
+    const okIds = new Set(conc.map(i => i.id)), div = {};
+    C.invItens.forEach(x => { if (okIds.has(x['Inventário']) && Math.abs(num(x['Diferença'])) > 1e-9) { const c = String(x['Código']); div[c] = (div[c] || 0) + 1; } });
+    const divF = Object.keys(div).filter(c => { const m = C.mapa[c]; return m && (!f.fam || m.fam === f.fam) && (!f.mat || c === f.mat); }).map(c => ({ cod: c, n: div[c] }));
+    const venc = C.mats.filter(m => m.ativo && m.saldo > 0 && C.abc[m.cod] && C.abc[m.cod].vencido && (!f.fam || m.fam === f.fam)).map(m => Object.assign({ m }, C.abc[m.cod]));
+    const tVenc = tabela('biRot', [
+      { t: 'Classe', k: x => x.classe, h: x => '<strong>' + esc(x.classe) + '</strong>' }, { t: 'Material', k: x => x.m.cod, h: x => esc(x.m.cod + ' · ' + x.m.desc) },
+      { t: 'Última contagem', k: x => x.ult || '', h: x => x.ult ? fmtD(x.ult) : '<span class="nota">nunca</span>' }, { t: 'Deveria contar em', k: x => x.prox || '', h: x => x.prox ? fmtD(x.prox) : '—' }
+    ], venc, { clique: x => abrirKardex(x.m), limite: 100, ordem: { c: 3, d: 1 } });
+    const html = '<div class="kpis">' +
+      kpiC('Acuracidade', ult ? qtd(ult.acur) + '%' : '—', ult ? 'último inventário · ' + fmtD(ult.data) : 'nenhum inventário concluído', 0, null, X, { cls: ult && ult.acur < 95 ? 'atencao' : '', ir: 'inventario' }) +
+      kpiC('Acuracidade média', noP.length ? qtd(Math.round(media(noP.map(i => i.acur)) * 10) / 10) + '%' : '—', qtd(noP.length) + ' inventário(s) no período', noP.length ? media(noP.map(i => i.acur)) : 0, noA && noA.length ? media(noA.map(i => i.acur)) : null, X) +
+      kpiC('Itens com divergência', qtd(soma(noP, i => i.diverg)), 'de ' + qtd(soma(noP, i => i.contados)) + ' contados no período', soma(noP, i => i.diverg), noA && soma(noA, i => i.diverg), X, { inverso: true }) +
+      kpiC('Ajuste líquido', (sc ? qtd : brlCurto)(sobra - falta), 'sobras ' + (sc ? qtd : brl)(sobra) + ' · faltas ' + (sc ? qtd : brl)(falta), sobra - falta, ajA && soma(ajA, VJ), X) +
+      kpiC('Rotativo vencido', qtd(venc.length), 'itens com saldo e contagem atrasada', 0, null, X, { cls: venc.length ? 'atencao' : '' }) +
+      kpiC('Em andamento', qtd(C.invAbertos.length), C.invAbertos.map(i => i.id + ' · ' + i.status).slice(0, 2).join(' · ') || 'nenhum', 0, null, X, { ir: C.invAbertos.length ? 'inventario' : '' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'iAcur', tit: 'Acuracidade por inventário', dados: conc.slice(0, 12), D: DI, dims: ['inv'], padrao: 'inv', med: i => i.acur, fmt: v => qtd(Math.round(v * 10) / 10) + '%', filtra: false, nota: 'Últimos 12 inventários concluídos.' }) +
+      quadro({ id: 'iAj', tit: 'Ajustes de inventário no período por…', dados: aj, dims: ['fam', 'mat', 'dep', 'mov'], padrao: 'fam', med: VJ, fmt: sc ? qtd : brl, nota: 'Sobras (A01) positivas, faltas (A02) negativas.' }) +
+      quadro({ id: 'iDiv', tit: 'Materiais que mais divergem', dados: divF, D: { mat: { rot: 'Material', v: x => x.cod, txt: BI_DIM.mat.txt } }, dims: ['mat'], padrao: 'mat', med: x => x.n, fmt: v => qtd(v) + ' vez(es)', nota: 'Quantas vezes o material teve diferença nos inventários concluídos.' }) +
+      quadro({ id: 'iRot', tit: 'Rotativo vencido por classe', dados: venc, D: { classe: { rot: 'Classe', v: x => x.classe, txt: c => 'Classe ' + c } }, dims: ['classe'], padrao: 'classe', med: () => 1, tipo: 'rosca', filtra: false }) +
+      '</div><h2 class="secao" style="margin-top:28px">Rotativo vencido</h2><p class="nota">Curva ABC: contagem a cada ' + esc(String(C.cfg['Inventário rotativo: dias entre contagens A/B/C'] || '30/90/180')) + ' dias.</p><div id="tBiRot">' + tVenc.html + '</div>';
+    return { html, D: BI_DIM, ligar: () => ligarTabela($('#tBiRot'), tVenc) };
   }
   // ------------------------------------------------------------------ PAINEL · EPI
   function mediana(v) { if (!v.length) return null; const a = v.slice().sort((x, y) => x - y); const k = Math.floor(a.length / 2); return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2; }
@@ -769,14 +1416,13 @@
     return { ents, intervalos, ultimas, primeira };
   }
 
-  function renderPainelEPI() {
-    const el = $('#aba-painel');
-    const F = UI.epi = UI.epi || { preset: 'tudo', de: '', ate: '', fam: '', funcao: '', aberto: {} };
-    const iv = intervalo(F.preset, F.de, F.ate);
+  function biEPI(X) {
+    const F = { fam: X.f.fam || '', funcao: X.f.funcao || '', pessoa: X.f.pessoa || '', cc: X.f.cc || '', aberto: (UI.epiAberto = UI.epiAberto || {}) };
+    const iv = X.iv;
     const dentro = d => (!iv.de || d >= iv.de) && (!iv.ate || d <= iv.ate);
     const A = analiseEPI();
-    const filtroF = x => (!F.fam || x.fam === F.fam) && (!F.funcao || x.funcao === F.funcao);
-    const ents = A.ents.filter(m => dentro(m.data) && filtroF(m));
+    const filtroF = x => (!F.fam || x.fam === F.fam) && (!F.funcao || x.funcao === F.funcao) && (!F.pessoa || x.pessoa === F.pessoa);
+    const ents = A.ents.filter(m => dentro(m.data) && filtroF(m) && (!F.cc || m.dest === F.cc));
     const ints = A.intervalos.filter(i => i.valido && dentro(i.de) && filtroF(i));
     const fams = Array.from(new Set(A.ents.map(m => m.fam))).sort();
     const funcoes = Array.from(new Set(C.pessoas.map(p => p.funcao).filter(Boolean))).sort();
@@ -862,23 +1508,31 @@
       { t: 'Última entrega', k: r => r.data, h: r => fmtD(r.data) + ' · ' + qtd(r.q) + ' unid.' + (r.ca ? ' · CA ' + esc(r.ca) : '') }
     ], prev, { limite: 100 });
 
-    const famOpts = '<option value="">Todos os tipos</option>' + fams.map(f => '<option value="' + esc(f) + '"' + (f === F.fam ? ' selected' : '') + '>' + esc(f.replace(/^EPI\s*-\s*/i, '')) + '</option>').join('');
-    const funOpts = '<option value="">Todas as funções</option>' + funcoes.map(f => '<option' + (f === F.funcao ? ' selected' : '') + '>' + esc(f) + '</option>').join('');
-    el.innerHTML = modoPainel() +
-      '<div class="filtros">' +
-      '<div class="campo"><label>Período</label>' + selPreset('ePreset', F.preset) + '</div>' +
-      (F.preset === 'pers' ? '<div class="campo"><label>De</label><input type="date" id="eDe" value="' + esc(F.de) + '"></div><div class="campo"><label>Até</label><input type="date" id="eAte" value="' + esc(F.ate) + '"></div>' : '') +
-      '<div class="campo"><label>Tipo de EPI</label><select id="eFamE">' + famOpts + '</select></div>' +
-      '<div class="campo"><label>Função</label><select id="eFun">' + funOpts + '</select></div>' +
-      '<span class="nota" style="padding-bottom:10px">' + esc(rotIntervalo(iv)) + ' · inclui as entregas históricas das fichas</span></div>' +
-      '<div class="kpis">' +
-      kpi('Entregas de EPI', qtd(ents.length), qtd(unid) + ' unidades', '') +
-      kpi('Pessoas atendidas', qtd(pessoasN), 'no período', '') +
-      kpi('Custo total', brlCurto(custo), 'preço de referência do CA ou custo médio', '') +
-      kpi('Custo de reposição', brlCurto(repo.reduce((s, m) => s + m.custo, 0)), 'sem o kit de admissão', '') +
-      kpi('Trocas previstas', qtd(prev.length), 'nos próximos 15 dias', prev.length ? 'atencao' : '') +
-      kpi('CAs vencendo', qtd(casAlerta.length), casSemVal ? casSemVal + ' CA(s) sem validade cadastrada' : 'em ' + C.alertaVal + ' dias', casAlerta.length ? 'alerta' : '') +
-      '</div>' +
+    const sc = semCusto(), VC = sc ? m => m.q : m => m.custo;
+    const entsA = X.ant ? A.ents.filter(m => dentroIv(m.data, X.ant) && filtroF(m) && (!F.cc || m.dest === F.cc)) : null;
+    const higi = biMovs(iv, m => m.mov === 'E04'), conv = biMovs(iv, m => m.mov === 'S03');
+    const porCompE = (biEstado().grp.epSerie || 'comp') === 'comp', janE = biJanela(iv, porCompE);
+    const serieE = A.ents.filter(m => dentroIv(m.data, janE) && filtroF(m) && (!F.cc || m.dest === F.cc));
+    const DE = {
+      comp: BI_DIM.comp, mes: BI_DIM.mes, fam: { rot: 'Tipo de EPI', v: m => m.fam || '', txt: semEPI }, funcao: { rot: 'Função', v: m => m.funcao || '' },
+      pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' }, ca: { rot: 'CA', v: m => m.ca || '', txt: c => 'CA ' + c + (C.mapaCA[c] ? ' · ' + C.mapaCA[c].fab : '') }, cc: { rot: 'Centro de custo', v: m => m.dest || '' },
+      kit: { rot: 'Motivo', v: m => m.kit ? 'Kit de admissão' : 'Reposição' }
+    };
+    const html = '<div class="kpis">' +
+      kpiC('Entregas de EPI', qtd(ents.length), qtd(unid) + ' unidades', ents.length, entsA && entsA.length, X) +
+      kpiC('Pessoas atendidas', qtd(pessoasN), 'no período', pessoasN, entsA && new Set(entsA.map(m => m.pessoa)).size, X) +
+      (sc ? '' : kpiC('Custo total', brlCurto(custo), 'preço de referência do CA ou custo médio', custo, entsA && soma(entsA, m => m.custo), X, { inverso: true }) +
+        kpiC('Custo de reposição', brlCurto(repo.reduce((s, m) => s + m.custo, 0)), 'sem o kit de admissão', repo.reduce((s, m) => s + m.custo, 0), entsA && soma(entsA.filter(m => !m.kit), m => m.custo), X, { inverso: true })) +
+      kpiC('Higienização', qtd(soma(higi, m => m.q)), unid ? qtd(Math.round(soma(higi, m => m.q) / unid * 100)) + '% das unidades entregues voltaram (E04)' : 'devoluções E04 no período', 0, null, X) +
+      kpiC('Convidados', qtd(conv.length), sc ? 'entregas S03 no período' : brl(soma(conv, m => m.vt)) + ' em entregas S03', 0, null, X) +
+      kpiC('Trocas previstas', qtd(prev.length), 'nos próximos ' + C.alertaTroca + ' dias', 0, null, X, { cls: prev.length ? 'atencao' : '' }) +
+      kpiC('CAs vencendo', qtd(casAlerta.length), casSemVal ? casSemVal + ' CA(s) sem validade cadastrada' : 'em ' + C.alertaCA + ' dias', 0, null, X, { cls: casAlerta.length ? 'alerta' : '' }) +
+      '</div><div class="grade g2">' +
+      quadro({ id: 'epSerie', tit: (sc ? 'Unidades de EPI' : 'Custo de EPI') + ' nos últimos 6 períodos', dados: serieE, D: DE, dims: ['comp', 'mes'], padrao: 'comp', med: VC, fmt: fmtV(), curto: curtoV() }) +
+      quadro({ id: 'epPor', tit: (sc ? 'Unidades' : 'Custo') + ' de EPI por…', dados: ents, D: DE, dims: ['funcao', 'fam', 'pessoa', 'ca', 'cc'], padrao: 'funcao', med: VC, fmt: fmtV() }) +
+      quadro({ id: 'epKit', tit: 'Kit de admissão × reposição', dados: ents, D: DE, dims: ['kit'], padrao: 'kit', med: VC, fmt: fmtV(), curto: curtoV(), tipo: 'rosca', filtra: false, cores: { 'Kit de admissão': '#69b3e7', 'Reposição': '#0047bb' } }) +
+      quadro({ id: 'epUni', tit: 'Unidades entregues por…', dados: ents, D: DE, dims: ['fam', 'ca', 'funcao', 'pessoa'], padrao: 'fam', med: m => m.q, fmt: qtd }) +
+      '</div><p class="nota" style="margin-top:8px">Inclui as entregas históricas das fichas; entregas a convidados (S03) ficam fora da análise por pessoa.</p>' +
       '<h2 class="secao">Durabilidade por tipo de EPI</h2><p class="nota">Dias de uso por unidade = intervalo entre duas entregas do mesmo tipo para a mesma pessoa ÷ quantidade entregue. A última entrega de cada pessoa ainda está em uso e não entra na conta. Macacão e jaqueta dos 30 primeiros dias (kit de rodízio) não contam. Clique num tipo para ver por CA e o custo por dia.</p>' +
       tFam +
       '<div class="grade g2" style="margin-top:24px">' +
@@ -888,30 +1542,26 @@
       '<h2 class="secao" style="margin-top:28px">Consumo por pessoa</h2><p class="nota">Custo de reposição = entregas fora do kit de admissão, por 30 dias de contrato no período. "Acima da função" = mais de 1,5× a média da mesma função.</p><div id="tEpiPes">' + tPes.html + '</div>' +
       (casAlerta.length ? '<h2 class="secao" style="margin-top:28px">CAs vencidos ou vencendo</h2>' + '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">CA</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Fabricante</th><th class="sem-ordem">Validade</th></tr></thead><tbody>' + casAlerta.map(c => '<tr><td><strong>' + esc(c.ca) + '</strong></td><td>' + esc(c.tipo) + '</td><td>' + esc(c.fab) + '</td><td>' + seloSit(c.validade < C.hoje ? 'Vencido' : 'Vencendo') + ' ' + fmtD(c.validade) + '</td></tr>').join('') + '</tbody></table></div>' : '');
 
-    ligarModo(el);
-    $('#ePreset').onchange = e => { F.preset = e.target.value; if (F.preset === 'pers' && !F.de) { const x = intervalo('90'); F.de = x.de; F.ate = x.ate; } renderPainelEPI(); };
-    if ($('#eDe')) { $('#eDe').onchange = e => { F.de = e.target.value; renderPainelEPI(); }; $('#eAte').onchange = e => { F.ate = e.target.value; renderPainelEPI(); }; }
-    $('#eFamE').onchange = e => { F.fam = e.target.value; renderPainelEPI(); };
-    $('#eFun').onchange = e => { F.funcao = e.target.value; renderPainelEPI(); };
-    $$('[data-fam]', el).forEach(tr => tr.onclick = () => { F.aberto[tr.dataset.fam] = !F.aberto[tr.dataset.fam]; renderPainelEPI(); });
-    ligarTabela($('#tEpiFun'), tFun); ligarTabela($('#tEpiPrev'), tPrev); ligarTabela($('#tEpiPes'), tPes);
-    $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+    return { html, D: Object.assign({ fam: BI_DIM.fam, cc: BI_DIM.cc }, { funcao: { rot: 'Função', v: m => m.funcao || '' }, pessoa: { rot: 'Pessoa', v: m => m.pessoa || '' } }), ligar: el => {
+      $$('[data-fam]', el).forEach(tr => tr.onclick = () => { F.aberto[tr.dataset.fam] = !F.aberto[tr.dataset.fam]; renderPainel(); });
+      ligarTabela($('#tEpiFun'), tFun); ligarTabela($('#tEpiPrev'), tPrev); ligarTabela($('#tEpiPes'), tPes);
+      $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
+    } };
   }
 
   // ------------------------------------------------------------------ FICHA DE EPI (NR-6) por pessoa
   // Ficha de EPI por pessoa: escolhe a pessoa e abre a ficha para imprimir
-  function renderPainelFicha() {
-    const el = $('#aba-painel');
+  function renderFichaEpi() {
+    const el = $('#aba-fichaEpi');
     const ent = {}; C.movs.forEach(m => { if (m.ativo && ehEntregaEPI(m.fam) && m.mov !== 'S03' && (m.tipo === 'Saída' || m.tipo === 'Entrega histórica')) { const e = ent[m.pessoa] = ent[m.pessoa] || { n: 0, ult: '' }; e.n++; if (m.data > e.ult) e.ult = m.data; } });
     const lista = C.pessoas.filter(p => p.ativo || ent[p.nome]);
-    el.innerHTML = modoPainel() + '<div class="painel" style="margin-top:16px"><h3>Ficha de EPI</h3><div class="form-grade">' +
+    el.innerHTML = '<div class="painel"><h3>Ficha de EPI</h3><div class="form-grade">' +
       '<div class="campo largo"><label>Pessoa</label><select id="fiPessoa"><option value="">Selecione…</option>' + lista.map(p => '<option value="' + esc(p.nome) + '">' + esc(p.nome + (p.funcao ? ' · ' + p.funcao : '') + (ent[p.nome] ? ' · ' + ent[p.nome].n + ' entrega(s)' : ' · sem entregas')) + '</option>').join('') + '</select></div>' +
       '<div class="campo"><label>&nbsp;</label><button class="btn prim" type="button" id="fiAbrir">Abrir ficha</button></div></div>' +
       '<p class="nota">A ficha mostra todas as entregas e devoluções de EPI da pessoa, com CA e assinatura, pronta para imprimir ou salvar em PDF.</p></div>' +
       '<div class="tab-wrap" style="margin-top:16px"><table><thead><tr><th class="sem-ordem">Pessoa</th><th class="sem-ordem">Função</th><th class="sem-ordem num">Entregas</th><th class="sem-ordem">Última entrega</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       lista.filter(p => ent[p.nome]).map(p => '<tr><td><strong>' + esc(p.nome) + '</strong></td><td>' + esc(p.funcao || '') + '</td><td class="num">' + ent[p.nome].n + '</td><td>' + fmtD(ent[p.nome].ult) + '</td><td><button class="btn peq" type="button" data-ficha="' + esc(p.nome) + '">Ficha de EPI</button></td></tr>').join('') +
       '</tbody></table></div>';
-    ligarModo(el);
     $('#fiAbrir').onclick = () => { const p = $('#fiPessoa').value; if (!p) { toast('Escolha a pessoa.', 'erro'); return; } abrirFichaEPI(p); };
     $$('[data-ficha]', el).forEach(b => b.onclick = () => abrirFichaEPI(b.dataset.ficha));
   }
@@ -990,9 +1640,13 @@
     });
     if (exigeAprovacao()) { const pend = pode('aprovar') ? C.solicitacoes.filter(x => x.status === 'Pendente') : [];
       if (pend.length) L.push({ cls: 'amarelo', ic: 'aprov', tit: pend.length + (pend.length > 1 ? ' solicitações para aprovar' : ' solicitação para aprovar'), det: pend.slice(0, 2).map(x => x.num + ' · ' + x.solicitante).join(' — '), ir: 'requisicao', acao: 'Aprovar' });
-      const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada') : [];
+      const comTar = new Set(C.tarefas.map(t => t.rq));
+      const apr = pode('saida') ? C.solicitacoes.filter(x => x.status === 'Aprovada' && !comTar.has(x.num)) : [];
       if (apr.length) L.push({ cls: 'azul', ic: 'pacote', tit: apr.length + (apr.length > 1 ? ' solicitações aprovadas para atender' : ' solicitação aprovada para atender'), det: apr.slice(0, 2).map(x => x.num + ' · ' + (x.pessoa || x.solicitante)).join(' — '), ir: 'requisicao', acao: 'Atender' });
     }
+    const tAb = pode('tarefas') ? C.tarefas.filter(t => t.status === 'Aberta' || (t.status === 'Em execução' && t.resp === C.eu.nome)) : [];
+    if (tAb.length) { const rqs = [...new Set(tAb.map(t => t.rq))];
+      L.push({ cls: 'azul', ic: 'pacote', tit: tAb.length + (tAb.length > 1 ? ' tarefas de estoque para executar' : ' tarefa de estoque para executar'), det: rqs.slice(0, 3).join(' — ') + (rqs.length > 3 ? '…' : ''), ir: 'wmsTarefas', acao: 'Executar' }); }
     const inv = (st, ok) => ok ? C.invAbertos.filter(i => st.includes(i.status)) : [];
     const cont = inv(['Em contagem', 'Recontagem'], pode('contar'));
     if (cont.length) L.push({ cls: 'azul', ic: 'inv', tit: cont.length + (cont.length > 1 ? ' inventários para contar' : ' inventário para contar'), det: cont.map(i => i.id + ' · ' + (i.status === 'Recontagem' ? '2ª contagem' : '1ª contagem')).join(' — '), ir: 'inventario', acao: 'Contar' });
@@ -1035,11 +1689,11 @@
     let lista = C.locais.filter(l => !opc.soAtivos || l.ativo || l.cod === valor);
     if (opc.saldoDe) {
       const it = opc.saldoDe;
-      lista = Object.keys(it.locs).filter(k => it.locs[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
+      lista = Object.keys(locsD(it)).filter(k => locsD(it)[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
     }
     const vazio = opc.todos != null ? '<option value="">' + esc(opc.todos) + '</option>' : '<option value="">Selecione…</option>';
     return '<select id="' + id + '">' + vazio + lista.map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === valor ? ' selected' : '') + '>' +
-      esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — saldo ' + qtd(opc.saldoDe.locs[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
+      esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — ' + ((opc.saldoDe.resLocs || {})[l.cod] ? 'disp. ' : 'saldo ') + qtd(locsD(opc.saldoDe)[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
   }
 
   function colsEstoque() {
@@ -1050,6 +1704,9 @@
       { t: 'Locais com saldo', k: r => r.locsTxt, h: r => '<span class="locs">' + (r.locsTxt ? r.locsTxt.split(' · ').map(x => UI.est.local && x.startsWith(UI.est.local + ':') ? '<strong style="color:var(--blue-2728)">' + esc(x) + '</strong>' : esc(x)).join('<br>') : '—') + '</span>', csv: r => r.locsTxt },
       { t: 'Saldo total', num: 1, k: r => r.saldo,
         h: r => '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un), csv: r => r.saldo },
+      ...(algumaTarefaLig() || C.tarefas.some(x => x.aberta) ? [
+        { t: 'Reservado', num: 1, k: r => r.res || 0, h: r => r.res > 0 ? '<span class="q-menos" data-dica="Reservado por tarefas de estoque abertas">' + qtd(r.res) + '</span>' : '<span class="nota">0</span>', csv: r => r.res || 0 },
+        { t: 'Disponível', num: 1, k: r => r.disp, h: r => qtd(r.disp), csv: r => r.disp }] : []),
       { t: 'Unidade', k: r => r.un, h: r => esc(r.un) },
       { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
       { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
@@ -1102,21 +1759,121 @@
     let s = it.base || 0;
     const linhas = movs.map(m => { if (m.ativo) s = Math.round((s + m.sinal * m.q) * 1000) / 1000; return Object.assign({ saldoApos: m.ativo ? s : null }, m); }).reverse();
     const abertura = C.dataBase ? '<p class="nota">Saldo de abertura em ' + fmtD(C.dataBase) + ': ' + qtd(it.base || 0) + ' ' + esc(it.un) + ' (as movimentações até essa data estão ' + (CFG.nuvem ? 'arquivadas' : 'na aba MovArquivo da planilha') + ').</p>' : '';
-    const lotes = abertura + (it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
+    const lotes = abertura + (loteLig() ? htmlLotesMat(it) : it.lotes.length ? '<p class="nota">Lotes em estoque (lote · validade · local): ' + it.lotes.map(l => esc((l.lote || 's/ lote') + ' · vence ' + fmtD(l.validade) + ' · ' + l.local + ' · ' + qtd(l.q) + ' ' + it.un)).join(' | ') + '</p>' : '');
     abrirModal(it.cod + ' · ' + it.desc,
       '<div class="linha-acoes" style="margin:0 0 8px"><span></span><button class="btn" type="button" id="kEtq">Imprimir etiqueta</button></div>' +
       '<div class="kpis" style="margin-top:0">' +
       kpi('Saldo total', qtd(it.saldo) + ' ' + it.un, Object.keys(it.locs).length ? Object.keys(it.locs).length + (Object.keys(it.locs).length > 1 ? ' locais' : ' local') + ' com saldo' : 'sem saldo em nenhum local', it.sit === 'Zerado' ? 'alerta' : '') +
+      (it.res > 0 ? kpi('Reservado em tarefas', qtd(it.res) + ' ' + it.un, 'disponível ' + qtd(it.disp) + ' ' + it.un + ' (WMS → Tarefas)', '') : '') +
       kpi('Último custo', brl(it.cm), (it.uc > 0 ? (fmtD(it.ucData) || '') + (it.ucOrigem ? ' · ' + it.ucOrigem : '') : it.baseCusto) + ' · valor ' + brl(it.valor) + ' · médio ' + brl(it.cmMedio), '') +
       kpi('Consumo médio', it.consDia ? qtd(Math.round(it.consDia * 100) / 100) + ' /dia' : '—', 'últimos ' + C.janela + ' dias', '') +
       kpi('Mín. · Máx. · Ponto', qtd(it.min) + ' · ' + qtd(it.max) + ' · ' + qtd(it.ponto), 'prazo de reposição ' + it.prazo + ' dias', '') +
       '</div>' +
-      '<p><strong style="color:var(--blue-2728)">Locais com saldo:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
+      '<p><strong style="color:var(--blue-2728)">Locais com saldo:</strong> ' + (Object.keys(it.locs).length ? Object.keys(it.locs).sort().map(k => '<span class="selo maximo" style="margin-right:4px">' + esc(rotLocal(k)) + ': ' + qtd(it.locs[k]) + ' ' + esc(it.un) + (it.resLocs && it.resLocs[k] ? ' · reservado ' + qtd(it.resLocs[k]) : '') + '</span>').join('') : '<span class="nota">sem saldo</span>') + '</p>' +
       lotes +
       '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Data</th><th class="sem-ordem">Tipo</th><th class="sem-ordem">Local</th><th class="sem-ordem num">Qtd.</th><th class="sem-ordem num">Saldo após</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Responsável</th><th class="sem-ordem">Entregue a / devolvido por</th><th class="sem-ordem">Destino / documento</th></tr></thead><tbody>' +
       (linhas.map(m => '<tr class="' + (m.ativo ? '' : 'estornado') + '"><td>' + fmtD(m.data) + '</td><td class="st">' + '<span class="selo ' + tipoClasse(m.tipo) + '">' + esc(m.tipo) + '</span>' + (m.ativo ? '' : ' <span class="selo inativo">Estornado</span>') + '</td><td>' + esc(m.tipo === 'Transferência' ? m.loc + ' → ' + m.locDest : m.loc) + '</td><td class="num">' + (m.sinal > 0 ? '+' : m.sinal < 0 ? '−' : '⇄ ') + qtd(m.q) + '</td><td class="num">' + (m.saldoApos == null ? '—' : qtd(m.saldoApos)) + '</td><td class="num">' + brl(m.vt) + '</td><td>' + esc(m.resp) + '</td><td>' + esc(m.pessoa) + '</td><td>' + esc([m.dest, m.nf && 'NF ' + m.nf, m.req && 'Req. ' + m.req, m.just].filter(Boolean).join(' · ')) + '</td></tr>').join('') || '<tr><td colspan="9" class="vazio">Sem movimentações.</td></tr>') +
       '</tbody></table></div>');
     $('#kEtq').onclick = () => abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod);
+    $$('[data-idlote]').forEach(b => b.onclick = () => identificarLote(it, it.lotesTodos[+b.dataset.idlote]));
+  }
+  /** saldo por lote no detalhe do material: endereço, lote, validade, entrada e saldo */
+  function htmlLotesMat(it) {
+    const ls = (it.lotesTodos || []).filter(l => l.q > 1e-9);
+    if (!ls.length) return '';
+    const pd = pode('transferir') && it.val;
+    return '<h3 style="margin:12px 0 6px">Saldo por lote</h3><div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th><th class="sem-ordem num">Saldo</th>' + (pd ? '<th class="sem-ordem"></th>' : '') + '</tr></thead><tbody>' +
+      ls.map(l => '<tr><td>' + esc(l.loc) + '</td><td>' + esc(l.lote || '—') + '</td><td>' + (l.val ? fmtD(l.val) + (l.val < C.hoje ? ' <span class="selo vencido">vencido</span>' : '') : (it.val ? '<span class="nota">sem validade</span>' : '—')) + '</td><td>' + fmtD(l.ent) + '</td>' +
+        '<td class="num">' + qtd(l.q) + ' ' + esc(it.un) + '</td>' + (pd ? '<td><button class="btn peq" type="button" data-idlote="' + it.lotesTodos.indexOf(l) + '">Informar lote/validade</button></td>' : '') + '</tr>').join('') +
+      '</tbody></table></div>';
+  }
+  /** T02: separa parte do saldo de um lote com o lote e a validade certos (mesmo endereço, sem ajuste em R$) */
+  function identificarLote(it, l) {
+    abrirModal('Informar lote / validade · ' + it.cod,
+      '<p class="nota">' + esc(l.loc) + ' · atual: ' + esc(textoLote(l, C.hoje)) + '. Fica no mesmo endereço, com a mesma data de entrada; não gera ajuste de inventário.</p>' +
+      '<div class="form-grade"><div class="campo"><label>Quantidade</label><input type="number" id="tlQ" min="0" step="any" value="' + l.q + '"></div>' +
+      '<div class="campo"><label>Lote</label><input type="text" id="tlLote" value="' + esc(l.lote) + '" style="text-transform:uppercase"></div>' +
+      '<div class="campo"><label>Validade <span class="obr">*</span></label><input type="date" id="tlVal" value="' + esc(l.val) + '"></div></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="tlCanc">Cancelar</button><button class="btn prim" type="button" id="tlOk">Registrar T02</button></div>', 'peq', true);
+    $('#tlCanc').onclick = fecharModal;
+    $('#tlOk').onclick = async e => {
+      const q = num($('#tlQ').value), lote = $('#tlLote').value.trim().toUpperCase(), val = $('#tlVal').value;
+      if (!(q > 0) || q > l.q + 1e-9) { toast('Quantidade entre 0 e ' + qtd(l.q) + '.', 'erro'); return; }
+      if (!val) { toast('Informe a validade.', 'erro'); return; }
+      if (lote === l.lote && val === l.val) { toast('Lote e validade iguais aos atuais.', 'erro'); return; }
+      const ok = await gravar('movimentar', { mov: 'T02', data: hojeStr(), justificativa: 'Identificação de lote', itens: [{ codigo: it.cod, quantidade: q, local: l.loc, lote: l.lote, validade: l.val, entradaLote: l.ent, loteNovo: lote, validadeNovo: val }] }, e.target, 'Lote informado (T02).');
+      if (ok) { fecharModal(); }
+    };
+  }
+
+  // ------------------------------------------------------------------ POSIÇÕES HISTÓRICAS
+  /**
+   * WMS → Posições históricas: por onde o material passou (ou o que passou por um endereço), pelas movimentações ativas,
+   * inclusive endereços já excluídos ou inativos. Entrada/saída por endereço: transferência conta como saída da origem e entrada no destino.
+   */
+  function posicoesHistoricas() {
+    const P = {};
+    const add = (cod, loc, q, m) => {
+      if (!loc || loc === '(sem local)') return;
+      const k = cod + '|' + loc, x = P[k] = P[k] || { cod, loc, ent: 0, sai: 0, n: 0, prim: '', ult: '' };
+      if (q > 0) x.ent += q; else x.sai -= q;
+      x.n++; if (!x.prim || m.data < x.prim) x.prim = m.data; if (m.data > x.ult) x.ult = m.data;
+    };
+    C.movs.forEach(m => {
+      if (!m.ativo) return;
+      if (m.tipo === 'Transferência') { if (m.locDest && m.locDest !== m.loc) { add(m.cod, m.loc, -m.q, m); add(m.cod, m.locDest, m.q, m); } return; }
+      if (m.sinal) add(m.cod, m.loc, m.sinal * m.q, m);
+    });
+    return Object.keys(P).map(k => P[k]);
+  }
+  function renderHistPos() {
+    const el = $('#aba-wmsHistorico');
+    const V = UI.hp = UI.hp || { modo: 'mat', mat: '', loc: '' };
+    const todas = posicoesHistoricas();
+    const sitLoc = c => { const l = C.mapaLoc[c]; return !l ? 'Excluído' : l.ativo ? 'Ativo' : 'Inativo'; };
+    const seloLoc = c => { const s = sitLoc(c); return s === 'Ativo' ? 'Ativo' : '<span class="selo ' + (s === 'Excluído' ? 'zerado' : 'baixo') + '">' + s + '</span>'; };
+    const saldoDe = r => { const m = C.mapa[r.cod]; return m ? (m.locs[r.loc] || 0) : 0; };
+    const codsLoc = Array.from(new Set(todas.map(r => r.loc).concat(C.locais.map(l => l.cod)))).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+    const mSel = C.mapa[V.mat] || null;
+    const linhas = V.modo === 'mat' ? (mSel ? todas.filter(r => r.cod === mSel.cod) : []) : (V.loc ? todas.filter(r => r.loc === V.loc) : []);
+    linhas.forEach(r => { r.saldo = saldoDe(r); r.sit = sitLoc(r.loc); const m = C.mapa[r.cod]; r.desc = m ? m.desc : ''; r.un = m ? m.un : ''; r.dep = (C.mapaLoc[r.loc] || {}).area || r.loc.split('-')[0]; });
+    const porMat = V.modo === 'mat';
+    const t = tabela('tHistPos', (porMat ? [
+      { t: 'Endereço', k: r => r.loc, h: r => '<strong>' + esc(r.loc) + '</strong>', csv: r => r.loc },
+      { t: 'Tipo de depósito', k: r => r.dep, h: r => esc(r.dep), csv: r => r.dep },
+      { t: 'Endereço hoje', k: r => r.sit, h: r => seloLoc(r.loc), csv: r => r.sit }
+    ] : [
+      { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>', csv: r => r.cod },
+      { t: 'Material', k: r => r.desc, h: r => esc(r.desc), csv: r => r.desc }
+    ]).concat([
+      { t: 'Primeira mov.', k: r => r.prim, h: r => fmtD(r.prim), csv: r => r.prim },
+      { t: 'Última mov.', k: r => r.ult, h: r => fmtD(r.ult), csv: r => r.ult },
+      { t: 'Movimentações', num: 1, k: r => r.n, h: r => qtd(r.n), csv: r => r.n },
+      { t: 'Entrou', num: 1, k: r => r.ent, h: r => qtd(Math.round(r.ent * 1000) / 1000) + ' ' + esc(r.un), csv: r => r.ent },
+      { t: 'Saiu', num: 1, k: r => r.sai, h: r => qtd(Math.round(r.sai * 1000) / 1000) + ' ' + esc(r.un), csv: r => r.sai },
+      { t: 'Saldo hoje', num: 1, k: r => r.saldo, h: r => r.saldo > 1e-9 ? '<strong>' + qtd(r.saldo) + '</strong> ' + esc(r.un) : '<span class="nota">0</span>', csv: r => r.saldo }
+    ]), linhas, { ordem: { c: porMat ? 4 : 3, d: -1 }, clique: r => abrirKardex(C.mapa[r.cod]) });
+    const nAtual = linhas.filter(r => r.saldo > 1e-9).length, nFora = new Set(linhas.filter(r => r.sit !== 'Ativo').map(r => r.loc)).size;
+    el.innerHTML = '<h2 class="secao">WMS · Posições históricas</h2>' +
+      '<div class="filtros"><div class="campo"><label for="hpModo">Ver</label><select id="hpModo"><option value="mat"' + (porMat ? ' selected' : '') + '>Por material</option><option value="loc"' + (porMat ? '' : ' selected') + '>Por endereço</option></select></div>' +
+      (porMat ? '<div class="campo largo" style="min-width:min(420px,100%)"><label for="hpMat">Material</label><input type="text" id="hpMat" list="dlMatHp" placeholder="Digite código ou descrição" value="' + esc(mSel ? mSel.cod + ' — ' + mSel.desc : '') + '">' +
+          '<datalist id="dlMatHp">' + C.mats.map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '">' + esc(m.fam + (m.ativo ? '' : ' · inativo')) + '</option>').join('') + '</datalist></div>'
+        : '<div class="campo largo" style="min-width:min(320px,100%)"><label for="hpLoc">Endereço <span class="nota">(inclui os excluídos)</span></label><input type="text" id="hpLoc" list="dlLocHp" style="text-transform:uppercase" placeholder="Ex.: AL1-A-01" value="' + esc(V.loc) + '">' +
+          '<datalist id="dlLocHp">' + codsLoc.map(c => '<option value="' + esc(c) + '">' + esc(sitLoc(c)) + '</option>').join('') + '</datalist></div>') +
+      (linhas.length ? '<div class="campo"><label>&nbsp;</label><button class="btn" type="button" id="hpCsv">Baixar CSV</button></div>' : '') + '</div>' +
+      (porMat && !mSel || !porMat && !V.loc ? '<p class="nota">' + (porMat ? 'Escolha um material para ver todos os endereços por onde ele passou, inclusive os já excluídos.' : 'Escolha um endereço para ver todos os materiais que passaram por ele.') + '</p>' :
+        '<div class="kpis">' + kpi(porMat ? 'Endereços por onde passou' : 'Materiais que passaram', qtd(linhas.length), porMat ? 'pelas movimentações ativas' : sitLoc(V.loc) === 'Ativo' ? 'endereço ativo' : 'endereço ' + sitLoc(V.loc).toLowerCase(), '') +
+        kpi(porMat ? 'Com saldo hoje' : 'Com saldo hoje aqui', qtd(nAtual), porMat && mSel ? qtd(mSel.saldo) + ' ' + mSel.un + ' no total' : '', '') +
+        (porMat ? kpi('Endereços excluídos ou inativos', qtd(nFora), 'ficam só no histórico', nFora ? 'alerta' : '') : '') + '</div>' +
+        '<div id="tHp">' + t.html + '</div><p class="nota">Clique numa linha para abrir o kardex do material. Transferência conta como saída da origem e entrada no destino; movimentações estornadas e arquivadas não entram.</p>');
+    $('#hpModo').onchange = e => { V.modo = e.target.value; renderHistPos(); };
+    const achaMat = v => { v = String(v || '').trim(); const cod = v.split(' — ')[0].trim().toUpperCase(); return C.mapa[cod] ? cod : (C.mats.find(m => norm(m.desc) === norm(v)) || {}).cod || ''; };
+    if ($('#hpMat')) $('#hpMat').onchange = e => { const c = achaMat(e.target.value); if (c || !e.target.value) { V.mat = c; renderHistPos(); } else toast('Material não encontrado.', 'erro'); };
+    if ($('#hpLoc')) $('#hpLoc').onchange = e => { V.loc = e.target.value.trim().toUpperCase(); renderHistPos(); };
+    if ($('#hpCsv')) $('#hpCsv').onclick = () => csv('posicoes_historicas_' + (porMat ? V.mat : V.loc), colsCsvHp(porMat), t.todas);
+    if ($('#tHp')) ligarTabela($('#tHp'), t);
+    function colsCsvHp(pm) { return (pm ? [{ t: 'Endereço', k: r => r.loc }, { t: 'Tipo de depósito', k: r => r.dep }, { t: 'Endereço hoje', k: r => r.sit }] : [{ t: 'Código', k: r => r.cod }, { t: 'Material', k: r => r.desc }])
+      .concat([{ t: 'Primeira mov.', k: r => r.prim }, { t: 'Última mov.', k: r => r.ult }, { t: 'Movimentações', k: r => r.n }, { t: 'Entrou', k: r => Math.round(r.ent * 1000) / 1000 }, { t: 'Saiu', k: r => Math.round(r.sai * 1000) / 1000 }, { t: 'Saldo hoje', k: r => r.saldo }, { t: 'Unidade', k: r => r.un }]); }
   }
 
   // ------------------------------------------------------------------ MOVIMENTAÇÕES
@@ -1149,7 +1906,7 @@
       { t: 'NF / pedido', k: r => [r.nf, r.req].join(), h: r => esc([r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' · ')), csv: r => [r.nf && 'NF ' + r.nf, r.forn, r.req && 'Req. ' + r.req].filter(Boolean).join(' / ') },
       { t: 'CA', k: r => r.ca, h: r => esc(r.ca) },
       { t: 'Aceite', k: r => r.aceite, h: r => /^A\d+$/.test(r.aceite) ? '<button class="btn peq" type="button" data-assin="' + esc(r.aceite) + '">assinado ✓</button>' : esc(r.aceite), csv: r => r.aceite },
-      { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
+      { t: 'Lote / validade', k: r => r.validade, h: r => esc([r.lote, r.validade && fmtD(r.validade), r.entL && r.sinal <= 0 && 'entrou ' + fmtD(r.entL)].filter(Boolean).join(' · ')), csv: r => [r.lote, fmtD(r.validade)].filter(Boolean).join(' / ') },
       { t: 'Justificativa / obs.', k: r => r.just, h: r => esc([r.just, r.obs].filter(Boolean).join(' · ')), csv: r => [r.just, r.obs].filter(Boolean).join(' / ') },
       { t: 'Devolução prevista', k: r => r.prevista, h: r => fmtD(r.prevista), csv: r => fmtD(r.prevista) },
       { t: '', h: r => r.ativo ? (pode('estornar') && r.mov !== 'X01' ? '<button class="btn peq perigo" data-estorno="' + esc(r.id) + '" type="button">Estornar</button>' : '') : '<span class="selo inativo">Estornado</span>', cls: 'st' }
@@ -1294,7 +2051,7 @@
     const ent = t === 'Entrada', transf = t === 'Transferência';
     el.innerHTML = '<h2 class="secao">' + esc(TELAS[tela].titulo) + '</h2>' +
       (semPessoas ? '<p class="msg erro" style="box-shadow:none">Cadastre as pessoas que recebem material (aba Cadastros → Pessoas) antes de lançar saídas.</p>' : '') +
-      (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em Cadastros → Locais.</p>' : '') +
+      (!C.locais.some(l => l.ativo) ? '<p class="msg erro" style="box-shadow:none">Nenhum local cadastrado. Cadastre em WMS → Endereços.</p>' : '') +
       (codsOk.length > 1 ? '<div class="tipos">' + codsOk.map(x => '<button type="button" data-mov="' + x + '" class="' + (x === c ? 'ativa' : '') + '"><strong>' + x + '</strong> · ' + esc(MOVS[x][0]) + '</button>').join('') + '</div>' :
         '<p><span class="selo t-transf">' + esc(rotMov(c)) + '</span></p>') +
       '<p class="nota">' + esc(ajuda) + '</p>' +
@@ -1319,23 +2076,25 @@
       '<div class="campo mat"><label>Material</label><input type="text" id="iMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
       (semLocal ? '<input type="hidden" id="iLoc" value="-"><span id="iLocBox"></span>' :
       '<div class="campo"><label>' + (transf ? 'Local de origem' : (SIN_T[t] > 0 ? 'Local (onde vai ficar)' : 'Local (de onde sai)')) + '</label><span id="iLocBox"><select id="iLoc"><option value="">Escolha o material</option></select></span></div>') +
+      (loteLig() && (SIN_T[t] < 0 || transf) ? '<div class="campo oculto" id="iLoteWrap"><label>Lote</label><span id="iLoteBox"></span></div>' : '') +
+      (loteLig() && t === 'Devolução' ? '<div class="campo oculto" id="iDevLoteWrap"><label>Lote devolvido</label><input type="text" id="iLoteD" style="text-transform:uppercase"></div>' +
+        '<div class="campo oculto" id="iDevValWrap"><label>Validade</label><input type="date" id="iValD"></div>' : '') +
       (t === 'Entrada' || t === 'Saída' ? '<div class="campo oculto" id="iCaWrap"><label>CA (EPI)</label><span id="iCaBox"></span></div>' : '') +
       (c === 'E01' || c === 'E02' ? '<div class="campo oculto" id="iFdsWrap"><label>FDS · fornecedor / fabricante</label><span id="iFdsBox"></span></div>' : '') +
       (transf ? '<div class="campo"><label>Local de destino</label>' + selLocal('iDest', '', { soAtivos: true }) + '</div>' : '') +
       '<div class="campo"><label>Quantidade</label><div style="display:flex;gap:6px"><input type="number" id="iQ" min="0" step="any" style="flex:1;min-width:80px">' +
       (SIN_T[t] < 0 || transf ? '<button class="btn peq" type="button" id="iTudo" title="Usar todo o saldo do item neste local">Tudo</button>' : '') + '</div></div>' +
-      (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" step="0.01"></div>' +
+      (ent ? '<div class="campo"><label>Valor unitário (R$)</label><input type="number" id="iVu" min="0" min="0" step="0.01"></div>' +
         '<div class="campo"><label>Lote</label><input type="text" id="iLote"></div>' +
         '<div class="campo"><label>Validade</label><input type="date" id="iVal"></div>' : '') +
-      (transf ? '<label class="check" style="min-height:auto"><input type="checkbox" id="iPadrao"> Tornar o destino o local padrão</label>' : '') +
       '<button class="btn" type="button" id="iAdd">Adicionar</button>' +
       '<button class="btn" type="button" id="iLimpa" title="Apaga o que foi digitado nesta linha (os itens já adicionados ficam)">Limpar linha</button>' +
       '</div><div class="info-saldo" id="iInfo"></div>' +
       (transf ? '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Esvaziar um local (transferir tudo o que há nele)</summary>' +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo"><label>Local de origem</label>' + selLocal('eOrig', '', {}) + '</div>' +
         '<div class="campo"><label>Local de destino</label>' + selLocal('eDest', '', { soAtivos: true }) + '</div>' +
-        '<label class="check" style="min-height:auto"><input type="checkbox" id="ePadrao" checked> Tornar o destino o local padrão dos itens</label>' +
-        '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' : '') +
+        '<button class="btn" type="button" id="eAdd">Adicionar todos os itens</button></div></details>' +
+        '<p style="margin-top:10px"><button class="btn" type="button" id="eEnd">Endereçar pendentes (SEM_ESTRATEGIA e TRANSITORIO)</button></p>' : '') +
       '<div id="tItens" style="margin-top:12px"></div>' +
       '</div>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lLimpar">Limpar</button><button class="btn prim" type="button" id="lGravar">Registrar ' + esc(c + ' · ' + MOVS[c][0].toLowerCase()) + '</button></div>';
@@ -1350,7 +2109,7 @@
       if (m.caPadrao) {
         const c = C.mapaCA[m.caPadrao] || { fab: '' };
         $('#iCaBox').innerHTML = '<select id="iCa"><option value="' + esc(m.caPadrao) + '" selected>' + esc(m.caPadrao + ' · ' + c.fab + (c.validade && c.validade < C.hoje ? ' (VENCIDO)' : '')) + '</option></select>' +
-          '<span class="nota">CA do material. Outro CA ou fabricante = outro material (Cadastros → Materiais).</span>';
+          '<span class="nota">CA do material. Outro CA ou fabricante = outro material (WMS → Materiais).</span>';
         return;
       }
       const usados = new Set(C.mats.filter(x => x.caPadrao).map(x => x.caPadrao));
@@ -1376,21 +2135,78 @@
       if (semLocal) { info(); return; }
       if (!m) { $('#iLocBox').innerHTML = '<select id="iLoc"><option value="">Escolha o material</option></select>'; $('#iInfo').textContent = ''; return; }
       if (c === 'E04') $('#iLocBox').innerHTML = '<select id="iLoc"><option value="HIGIENIZACAO">HIGIENIZACAO</option></select>';
+      else if (SIN_T[t] > 0 && estrLigada() && ['E01', 'E02', 'E03', 'E05'].includes(c)) {
+        const sg = planoEstrategia(m, num($('#iQ').value) || 1, { pend: pendenteLanc(L) });
+        UI.lancSug = { cod: m.cod, local: sg[0].local };
+        $('#iLocBox').innerHTML = selLocal('iLoc', sg[0].local, { soAtivos: true }) + '<span class="nota" id="iSug">' + esc(notaSug(sg)) + '</span>';
+      }
       else if (SIN_T[t] > 0) { const sg = sugerirEndereco(m); $('#iLocBox').innerHTML = selLocal('iLoc', sg.cod, { soAtivos: true }) + (sg.cod ? '<span class="nota">Sugestão: ' + esc(sg.cod) + ' (' + esc(sg.motivo) + ')</span>' : ''); }
       else {
-        const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9);
-        const pref = m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
-        $('#iLocBox').innerHTML = com.length ? selLocal('iLoc', pref, { saldoDe: m }) : '<select id="iLoc"><option value="">Sem saldo em nenhum local</option></select>';
+        const com = Object.keys(locsD(m)).filter(k => locsD(m)[k] > 1e-9);
+        let pref = locsD(m)[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
+        const pl = MOV_SUG_SAIDA.includes(c) ? planoSaida(m, num($('#iQ').value) || 1) : null;
+        if (pl && pl.ctl && pl.partes.length) pref = pl.partes[0].loc;
+        UI.saiSug = pl && pl.ctl ? { cod: m.cod, loc: pref } : null;
+        $('#iLocBox').innerHTML = com.length ? selLocal('iLoc', pref, { saldoDe: m }) + (UI.saiSug ? '<span class="nota" id="iSugS">' + esc(textoPlanoSaida(m, pl)) + '</span>' : '') : '<select id="iLoc"><option value="">Sem saldo em nenhum local</option></select>';
       }
       $('#iLoc').onchange = info;
+      if (transf && estrLigada()) sugerirDestino();
       info();
     };
+    /** transferência: destino sugerido pela estratégia (sem a origem) */
+    const sugerirDestino = () => {
+      const m = matDoTexto(iMat.value), o = $('#iLoc') ? $('#iLoc').value : '';
+      if (!m || !o || !$('#iDest')) return;
+      const sg = planoEstrategia(m, num($('#iQ').value) || 1, { excluir: o, pend: pendenteLanc(L) });
+      UI.lancSug = { cod: m.cod, local: sg[0].local, origem: o };
+      $('#iDest').value = sg[0].local; $('#iDest').dispatchEvent(new Event('change', { bubbles: true }));
+      $('#iInfo').dataset.sug = notaSug(sg);
+    };
+    /** quantidade digitada muda a sugestão de saída (FIFO/FEFO/LIFO) */
+    if ($('#iQ')) $('#iQ').addEventListener('input', () => {
+      const m = matDoTexto(iMat.value); if (!m || !UI.saiSug || UI.saiSug.cod !== m.cod || !$('#iSugS')) return;
+      const pl = planoSaida(m, num($('#iQ').value) || 1);
+      if ($('#iLoc').value === UI.saiSug.loc && pl.partes.length && pl.partes[0].loc !== UI.saiSug.loc) { UI.saiSug.loc = pl.partes[0].loc; $('#iLoc').value = UI.saiSug.loc; info(); }
+      $('#iSugS').textContent = textoPlanoSaida(m, pl);
+    });
+    /** quantidade digitada muda a divisão sugerida */
+    if ($('#iQ')) $('#iQ').addEventListener('input', () => {
+      const m = matDoTexto(iMat.value); if (!m || !estrLigada() || !UI.lancSug || UI.lancSug.cod !== m.cod) return;
+      if (transf) { sugerirDestino(); info(); return; }
+      if (!['E01', 'E02', 'E03', 'E05'].includes(c)) return;
+      const manual = $('#iLoc').value !== UI.lancSug.local;
+      const sg = planoEstrategia(m, num($('#iQ').value) || 1, { pend: pendenteLanc(L) });
+      if (!manual) { UI.lancSug.local = sg[0].local; $('#iLoc').value = sg[0].local; }
+      if ($('#iSug')) $('#iSug').textContent = notaSug(sg);
+    });
     const info = () => {
       const m = matDoTexto(iMat.value); if (!m) return;
       const loc = semLocal ? '' : $('#iLoc').value;
-      $('#iInfo').textContent = (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
+      if (loc && transf && estrLigada() && (!UI.lancSug || UI.lancSug.origem !== loc)) { sugerirDestino(); }
+      $('#iInfo').textContent = (transf && $('#iInfo').dataset.sug ? 'Destino pela estratégia: ' + $('#iInfo').dataset.sug + ' · ' : '') + (m.epi ? 'EPI · CA padrão ' + (m.caPadrao || '—') + ' · ' : m.acess ? 'Acessório de EPI · ' : '') + 'Saldo total: ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') +
         (loc ? ' · disponível em ' + loc + ' considerando a lista: ' + qtd(dispLocal(m.cod, loc)) + ' ' + m.un : '') +
-        (t === 'Entrada' && m.local ? ' · local padrão para entrada ' + m.local : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+        (t === 'Entrada' && m.local ? ' · endereço fixo ' + m.fixos.join(', ') : '') + ' · último custo ' + brl(m.cm) + (m.val ? ' · controla validade' : '');
+      atualizaLote(m, loc);
+    };
+    /** saldo por lote: na saída e na transferência, escolhe o lote quando o endereço tem mais de um */
+    const atualizaLote = (m, loc) => {
+      if ($('#iDevLoteWrap')) {
+        const d = m.val ? ultimaEntregaLote(m.cod, $('#lPessoa') ? $('#lPessoa').value : '') : null;
+        $('#iDevLoteWrap').classList.toggle('oculto', !m.val); $('#iDevValWrap').classList.toggle('oculto', !m.val);
+        UI.devLote = d ? Object.assign({ cod: m.cod }, d) : null;
+        $('#iLoteD').value = d ? d.lote : ''; $('#iValD').value = d ? d.val : '';
+      }
+      if (!$('#iLoteWrap')) return;
+      const ls = loc ? dispLotes(m.cod, loc) : [];
+      $('#iLoteWrap').classList.toggle('oculto', ls.length < 2);
+      if (ls.length < 2) { $('#iLoteBox').innerHTML = ''; return; }
+      const hoje = UI.lanc.data || C.hoje, pular = UI.lanc.tipo === 'Saída' && modoVenc() !== 'Liberar';
+      const ctl = UI.lanc.tipo === 'Saída' ? ctlSaida(m) : '';
+      if (ctl) ls.sort(ordemSaida(ctl));
+      const pad = ls.find(l => !(pular && l.val && l.val < hoje)) || ls[0];
+      if (UI.saiSug && UI.saiSug.cod === m.cod) UI.saiSug.lote = loc === UI.saiSug.loc ? chaveLote(pad) : '';
+      $('#iLoteBox').innerHTML = '<select id="iLote">' + ls.map(l => '<option value="' + esc(chaveLote(l)) + '"' + (l === pad ? ' selected' : '') + '>' + esc(textoLote(l, hoje)) + '</option>').join('') + '</select>' +
+        '<span class="nota">Se faltar, completa com o próximo lote (' + (ctl ? ctl + ': ' + NOME_CTL[ctl] : 'vence primeiro') + ')</span>';
     };
     iMat.oninput = atualizaLocal;
     if ($('#iTudo')) $('#iTudo').onclick = () => {
@@ -1410,18 +2226,19 @@
       let n = 0;
       C.mats.forEach(m => {
         const q = Math.round(dispLocal(m.cod, o) * 1000) / 1000;
-        if (q > 1e-9) { L.itens.push({ codigo: m.cod, quantidade: q, local: o, localDestino: d, atualizarPadrao: $('#ePadrao').checked && m.local === o }); n++; }
+        if (q > 1e-9) { L.itens.push({ codigo: m.cod, quantidade: q, local: o, localDestino: d }); n++; }
       });
       toast(n ? n + ' item(ns) de ' + o + ' adicionados. Confira e registre.' : 'O local ' + o + ' não tem saldo.', n ? 'ok' : 'erro');
       renderItensLanc();
     };
+    if ($('#eEnd')) $('#eEnd').onclick = enderecarPendentes;
     $('#lLimpar').onclick = () => { UI.lanc = UI.lancs[tela] = { mov: c, itens: [] }; renderLancar(tela, alvo); };
     $('#lGravar').onclick = e => gravarLanc(e.target, tela, alvo);
   }
   function baixarListaMateriais() {
     csv('lista_materiais', [
       { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Família', csv: r => r.fam },
-      { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Local padrão (entradas)', csv: r => r.local }
+      { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Endereço fixo (estratégia)', csv: r => (r.fixos || []).join(' ') }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
   /** quais materiais cada código aceita */
@@ -1437,7 +2254,7 @@
   /** Saldo do material no local, já descontando/somando o que está na lista do lançamento em andamento. */
   function dispLocal(cod, loc) {
     const m = C.mapa[cod];
-    let q = (m && m.locs[loc]) || 0;
+    let q = (m && locsD(m)[loc]) || 0;
     const sin = SIN_T[UI.lanc.tipo];
     UI.lanc.itens.forEach(i => {
       if (i.codigo !== cod) return;
@@ -1445,6 +2262,117 @@
       else if (i.local === loc) q += sin * i.quantidade;
     });
     return Math.round(q * 1000) / 1000;
+  }
+
+  // ---- saldo por lote no lançamento (WMS etapa 4)
+  const loteLig = () => C.cfg['Armazenagem: saldo por lote e validade'] === 'Sim';
+  // saldo disponível (sem o reservado pelas tarefas de estoque) para as saídas e transferências
+  const locsD = m => (m && m.locsDisp) || (m && m.locs) || {};
+  const lotesD = m => (m && m.lotesLocDisp) || (m && m.lotesLoc) || {};
+  const modoVenc = () => C.cfg['Armazenagem: saída de lote vencido'] || 'Bloquear';
+  const fmtCurto = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(2, 4) : '';
+  const textoLote = (l, hoje) => (l.lote || 's/ lote') + (l.val ? ' · val ' + fmtCurto(l.val) + (hoje && l.val < hoje ? ' VENCIDO' : '') : '') + (l.ent ? ' · entrou ' + fmtCurto(l.ent) : '') + ' · saldo ' + qtd(l.q);
+  // ---- sugestão de saída (WMS etapa 5), igual ao Code.gs: FIFO / FEFO / LIFO em todos os endereços; empate: menor saldo
+  const sugSaiLig = () => C.cfg['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)'] === 'Sim';
+  const ctlSaida = m => m && sugSaiLig() && ['FIFO', 'FEFO', 'LIFO'].includes(m.ctlSaida) ? m.ctlSaida : '';
+  const MOV_SUG_SAIDA = ['S01', 'S02', 'S03'];
+  const LOC_SISTEMA = ['SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO'];
+  const LOC_FORA_SAIDA = ['SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'HIGIENIZACAO', 'SUCATA', '(sem local)'];
+  const NOME_CTL = { FIFO: 'entrada mais antiga', FEFO: 'vence primeiro', LIFO: 'última entrada' };
+  function cmpSaida(ctl, a, b) {
+    const va = String(a.val || ''), vb = String(b.val || ''), ea = String(a.ent || ''), eb = String(b.ent || '');
+    if (ctl === 'FIFO') return ea.localeCompare(eb);
+    if (ctl === 'LIFO') return eb.localeCompare(ea);
+    if (!!va !== !!vb) return va ? -1 : 1;
+    return va.localeCompare(vb) || ea.localeCompare(eb);
+  }
+  const ordemSaida = ctl => (a, b) => cmpSaida(ctl, a, b) || (a.q - b.q) || String(a.loc || '').localeCompare(String(b.loc || '')) || String(a.lote || '').localeCompare(String(b.lote || ''));
+  /** inventário aberto que trava o material no endereço (mesma regra do bloqueioInv_) */
+  function invTrava(m, loc) {
+    return (C.invAbertos || []).some(i => {
+      const ls = String(i.locais || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+      if (ls.length && !ls.includes('TODOS') && !ls.includes(loc)) return false;
+      if ((i.materiais || []).length) return i.materiais.includes(m.cod);
+      return !i.fam || i.fam === 'Todas' || i.fam === m.fam;
+    });
+  }
+  /** lotes do endereço para a sugestão: com saldo por lote, os da lista; sem, os do histórico menos o que já está na lista */
+  function lotesSug(m, loc, cru) {
+    if (cru) return (lotesD(m)[loc] || []).filter(l => l.q > 1e-9).map(l => Object.assign({}, l));
+    if (loteLig()) return dispLotes(m.cod, loc);
+    const it = { lotesLoc: { [loc]: (lotesD(m)[loc] || []).map(l => Object.assign({}, l)) } };
+    UI.lanc.itens.forEach(i => { if (i.codigo === m.cod && i.local === loc) lotesTirar(it, loc, i.quantidade, null, {}); });
+    return it.lotesLoc[loc].filter(l => l.q > 1e-9);
+  }
+  /** plano de saída: [{ loc, lote, val, ent, q }] e o que falta; opc.cru = sem descontar a lista; opc.hoje = data da saída */
+  function planoSaida(m, q, opc) {
+    opc = opc || {};
+    const ctl = ctlSaida(m), hoje = opc.hoje || UI.lanc.data || C.hoje, pular = modoVenc() !== 'Liberar', cands = [];
+    if (!ctl) return { ctl: '', partes: [], falta: q };
+    Object.keys(lotesD(m)).forEach(loc => {
+      const lc = C.mapaLoc[loc];
+      if (LOC_FORA_SAIDA.includes(loc) || !lc || lc.blSai || invTrava(m, loc)) return;
+      lotesSug(m, loc, opc.cru).forEach(l => { if (!(pular && l.val && l.val < hoje)) cands.push(Object.assign({ loc }, l)); });
+    });
+    cands.sort(ordemSaida(ctl));
+    const partes = []; let resta = q;
+    cands.forEach(l => { if (resta <= 1e-9) return; const t = Math.round(Math.min(l.q, resta) * 1000) / 1000; resta = Math.round((resta - t) * 1000) / 1000; partes.push({ loc: l.loc, lote: l.lote, val: l.val, ent: l.ent, q: t }); });
+    return { ctl, partes, falta: resta };
+  }
+  /** texto da sugestão: "FIFO (entrada mais antiga): 8 de ALM-01 (L2311, entrou 03/11/26) + 4 de EPI-02" */
+  function textoPlanoSaida(m, pl) {
+    if (!pl.partes.length) return pl.ctl + ': sem saldo disponível para sugerir';
+    const comLote = loteLig();
+    return pl.ctl + ' (' + NOME_CTL[pl.ctl] + '): ' + pl.partes.map(p => qtd(p.q) + ' de ' + p.loc +
+      (comLote ? ' (' + (p.lote || 's/ lote') + (p.val ? ', val ' + fmtCurto(p.val) : '') + (p.ent ? ', entrou ' + fmtCurto(p.ent) : '') + ')' : (p.ent ? ' (entrou ' + fmtCurto(p.ent) + ')' : ''))).join(' + ') +
+      (pl.falta > 1e-9 ? ' · faltam ' + qtd(pl.falta) + ' ' + m.un : '') + (pl.partes.length > 1 ? ' · divide ao adicionar' : '');
+  }
+  /** lotes do material no endereço, descontando o que já está na lista do lançamento */
+  function dispLotes(cod, loc) {
+    const m = C.mapa[cod]; if (!m) return [];
+    const ls = (lotesD(m)[loc] || []).map(l => Object.assign({}, l));
+    const transf = UI.lanc.tipo === 'Transferência', sin = SIN_T[UI.lanc.tipo];
+    UI.lanc.itens.forEach(i => {
+      if (i.codigo !== cod || !i.entradaLote) return;
+      const k = chaveLote({ lote: i.lote, val: i.validade, ent: i.entradaLote });
+      let l = ls.find(x => chaveLote(x) === k);
+      const d = i.local === loc ? (transf ? -1 : sin) : (transf && i.localDestino === loc ? 1 : 0);
+      if (!d) return;
+      if (!l) { l = { lote: i.lote || '', val: i.validade || '', ent: i.entradaLote, q: 0 }; ls.push(l); }
+      l.q = Math.round((l.q + d * i.quantidade) * 1000) / 1000;
+    });
+    return ls.filter(l => l.q > 1e-9).sort(ordemLotes);
+  }
+  /** divide as linhas pelos lotes: primeiro o escolhido, depois a ordem padrão (vence primeiro, entrada mais antiga) */
+  function dividirPorLote(m, loc, itens, t) {
+    const ls = dispLotes(m.cod, loc), hoje = UI.lanc.data || C.hoje, modo = modoVenc(), saida = t === 'Saída';
+    if (!ls.length) return itens;
+    const venc = l => l.val && l.val < hoje;
+    const selK = $('#iLote') ? $('#iLote').value : '', sel = ls.find(l => chaveLote(l) === selK);
+    if (sel && saida && venc(sel) && modo === 'Bloquear') { toast('Lote ' + (sel.lote || 's/ lote') + ' vencido em ' + fmtD(sel.val) + ': saída bloqueada. Lance o descarte (D01).', 'erro'); return null; }
+    const ctl = saida ? ctlSaida(m) : '';
+    if (ctl) ls.sort(ordemSaida(ctl));
+    const ordem = (sel ? [sel] : []).concat(ls.filter(l => l !== sel && !(saida && modo !== 'Liberar' && venc(l))));
+    const out = [];
+    for (const it of itens) {
+      let resta = it.quantidade;
+      for (const l of ordem) {
+        if (resta <= 1e-9) break;
+        const q = Math.round(Math.min(l.q, resta) * 1000) / 1000; if (q <= 0) continue;
+        l.q = Math.round((l.q - q) * 1000) / 1000; resta = Math.round((resta - q) * 1000) / 1000;
+        out.push(Object.assign({}, it, { quantidade: q, lote: l.lote, validade: l.val, entradaLote: l.ent }));
+      }
+      if (resta > 1e-9) { toast('Saldo não vencido insuficiente de ' + m.cod + ' em ' + loc + ': faltam ' + qtd(resta) + ' ' + m.un + (modo === 'Bloquear' ? '. O restante está vencido e não pode sair (descarte, D01).' : '. Para usar o lote vencido, escolha-o na lista.'), 'erro'); return null; }
+    }
+    if (out.length > itens.length) toast(m.cod + ' dividido por lote: ' + out.map(x => (x.lote || 's/ lote') + ' (' + qtd(x.quantidade) + ')').join(', ') + '.', 'ok');
+    return out;
+  }
+  /** lote da última entrega do material à pessoa (a devolução volta para ele) */
+  function ultimaEntregaLote(cod, pessoa) {
+    const p = String(pessoa || '').trim().toUpperCase(), ev = /^EV:/.test(p) ? p.slice(3) : '';
+    const m = C.movs.filter(x => x.ativo && x.tipo === 'Saída' && x.cod === cod && (ev ? x.doc.toUpperCase() === ev : String(x.pessoa || '').trim().toUpperCase() === p))
+      .sort((a, b) => String(b.id).localeCompare(String(a.id)))[0];
+    return m && (m.entL || m.lote || m.validade) ? { lote: String(m.lote || '').trim(), val: m.validade || '', ent: m.entL || '' } : null;
   }
 
   function guardaLanc() {
@@ -1479,23 +2407,50 @@
     }
     if (m.quimico && L.mov === 'S01' && m.fdsObrig && !fdsDe(m.cod).length) { toast(m.cod + ' é produto químico sem FDS cadastrada: cadastre a FDS antes da saída (Segurança → Químicos e FDS).', 'erro'); return; }
     if (t === 'Entrada') {
-      it.valorUnitario = num($('#iVu').value); it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
+      it.valorUnitario = num($('#iVu').value); if (it.valorUnitario < 0) { toast('O valor unitário não pode ser negativo.', 'erro'); return; } it.lote = $('#iLote').value.trim(); it.validade = $('#iVal').value;
       if (m.val && !it.validade) { toast('Este material controla validade: informe a data de validade.', 'erro'); return; }
+    }
+    if ($('#iDevLoteWrap') && m.val) {
+      it.lote = $('#iLoteD').value.trim().toUpperCase(); it.validade = $('#iValD').value;
+      const d = UI.devLote;
+      if (d && d.cod === m.cod && d.lote === it.lote && d.val === it.validade) it.entradaLote = d.ent; // mesmo lote da entrega: volta com a data de entrada original
     }
     if (t === 'Transferência') {
       it.localDestino = $('#iDest').value;
       if (!it.localDestino) { toast('Escolha o local de destino.', 'erro'); return; }
       if (it.localDestino === loc) { toast('Origem e destino iguais.', 'erro'); return; }
-      it.atualizarPadrao = $('#iPadrao').checked;
+    }
+    if (['Saída', 'Descarte', 'Empréstimo'].includes(t) && LOC_SISTEMA.includes(loc)) { toast(loc + ' é um local de sistema: transfira o saldo para um endereço antes de dar saída (WMS → Transferência → Endereçar pendentes).', 'erro'); return; }
+    // sugestão de saída mantida (endereço e lote sugeridos): divide a quantidade pelos endereços e lotes do plano
+    if (MOV_SUG_SAIDA.includes(L.mov) && UI.saiSug && UI.saiSug.cod === m.cod && loc === UI.saiSug.loc && (!$('#iLote') || !UI.saiSug.lote || $('#iLote').value === UI.saiSug.lote)) {
+      const pl = planoSaida(m, q);
+      if (pl.partes.length && pl.falta <= 1e-9) {
+        const novos = pl.partes.map(p => Object.assign({}, it, { local: p.loc, quantidade: p.q }, loteLig() ? { lote: p.lote, validade: p.val, entradaLote: p.ent } : {}));
+        if (novos.length > 1) toast(m.cod + ' dividido pela sugestão ' + pl.ctl + ': ' + novos.map(x => qtd(x.quantidade) + ' de ' + x.local + (loteLig() ? ' (' + (x.lote || 's/ lote') + ')' : '')).join(', ') + '.', 'ok');
+        novos.forEach(x => L.itens.push(x));
+        UI.saiSug = null; limparLinhaItem(true); renderItensLanc();
+        return;
+      }
     }
     if (SIN_T[t] < 0 || t === 'Transferência') {
       const disp = dispLocal(m.cod, loc);
       if (q > disp + 1e-9) { toast('Saldo insuficiente em ' + loc + ': ' + qtd(Math.max(disp, 0)) + ' ' + m.un + ' disponível (considerando a lista).', 'erro'); return; }
     }
-    L.itens.push(it);
+    // estratégia de entrada: se o endereço sugerido foi mantido, divide a quantidade pelos endereços do plano
+    const destIt = t === 'Transferência' ? it.localDestino : it.local;
+    let novos = [it];
+    if (estrLigada() && UI.lancSug && UI.lancSug.cod === m.cod && destIt === UI.lancSug.local && (['E01', 'E02', 'E03', 'E05'].includes(L.mov) || t === 'Transferência')) {
+      const plano = planoEstrategia(m, q, { excluir: t === 'Transferência' ? it.local : '', pend: pendenteLanc(L) });
+      novos = plano.map(x => Object.assign({}, it, t === 'Transferência' ? { localDestino: x.local } : { local: x.local }, { quantidade: x.q }));
+      if (plano.length > 1) toast(m.cod + ' dividido pela estratégia: ' + textoPlano(plano) + '.', 'ok');
+    }
+    if (loteLig() && (SIN_T[t] < 0 || t === 'Transferência')) { novos = dividirPorLote(m, loc, novos, t); if (!novos) return; }
+    novos.forEach(x => L.itens.push(x));
+    UI.lancSug = null;
     limparLinhaItem(true);
     renderItensLanc();
   }
+  const notaSug = sg => 'Estratégia: ' + (sg.length > 1 ? textoPlano(sg) : sg[0].local) + ' (' + sg[0].motivo + (sg.length > 1 ? '; divide ao adicionar' : '') + ')';
   /** apaga os campos da linha de inclusão de item (material, local, quantidade, valor, lote…) */
   function limparLinhaItem(depoisDeAdicionar) {
     $('#iMat').value = ''; $('#iQ').value = ''; $('#iInfo').textContent = '';
@@ -1503,22 +2458,27 @@
     if ($('#iVu')) { $('#iVu').value = ''; $('#iLote').value = ''; $('#iVal').value = ''; }
     if ($('#iCaWrap')) { $('#iCaWrap').classList.add('oculto'); $('#iCaBox').innerHTML = ''; }
     if ($('#iFdsWrap')) { $('#iFdsWrap').classList.add('oculto'); $('#iFdsBox').innerHTML = ''; }
+    if ($('#iLoteWrap')) { $('#iLoteWrap').classList.add('oculto'); $('#iLoteBox').innerHTML = ''; }
+    if ($('#iDevLoteWrap')) { $('#iDevLoteWrap').classList.add('oculto'); $('#iDevValWrap').classList.add('oculto'); $('#iLoteD').value = ''; $('#iValD').value = ''; UI.devLote = null; }
     if (!depoisDeAdicionar && $('#iDest')) { $('#iDest').value = ''; $('#iDest').dispatchEvent(new Event('change', { bubbles: true })); }
-    if (!depoisDeAdicionar && $('#iPadrao')) $('#iPadrao').checked = false;
     $('#iMat').focus();
   }
 
   function renderItensLanc() {
     const L = UI.lanc, ent = L.tipo === 'Entrada', transf = L.tipo === 'Transferência';
+    const comLote = !ent && L.itens.some(i => i.lote || i.validade || i.entradaLote);
     const box = $('#tItens');
     if (!L.itens.length) { box.innerHTML = '<div class="vazio">Nenhum item adicionado. Você pode lançar vários materiais de uma vez.</div>'; return; }
     let total = 0;
     // saldo no local depois de cada linha (na ordem da lista)
     const sim = {};
-    const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (C.mapa[cod].locs[loc] || 0); return k; };
+    const pega = (cod, loc) => { const k = cod + '|' + loc; if (!(k in sim)) sim[k] = (locsD(C.mapa[cod])[loc] || 0); return k; };
+    // armazenagem: ocupação do destino antes → depois e estratégia (quando algum controle está ligado)
+    const az = ['E01', 'E02', 'E03', 'E05', 'T01', 'F02'].includes(L.mov) && armzLigado() ? { occ: ocupacao(), add: {} } : null;
     box.innerHTML = '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem">' + (transf ? 'Origem → destino' : 'Local') + '</th><th class="sem-ordem num">Quantidade</th>' +
       (ent ? '<th class="sem-ordem num">Valor unit.</th><th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th>' : '') +
-      '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th><th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
+      (comLote ? '<th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th>' : '') +
+      '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th>' + (az ? '<th class="sem-ordem">Armazenagem no destino</th>' : '') + '<th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       L.itens.map((i, k) => {
         const m = C.mapa[i.codigo];
         const vu = ent ? i.valorUnitario : m.cm;
@@ -1529,7 +2489,9 @@
         return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + (i.ca ? ' <span class="selo maximo">CA ' + esc(i.ca) + '</span>' : '') + '</td><td>' + esc(transf ? i.local + ' → ' + i.localDestino : (i.local || '—')) + (i.atualizarPadrao ? ' <span class="nota">(vira padrão)</span>' : '') + '</td>' +
           '<td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + (transf && Math.abs(sim[ko]) < 1e-9 ? ' <span class="selo maximo">total</span>' : '') + '</td>' +
           (ent ? '<td class="num">' + brl(i.valorUnitario) + '</td><td>' + esc(i.lote || '') + '</td><td>' + fmtD(i.validade) + '</td>' : '') +
+          (comLote ? '<td>' + esc(i.lote || (i.entradaLote ? 's/ lote' : '')) + '</td><td>' + (i.validade ? fmtD(i.validade) + (i.validade < (L.data || C.hoje) ? ' <span class="selo zerado">vencido</span>' : '') : '') + '</td><td>' + fmtD(i.entradaLote) + '</td>' : '') +
           '<td class="num">' + qtd(Math.round(sim[ko] * 1000) / 1000) + '</td>' +
+          (az ? '<td>' + celulaArmzLanc(az, m, transf ? i.localDestino : i.local, i.quantidade) + '</td>' : '') +
           '<td class="num">' + brl(vu * i.quantidade) + '</td><td><button class="btn peq perigo" type="button" data-rm="' + k + '">Remover</button></td></tr>';
       }).join('') + '</tbody></table></div><p class="nota" style="text-align:right">' + L.itens.length + ' itens · ' + brl(total) + (ent ? '' : ' (pelo último custo)') + '</p>';
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
@@ -1557,12 +2519,13 @@
       const conv = convidadosAbertos().find(d => 'EV:' + d.doc === dados.pessoa);
       dados.docOrigem = dados.pessoa.slice(3); dados.pessoa = conv ? conv.pessoa : '';
     }
-    if (((c === 'S02' || c === 'S03') && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
+    if (((c === 'S02' || c === 'S03') && !tarefasEpiLig() && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
       const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
     }
-    const r = await gravar('movimentar', dados, botao, r => 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
+    const r = await gravar('movimentar', dados, botao, r => r.tipoTarefa === 'epi' ? 'Entrega ' + r.documento + ': ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' para o almoxarifado (WMS → Tarefas). A pessoa assina na confirmação.' :
+      r.tipoTarefa === 'armazenagem' ? 'Entrada ' + r.documento + ' gravada no RECEBIMENTO: ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' de armazenagem (WMS → Tarefas).' : 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
     if (r) {
       UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data, dataEm: L.dataEm }; if (UI.aba === tela) renderAba(tela);
       if (t === 'Entrada') {
@@ -1582,8 +2545,11 @@
   // ------------------------------------------------------------------ REQUISIÇÃO (com ou sem aprovação)
   function renderRequisicao() {
     const el = $('#aba-requisicao');
-    if (!exigeAprovacao()) { if (podeTela('requisicao') || verMod('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
-    const S = C.solicitacoes, Q = UI.solic;
+    if (!exigeAprovacao() && !tarefasLig()) { if (podeTela('requisicao') || verMod('requisicao')) renderLancar('requisicao'); else el.innerHTML = '<p class="nota">A requisição está sem aprovação: só o almoxarifado lança (S01).</p>'; return; }
+    const S = C.solicitacoes, Q = UI.solic, tar = tarefasLig(), aprovLig = exigeAprovacao();
+    const tarDe = n => C.tarefas.filter(t => t.rq === n);
+    const podeCriar = pode('solicitar') || (tar && pode('saida'));
+    const reservaDe = (n, cod) => tarDe(n).filter(t => t.aberta && t.cod === cod).reduce((a, t) => a + t.q, 0);
     const pend = S.filter(s => s.status === 'Pendente'), aprov = S.filter(s => s.status === 'Aprovada');
     const hist = S.filter(s => !['Pendente', 'Aprovada'].includes(s.status)).slice(0, 60);
     const podeCanc = s => s.solicitante === C.eu.nome || pode('aprovar');
@@ -1598,9 +2564,11 @@
         '<td>' + esc(s.pessoa) + '<br><span class="nota">' + esc(s.dest) + '</span></td><td>' + itensTxt(s) + (s.obs ? '<br><span class="nota">Obs.: ' + esc(s.obs) + '</span>' : '') + '</td><td>' + acoes(s) + '</td></tr>').join('') +
       '</tbody></table></div>' : '<div class="vazio">' + vazio + '</div>');
     el.innerHTML = '<h2 class="secao">Requisição de material</h2>' +
-      '<p class="nota">Aprovação ligada: quem precisa pede → o aprovador aprova (pode reduzir quantidades) → o almoxarifado atende e o sistema grava a saída S01 com o mesmo número RQ. ' +
-      'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>' +
-      (pode('solicitar') ? '<div class="painel"><h3>Nova solicitação</h3><div class="form-grade">' +
+      (tar ? '<p class="nota">Tarefas ligadas: a requisição reserva o saldo e vira tarefas de separação para o almoxarifado (WMS → Tarefas)' + (aprovLig ? ', liberadas depois da aprovação (o aprovador pode reduzir quantidades)' : '') +
+        '. A saída S01 é gravada com o mesmo número RQ quando a tarefa é confirmada.</p>'
+        : '<p class="nota">Aprovação ligada: quem precisa pede → o aprovador aprova (pode reduzir quantidades) → o almoxarifado atende e o sistema grava a saída S01 com o mesmo número RQ. ' +
+      'Para desligar: Administração → Configurações → "Requisição exige aprovação".</p>') +
+      (podeCriar ? '<div class="painel"><h3>' + (tar ? 'Nova requisição' : 'Nova solicitação') + '</h3><div class="form-grade">' +
         '<div class="campo"><label>Retirar por <span class="obr">*</span></label>' + selPessoas('sPessoa', Q.pessoa) + '</div>' +
         '<div class="campo"><label>Centro de custo <span class="obr">*</span></label>' + selDestinos('sDest', Q.dest) + '</div>' +
         '<div class="campo largo"><label>Observação</label><input type="text" id="sObs" value="' + esc(Q.obs || '') + '"></div></div>' +
@@ -1608,18 +2576,23 @@
         '<div class="campo"><label>Quantidade</label><input type="number" id="sQ" min="0" step="any"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div>' +
         '<div class="info-saldo" id="sInfo"></div><div id="sItens" style="margin-top:10px">' + (Q.itens.length ? '<div class="tab-wrap"><table><tbody>' + Q.itens.map((i, k) => {
           const m = C.mapa[i.codigo];
-          return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td><td class="nota">saldo ' + qtd(m.saldo) + '</td><td><button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></td></tr>';
+          return '<tr><td><strong>' + esc(m.cod) + '</strong> ' + esc(m.desc) + '</td><td class="num">' + qtd(i.quantidade) + ' ' + esc(m.un) + '</td><td class="nota">' + (m.res > 0 ? 'disponível ' + qtd(m.disp) : 'saldo ' + qtd(m.saldo)) + '</td><td><button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum item.</div>') + '</div>' +
-        '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">Enviar solicitação</button></div></div>' : '') +
-      tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
-        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') +
-      tab('Aprovadas · aguardando atendimento', aprov, s => '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> <button class="btn peq" type="button" data-separar="' + esc(s.num) + '">Lista de separação</button> ' : '') +
+        '<div class="rodape-form"><button class="btn prim" type="button" id="sEnviar">' + (tar ? 'Criar requisição' : 'Enviar solicitação') + '</button></div></div>' : '') +
+      (aprovLig || pend.length ? tab('Aguardando aprovação', pend, s => (pode('aprovar') ? '<button class="btn peq prim" type="button" data-decidir="' + esc(s.num) + '">Analisar</button> ' : '') +
+        (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nenhuma solicitação pendente.') : '') +
+      tab(tar ? 'Em separação · aguardando o almoxarifado' : 'Aprovadas · aguardando atendimento', aprov, s => tarDe(s.num).length ? (() => {
+        const ts = tarDe(s.num), feitas = ts.filter(t => t.status === 'Concluída').length, vivas = ts.filter(t => t.status !== 'Cancelada').length;
+        return (s.aprovador ? '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' : '') + '<span class="selo maximo">Tarefas: ' + feitas + ' de ' + vivas + ' concluída(s)</span><br>' +
+          (verMod('tarefas') ? '<button class="btn peq prim" type="button" data-vertar="' + esc(s.num) + '">Ver tarefas</button> ' : '') +
+          (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : '');
+      })() : '<span class="nota">aprovada por ' + esc(s.aprovador) + '</span><br>' + (pode('saida') ? '<button class="btn peq prim" type="button" data-atender="' + esc(s.num) + '">Atender</button> <button class="btn peq" type="button" data-separar="' + esc(s.num) + '">Lista de separação</button> ' : '') +
         (podeCanc(s) ? '<button class="btn peq" type="button" data-scanc="' + esc(s.num) + '">Cancelar</button>' : ''), 'Nada para atender.') +
       tab('Histórico recente', hist, s => '<span class="selo ' + (corSt[s.status] || '') + '">' + esc(s.status) + '</span>' + (s.aprovador ? '<br><span class="nota">' + esc(s.aprovador) + '</span>' : '') +
         (s.motivo ? '<br><span class="nota">' + esc(s.motivo) + '</span>' : '') + (s.atendPor ? '<br><span class="nota">atendida por ' + esc(s.atendPor) + ' · ' + esc(s.doc) + '</span>' : ''), 'Sem histórico.');
     const guarda = () => { if ($('#sPessoa')) { Q.pessoa = $('#sPessoa').value; Q.dest = $('#sDest').value; Q.obs = $('#sObs').value; } };
     if ($('#sAdd')) {
-      $('#sMat').oninput = () => { const m = matDoTexto($('#sMat').value); $('#sInfo').textContent = m ? 'Saldo ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') : ''; };
+      $('#sMat').oninput = () => { const m = matDoTexto($('#sMat').value); $('#sInfo').textContent = m ? 'Saldo ' + qtd(m.saldo) + ' ' + m.un + (m.locsTxt ? ' (' + m.locsTxt + ')' : '') + (m.res > 0 ? ' · reservado ' + qtd(m.res) + ' · disponível ' + qtd(m.disp) : '') : ''; };
       const add = () => {
         const m = matDoTexto($('#sMat').value), q = num($('#sQ').value);
         if (!m) { toast('Escolha um material da lista.', 'erro'); return; }
@@ -1632,11 +2605,13 @@
       $('#sEnviar').onclick = async e => {
         guarda();
         if (!Q.pessoa || !Q.dest || !Q.itens.length) { toast('Preencha quem retira, o centro de custo e pelo menos um item.', 'erro'); return; }
-        const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => 'Solicitação ' + r.numero + ' enviada para aprovação.');
+        const r = await gravar('solicitar', { pessoa: Q.pessoa, destino: Q.dest, observacao: Q.obs || '', itens: Q.itens }, e.target, r => r.tarefas ?
+          'Requisição ' + r.numero + ' criada: ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' de separação' + (r.aprovacao ? ', liberadas depois da aprovação.' : ' para o almoxarifado.') : 'Solicitação ' + r.numero + ' enviada para aprovação.');
         if (r) { UI.solic = { itens: [] }; renderRequisicao(); }
       };
     }
     const achar = n => S.find(s => s.num === n);
+    $$('[data-vertar]', el).forEach(b => b.onclick = () => { UI.tar = { vista: 'abertas', busca: b.dataset.vertar }; irRota('wmsTarefas'); });
     $$('[data-scanc]', el).forEach(b => b.onclick = async () => {
       const motivo = window.prompt('Cancelar a solicitação ' + b.dataset.scanc + '? Motivo (opcional):', '');
       if (motivo === null) return;
@@ -1646,7 +2621,7 @@
       const s = achar(b.dataset.decidir);
       abrirModal('Analisar solicitação ' + s.num, '<p>Pedido por <strong>' + esc(s.solicitante) + '</strong> · retirar por ' + esc(s.pessoa) + ' · ' + esc(s.dest) + (s.obs ? '<br><span class="nota">' + esc(s.obs) + '</span>' : '') + '</p>' +
         '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Pedido</th><th class="sem-ordem num">Saldo</th><th class="sem-ordem num">Aprovar</th></tr></thead><tbody>' +
-        s.itens.map((i, k) => { const m = C.mapa[i.codigo] || { saldo: 0 }; return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.q) + ' ' + esc(i.un) + '</td><td class="num">' + qtd(m.saldo) + '</td>' +
+        s.itens.map((i, k) => { const m = C.mapa[i.codigo] || { saldo: 0 }; return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.q) + ' ' + esc(i.un) + '</td><td class="num">' + (m.res > 0 ? qtd((m.disp || 0) + reservaDe(s.num, i.codigo)) + ' <span class="nota">disp.</span>' : qtd(m.saldo)) + '</td>' +
           '<td class="num"><input type="number" data-apr="' + k + '" min="0" max="' + i.q + '" step="any" value="' + i.q + '" style="width:90px"></td></tr>'; }).join('') + '</tbody></table></div>' +
         '<div class="campo" style="margin-top:10px"><label>Comentário (obrigatório para rejeitar)</label><textarea id="dMot"></textarea></div>' +
         '<div class="rodape-form"><button class="btn" type="button" id="dCanc">Fechar</button><button class="btn perigo" type="button" id="dRej">Rejeitar</button><button class="btn prim" type="button" id="dApr">Aprovar</button></div>');
@@ -1661,27 +2636,178 @@
     $$('[data-separar]', el).forEach(b => b.onclick = () => { const s = achar(b.dataset.separar); imprimirSeparacao(s.num, s.pessoa + ' · ' + s.dest, s.itens.filter(i => i.aprovada > 0).map(i => ({ codigo: i.codigo, q: i.aprovada }))); });
     $$('[data-atender]', el).forEach(b => b.onclick = () => {
       const s = achar(b.dataset.atender);
-      const linhas = s.itens.filter(i => i.aprovada > 0);
+      const linhas = [];
+      s.itens.filter(i => i.aprovada > 0).forEach(i => {
+        const m = C.mapa[i.codigo], pl = m && ctlSaida(m) ? planoSaida(m, Math.min(i.aprovada, Math.max(m.saldo, 0)), { cru: true }) : null;
+        if (pl && pl.partes.length) pl.partes.forEach((p, j) => linhas.push(Object.assign({}, i, { _sug: p, _prim: j === 0, _txt: j === 0 ? textoPlanoSaida(m, pl).replace(' · divide ao adicionar', '') : '' })));
+        else linhas.push(Object.assign({}, i, { _prim: true }));
+      });
       abrirModal('Atender solicitação ' + s.num, '<p>Entregar para <strong>' + esc(s.pessoa) + '</strong> · ' + esc(s.dest) + '. A saída é gravada como <strong>S01 · ' + esc(s.num) + '</strong>.</p>' +
         '<div class="campo" style="max-width:200px"><label>Data</label><input type="date" id="atData" max="' + C.hoje + '" value="' + C.hoje + '"></div>' +
-        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Aprovado</th><th class="sem-ordem">Sai do local</th><th class="sem-ordem num">Entregar</th></tr></thead><tbody>' +
+        '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Material</th><th class="sem-ordem num">Aprovado</th><th class="sem-ordem">Sai do local</th>' + (loteLig() ? '<th class="sem-ordem">Lote</th>' : '') + '<th class="sem-ordem num">Entregar</th></tr></thead><tbody>' +
         linhas.map((i, k) => {
           const m = C.mapa[i.codigo];
           const com = m ? Object.keys(m.locs).filter(x => m.locs[x] > 1e-9) : [];
-          const pref = m && m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
-          return '<tr><td><strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + '</td><td class="num">' + qtd(i.aprovada) + ' ' + esc(i.un) + '</td><td>' + (m && com.length ? selLocal('atL' + k, pref, { saldoDe: m }) : '<span class="selo zerado">sem saldo</span>') + '</td>' +
-            '<td class="num"><input type="number" data-atq="' + k + '" min="0" max="' + i.aprovada + '" step="any" value="' + (com.length ? Math.min(i.aprovada, m.saldo) : 0) + '" style="width:90px"></td></tr>';
+          const pref = i._sug ? i._sug.loc : m && m.locs[m.local] > 1e-9 ? m.local : (com.length === 1 ? com[0] : '');
+          return '<tr><td>' + (i._prim ? '<strong>' + esc(i.codigo) + '</strong> ' + esc(i.desc) + (i._txt ? '<br><span class="nota">' + esc(i._txt) + '</span>' : '') : '<span class="nota">↳ ' + esc(i.codigo) + ' (continuação)</span>') + '</td><td class="num">' + (i._prim ? qtd(i.aprovada) + ' ' + esc(i.un) : '') + '</td><td>' + (m && com.length ? selLocal('atL' + k, pref, { saldoDe: m }) : '<span class="selo zerado">sem saldo</span>') + '</td>' +
+            (loteLig() ? '<td id="atLtBox' + k + '"></td>' : '') +
+            '<td class="num"><input type="number" data-atq="' + k + '" min="0" max="' + i.aprovada + '" step="any" value="' + (i._sug ? i._sug.q : com.length ? Math.min(i.aprovada, m.saldo) : 0) + '" style="width:90px"></td></tr>';
         }).join('') + '</tbody></table></div><p class="nota">Pode entregar menos que o aprovado (fica registrado como atendimento parcial).</p>' +
         '<div class="rodape-form"><button class="btn" type="button" id="atCanc">Cancelar</button><button class="btn prim" type="button" id="atOk">Registrar entrega</button></div>');
       $('#atCanc').onclick = fecharModal;
+      // saldo por lote: escolhe o lote em cada item (padrão: o que vence primeiro, sem os vencidos)
+      const lotesAt = k => { const m = C.mapa[linhas[k].codigo], loc = $('#atL' + k) ? $('#atL' + k).value : ''; return m && loc ? ((m.lotesLoc || {})[loc] || []).filter(l => l.q > 1e-9).sort(ordemLotes) : []; };
+      const montaLoteAt = k => {
+        const box = $('#atLtBox' + k); if (!box) return;
+        const ls = lotesAt(k), hoje = $('#atData').value || C.hoje, sg = linhas[k]._sug;
+        const jSug = sg && $('#atL' + k) && $('#atL' + k).value === sg.loc ? ls.findIndex(l => chaveLote(l) === chaveLote(sg)) : -1;
+        const ctlA = ctlSaida(C.mapa[linhas[k].codigo]);
+        box.innerHTML = ls.length > 1 ? '<select id="atLt' + k + '"><option value="">Automático (' + (ctlA ? ctlA + ': ' + NOME_CTL[ctlA] : 'vence primeiro') + ')</option>' + ls.map((l, j) => '<option value="' + j + '"' + (j === jSug ? ' selected' : '') + '>' + esc(textoLote(l, hoje)) + '</option>').join('') + '</select>' : '<span class="nota">' + (ls[0] ? esc(textoLote(ls[0], hoje)) : '—') + '</span>';
+      };
+      linhas.forEach((i, k) => { montaLoteAt(k); if ($('#atL' + k)) $('#atL' + k).addEventListener('change', () => montaLoteAt(k)); });
       $('#atOk').onclick = async e => {
-        const itens = linhas.map((i, k) => ({ codigo: i.codigo, quantidade: num(($('[data-atq="' + k + '"]') || {}).value), local: $('#atL' + k) ? $('#atL' + k).value : '' })).filter(i => i.quantidade > 0);
+        let itens = linhas.map((i, k) => ({ codigo: i.codigo, quantidade: num(($('[data-atq="' + k + '"]') || {}).value), local: $('#atL' + k) ? $('#atL' + k).value : '', _k: k })).filter(i => i.quantidade > 0);
+        let bloq = false;
+        itens = [].concat(...itens.map(i => {
+          const sel = $('#atLt' + i._k) && $('#atLt' + i._k).value !== '' ? lotesAt(i._k)[+$('#atLt' + i._k).value] : null; delete i._k;
+          if (!sel) return [i];
+          if (sel.val && sel.val < ($('#atData').value || C.hoje) && modoVenc() === 'Bloquear') { bloq = true; return []; }
+          const q1 = Math.min(sel.q, i.quantidade), um = Object.assign({}, i, { quantidade: q1, lote: sel.lote, validade: sel.val, entradaLote: sel.ent });
+          return i.quantidade - q1 > 1e-9 ? [um, Object.assign({}, i, { quantidade: Math.round((i.quantidade - q1) * 1000) / 1000 })] : [um];
+        }));
+        if (bloq) { toast('Lote vencido escolhido: saída bloqueada (WMS → Estratégia).', 'erro'); return; }
         if (!itens.length) { toast('Informe a quantidade entregue.', 'erro'); return; }
         if (itens.some(i => !i.local)) { toast('Escolha o local de onde sai cada item.', 'erro'); return; }
         const r = await gravar('atenderSolicitacao', { numero: s.num, data: $('#atData').value, itens }, e.target, r => 'Solicitação ' + s.num + ' atendida' + (r.parcial ? ' (parcial)' : '') + '. Saída S01 gravada.');
         if (r) fecharModal();
       };
     });
+  }
+
+  // ------------------------------------------------------------------ TAREFAS DE ESTOQUE (WMS → Tarefas)
+  // Separação (S01, da requisição), entrega de EPI (S02/S03) e armazenagem (T01, da entrada no RECEBIMENTO). A tarefa reserva o saldo;
+  // o almoxarife pega e confirma (pode fazer menos, com motivo) e a confirmação grava o movimento.
+  // Servidor: pegarTarefas / confirmarTarefas (módulo tarefas) e cancelarTarefas (especial cancelarTarefa).
+  const TAR_VISTAS = [['abertas', 'Abertas', t => t.status === 'Aberta' || t.status === 'Em execução'], ['minhas', 'Comigo', t => t.status === 'Em execução' && t.resp === C.eu.nome],
+    ['aprov', 'Aguardando aprovação', t => t.status === 'Aguardando aprovação'], ['feitas', 'Concluídas', t => t.status === 'Concluída'], ['canc', 'Canceladas', t => t.status === 'Cancelada']];
+  const TAR_TIPOS = [['', 'Todos os tipos'], ['sep', 'Separação (requisição)'], ['epi', 'Entrega de EPI'], ['arm', 'Armazenagem (entrada)']];
+  const tipoTar = t => t.mov === 'T01' ? 'arm' : t.mov === 'S02' || t.mov === 'S03' ? 'epi' : 'sep';
+  const TAR_COR = { 'Aberta': 'maximo', 'Em execução': 'repor', 'Aguardando aprovação': 'inativo', 'Concluída': 'ok', 'Cancelada': 'zerado' };
+  const TAR_MOTIVOS = { sep: [['Pedido menor', 'Pedido menor (volta ao disponível)'], ['Falta no endereço', 'Falta no endereço (bloqueia para inventário)']],
+    arm: [['Armazenar o resto depois', 'Armazenar o resto depois (nova tarefa)'], ['Falta no recebimento', 'Falta no recebimento (o resto fica no RECEBIMENTO)']] };
+  TAR_MOTIVOS.epi = TAR_MOTIVOS.sep;
+  const hm = s => { const t = String(s || ''); return t ? fmtD(t) + ' ' + t.slice(11, 16) : ''; };
+  const textoLoteTar = t => t.lote || t.val ? ' · lote ' + (t.lote || 's/ lote') + (t.val ? ' · vence ' + fmtCurto(t.val) : '') : '';
+  const seloTar = t => tipoTar(t) === 'arm' ? '<span class="selo t-entrada">Armazenagem · ' + esc(t.dados.entrada || 'E') + '</span>'
+    : tipoTar(t) === 'epi' ? '<span class="selo repor">Entrega EPI · ' + esc(t.mov) + '</span>' : '<span class="selo t-saida">Separação · ' + esc(t.mov) + '</span>';
+  /** cabeçalho do grupo: requisição (pessoa · centro de custo), entrega de EPI (pessoa · motivo) ou entrada (NF · fornecedor) */
+  const cabTar = t0 => tipoTar(t0) === 'arm' ? 'Entrada ' + (t0.dados.entrada || '') + (t0.dados.nf ? ' · NF ' + t0.dados.nf : '') + (t0.dados.fornecedor ? ' · ' + t0.dados.fornecedor : '')
+    : tipoTar(t0) === 'epi' ? t0.pessoa + (t0.mov === 'S03' ? ' (convidado' + (t0.dados.empresa ? ', ' + t0.dados.empresa : '') + ')' : '') + (t0.dados.motivo ? ' · ' + t0.dados.motivo : '')
+    : t0.pessoa + ' · ' + t0.dest;
+  function renderTarefas() {
+    const el = $('#aba-wmsTarefas'), V = UI.tar = Object.assign({ vista: 'abertas', busca: '', tipo: '' }, UI.tar || {});
+    const grava = gravaMod('tarefas'), cancela = pode('cancelarTarefa');
+    const vis = TAR_VISTAS.find(x => x[0] === V.vista) || TAR_VISTAS[0];
+    const b = norm(V.busca), doTipo = t => !V.tipo || tipoTar(t) === V.tipo;
+    const lista = C.tarefas.filter(vis[2]).filter(doTipo).filter(t => !b || norm([t.rq, t.num, t.cod, t.desc, t.loc, t.para, t.pessoa, t.dest, t.resp, t.lote, t.dados.nf, t.dados.fornecedor].join(' ')).includes(b));
+    const grupos = {}; lista.forEach(t => { (grupos[t.rq] = grupos[t.rq] || []).push(t); });
+    const rqs = Object.keys(grupos).sort((a, b2) => ['feitas', 'canc'].includes(V.vista) ? b2.localeCompare(a) : a.localeCompare(b2));
+    const solDe = rq => C.solicitacoes.find(s => s.num === rq);
+    const exec = t => t.status === 'Aberta' || t.status === 'Em execução';
+    const card = t => { const arm = tipoTar(t) === 'arm'; return '<div class="tar-card' + (t.resp === C.eu.nome && t.status === 'Em execução' ? ' minha' : '') + '">' +
+      '<div class="tar-l1">' + seloTar(t) + '<span class="selo ' + (TAR_COR[t.status] || '') + '">' + esc(t.status) + '</span></div>' +
+      '<div class="tar-mat"><strong>' + esc(t.cod) + '</strong> ' + esc(t.desc) + (t.ca ? ' <span class="nota">CA ' + esc(t.ca) + '</span>' : '') + '</div>' +
+      '<div class="tar-de">De: <strong>' + esc(t.loc) + '</strong>' + (arm ? ' → Para: <strong>' + esc(t.para || '?') + '</strong>' : '') + esc(textoLoteTar(t)) + '</div>' +
+      '<div class="tar-q">' + (t.status === 'Concluída' ? (arm ? 'Armazenado ' : 'Separado ') + '<strong>' + qtd(t.qc) + '</strong> de ' + qtd(t.q) + ' ' + esc(t.un) + (t.motivo ? ' <span class="selo repor">' + esc(t.motivo) + '</span>' : '') :
+        'Qtd: <strong>' + qtd(t.q) + ' ' + esc(t.un) + '</strong>' + (t.aberta ? ' <span class="nota">reservado</span>' : '')) + '</div>' +
+      '<div class="nota">' + esc(t.num) + (t.resp ? ' · com ' + esc(t.resp) : '') +
+        (t.status === 'Concluída' ? ' · confirmada ' + esc(hm(t.confEm)) + ' por ' + esc(t.confPor) + (t.doc ? ' · ' + esc(t.doc) : '') : t.status === 'Cancelada' ? ' · cancelada por ' + esc(t.cancPor) + ': ' + esc(t.motCanc) : '') + '</div>' +
+      (grava && exec(t) ? '<div class="tar-acoes">' + (t.status === 'Em execução' && t.resp === C.eu.nome ? '<button class="btn peq" type="button" data-tsolta="' + esc(t.num) + '">Devolver à fila</button>' :
+        t.status === 'Aberta' ? '<button class="btn peq" type="button" data-tpega="' + esc(t.num) + '">Pegar</button>' : '') +
+        '<button class="btn peq prim" type="button" data-tconf="' + esc(t.num) + '">Confirmar</button></div>' : '') + '</div>'; };
+    const ligadas = [tarefasLig() ? 'requisição' : '', tarefasEpiLig() ? 'entrega de EPI' : '', tarefasEntLig() ? 'entrada' : ''].filter(Boolean);
+    el.innerHTML = '<h2 class="secao">WMS · Tarefas de estoque</h2>' +
+      (!ligadas.length ? '<p class="msg erro" style="box-shadow:none">As tarefas estão desligadas (WMS → Estratégia). Ainda dá para concluir ou cancelar as que ficaram abertas.</p>' :
+        '<p class="nota">Tarefas ligadas: ' + ligadas.join(', ') + '. Cada tarefa reserva o saldo. Pegue a tarefa, faça o serviço e confirme: a confirmação grava o movimento (S01, S02/S03 ou T01).</p>') +
+      '<div class="tar-barra"><div class="lay-modo tar-vistas" role="group" aria-label="Filtro">' + TAR_VISTAS.map(x => { const n = C.tarefas.filter(x[2]).filter(doTipo).length;
+        return '<button type="button" data-tvista="' + x[0] + '" class="' + (x[0] === vis[0] ? 'ativo' : '') + '" aria-pressed="' + (x[0] === vis[0]) + '">' + x[1] + ' <span class="tar-n">' + n + '</span></button>'; }).join('') + '</div>' +
+      '<select id="tTipo" aria-label="Tipo de tarefa">' + TAR_TIPOS.map(x => '<option value="' + x[0] + '"' + (x[0] === V.tipo ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' +
+      '<input type="search" id="tBusca" placeholder="Buscar documento, material, endereço, pessoa…" value="' + esc(V.busca) + '"></div>' +
+      (rqs.length ? rqs.map(rq => {
+        const ts = grupos[rq].slice().sort((a, b2) => (a.para || a.loc).localeCompare(b2.para || b2.loc, 'pt-BR', { numeric: true }) || a.num.localeCompare(b2.num)), t0 = ts[0], s = solDe(rq);
+        const ab = ts.filter(exec), abNum = ab.map(t => t.num).join(',');
+        return '<div class="tar-grupo"><div class="tar-cab"><div><strong>' + esc(rq) + '</strong> · ' + esc(cabTar(t0)) +
+          '<br><span class="nota">criada ' + esc(hm(t0.criada)) + ' por ' + esc(t0.criadaPor) + (s && s.obs ? ' · ' + esc(s.obs) : '') + ' · ' + ts.length + (ts.length > 1 ? ' tarefas' : ' tarefa') + '</span></div>' +
+          '<div class="tar-acoes">' + (ab.length ? '<button class="btn peq" type="button" data-timp="' + esc(rq) + '">Imprimir</button>' : '') +
+          (grava && ab.some(t => t.status === 'Aberta') ? '<button class="btn peq" type="button" data-tpega="' + esc(ab.filter(t => t.status === 'Aberta').map(t => t.num).join(',')) + '">Pegar todas</button>' : '') +
+          (grava && ab.length > 1 ? '<button class="btn peq prim" type="button" data-tconf="' + esc(abNum) + '">Confirmar todas</button>' : '') +
+          (cancela && ts.some(t => t.aberta) ? '<button class="btn peq perigo" type="button" data-tcanc="' + esc(ts.filter(t => t.aberta).map(t => t.num).join(',')) + '">Cancelar</button>' : '') + '</div></div>' +
+          '<div class="tar-grade">' + ts.map(card).join('') + '</div></div>';
+      }).join('') : '<div class="vazio">Nenhuma tarefa ' + (vis[0] === 'abertas' ? 'aberta' : 'nesta lista') + (b || V.tipo ? ' com esse filtro' : '') + '.</div>');
+    $$('[data-tvista]', el).forEach(x => x.onclick = () => { V.vista = x.dataset.tvista; renderTarefas(); });
+    $('#tTipo').onchange = e => { V.tipo = e.target.value; renderTarefas(); };
+    $('#tBusca').oninput = e => { V.busca = e.target.value; const p = e.target.selectionStart; renderTarefas(); const n = $('#tBusca'); n.focus(); try { n.setSelectionRange(p, p); } catch (x) { } };
+    const nums = x => x.split(',').filter(Boolean);
+    $$('[data-tpega]', el).forEach(x => x.onclick = () => gravar('pegarTarefas', { numeros: nums(x.dataset.tpega) }, x, 'Tarefa(s) com você.'));
+    $$('[data-tsolta]', el).forEach(x => x.onclick = () => gravar('pegarTarefas', { numeros: nums(x.dataset.tsolta), soltar: true }, x, 'Tarefa devolvida à fila.'));
+    $$('[data-tconf]', el).forEach(x => x.onclick = () => confirmarTarefasUI(nums(x.dataset.tconf).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean)));
+    $$('[data-tcanc]', el).forEach(x => x.onclick = async () => {
+      const ts = nums(x.dataset.tcanc).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean), arm = ts.some(t => tipoTar(t) === 'arm');
+      const motivo = window.prompt('Cancelar ' + ts.length + ' tarefa(s)? ' + (arm ? 'O material continua no RECEBIMENTO (transfira manualmente).' : 'O saldo reservado volta a ficar disponível.') + ' Motivo:', '');
+      if (motivo === null) return;
+      if (!motivo.trim()) { toast('Informe o motivo do cancelamento.', 'erro'); return; }
+      await gravar('cancelarTarefas', { numeros: ts.map(t => t.num), motivo: motivo.trim() }, x, 'Tarefa(s) cancelada(s).');
+    });
+    $$('[data-timp]', el).forEach(x => x.onclick = () => {
+      const ts = C.tarefas.filter(t => t.rq === x.dataset.timp && (t.status === 'Aberta' || t.status === 'Em execução')), arm = tipoTar(ts[0]) === 'arm';
+      imprimirSeparacao(x.dataset.timp + (arm ? ' (armazenagem)' : ''), cabTar(ts[0]), [], ts.map(t => ({ loc: arm ? t.para || '?' : t.loc, m: C.mapa[t.cod] || { cod: t.cod, desc: t.desc, un: t.un }, q: t.q,
+        saldo: (C.mapa[t.cod] || { locs: {} }).locs[arm ? t.para : t.loc] || 0, lote: t.lote || t.val ? (t.lote || 's/ lote') + (t.val ? ' · val ' + fmtCurto(t.val) : '') : '', tarefa: t.num + (arm ? ' · de RECEBIMENTO' : '') })));
+    });
+  }
+  /** confirmação de tarefas do mesmo documento: quantidade, motivo da diferença, leitura do endereço; armazenagem: destino; EPI: assinatura */
+  function confirmarTarefasUI(ts) {
+    if (!ts.length) return;
+    const tp = tipoTar(ts[0]), arm = tp === 'arm', epi = tp === 'epi', rq = ts[0].rq;
+    ts = ts.slice().sort((a, b) => (a.para || a.loc).localeCompare(b.para || b.loc, 'pt-BR', { numeric: true }));
+    const movTxt = arm ? 'a transferência <strong>T01</strong> do RECEBIMENTO para o destino' : 'a saída <strong>' + esc(ts[0].mov) + ' · ' + esc(rq) + '</strong>';
+    abrirModal('Confirmar ' + (ts.length > 1 ? ts.length + ' tarefas' : 'tarefa ' + ts[0].num) + ' · ' + rq,
+      '<p>' + (arm ? 'Armazenar a entrada <strong>' + esc(rq) + '</strong>' : 'Entregar para <strong>' + esc(ts[0].pessoa) + '</strong>' + (epi ? '' : ' · ' + esc(ts[0].dest))) + '. A confirmação grava ' + movTxt + ' com a data de hoje' +
+        (epi && assinaEPI() ? ' e pede a assinatura de ' + esc(ts[0].pessoa) : '') + '.</p>' +
+      ts.map((t, k) => '<div class="tar-conf"><div><strong>' + esc(t.num) + '</strong> · <strong>' + esc(t.cod) + '</strong> ' + esc(t.desc) + '<br><span class="nota">De ' + esc(t.loc) + (arm ? ' → para ' + esc(t.para) : '') + esc(textoLoteTar(t)) + ' · tarefa de ' + qtd(t.q) + ' ' + esc(t.un) + '</span></div>' +
+        '<div class="form-grade"><div class="campo"><label for="tcEnd' + k + '">' + (arm ? 'Endereço de destino' : 'Endereço lido (opcional)') + '</label><input type="text" id="tcEnd' + k + '" data-scan="1" ' + (arm ? 'value="' + esc(t.para) + '"' : 'placeholder="' + esc(t.loc) + '"') + ' autocomplete="off"></div>' +
+        '<div class="campo"><label for="tcQ' + k + '">Qtd ' + (arm ? 'armazenada' : 'separada') + ' (' + esc(t.un) + ')</label><input type="number" id="tcQ' + k + '" min="0" max="' + t.q + '" step="any" value="' + t.q + '"></div>' +
+        '<div class="campo oculto" id="tcMb' + k + '"><label for="tcM' + k + '">Motivo da diferença</label><select id="tcM' + k + '"><option value="">Selecione…</option>' +
+          TAR_MOTIVOS[tp].map(x => '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>').join('') + '</select></div></div>' +
+        '<p class="nota tar-err" id="tcE' + k + '" aria-live="polite"></p></div>').join('') +
+      '<div class="campo" style="margin-top:10px"><label for="tcObs">Observação</label><input type="text" id="tcObs" maxlength="500"></div>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="tcCanc">Cancelar</button><button class="btn prim" type="button" id="tcOk">' + (arm ? 'Confirmar e gerar T01' : epi && assinaEPI() ? 'Assinar e confirmar' : 'Confirmar e gerar ' + esc(ts[0].mov)) + '</button></div>');
+    const ajusta = k => { const q = num($('#tcQ' + k).value); $('#tcMb' + k).classList.toggle('oculto', !(q < ts[k].q - 1e-9)); $('#tcE' + k).textContent = ''; };
+    ts.forEach((t, k) => { $('#tcQ' + k).oninput = () => ajusta(k); $('#tcEnd' + k).oninput = () => { $('#tcE' + k).textContent = ''; }; $('#tcM' + k).onchange = () => { $('#tcE' + k).textContent = ''; }; });
+    $('#tcCanc').onclick = fecharModal;
+    $('#tcOk').onclick = async e => {
+      let ruim = false;
+      const itens = ts.map((t, k) => {
+        const q = $('#tcQ' + k).value === '' ? NaN : num($('#tcQ' + k).value), end = $('#tcEnd' + k).value.trim().toUpperCase(), mot = $('#tcM' + k).value, err = $('#tcE' + k);
+        if (arm && q > 0 && !end) { err.textContent = 'Informe o endereço de destino.'; ruim = true; }
+        else if (arm && end && !C.mapaLoc[end]) { err.textContent = 'Endereço não cadastrado: ' + end + '.'; ruim = true; }
+        else if (arm && end === 'RECEBIMENTO') { err.textContent = 'O destino não pode ser o RECEBIMENTO.'; ruim = true; }
+        else if (!arm && end && end !== t.loc) { err.textContent = 'Endereço lido (' + end + ') não é o da tarefa (' + t.loc + ').'; ruim = true; }
+        else if (!(q >= 0) || q > t.q + 1e-9) { err.textContent = 'Informe de 0 a ' + qtd(t.q) + ' ' + t.un + '.'; ruim = true; }
+        else if (q < t.q - 1e-9 && !mot) { err.textContent = 'Fez menos que a tarefa: escolha o motivo da diferença.'; ruim = true; }
+        return { numero: t.num, quantidade: q, motivo: q < t.q - 1e-9 ? mot : '', destino: arm ? end : '' };
+      });
+      if (ruim) return;
+      const dados = { itens, observacao: $('#tcObs').value.trim() };
+      if (epi && assinaEPI() && itens.some(i => i.quantidade > 0)) {
+        const ass = await coletarAssinatura(ts[0].pessoa, itens.filter(i => i.quantidade > 0).map(i => { const t = ts.find(x => x.num === i.numero); return { codigo: t.cod, quantidade: i.quantidade, ca: t.ca || '—' }; }), C.hoje, ts[0].dados.motivo || '');
+        if (!ass) return;
+        Object.assign(dados, { assinatura: ass.imagem, declaracao: ass.declaracao, dispositivo: navigator.userAgent });
+      }
+      const r = await gravar('confirmarTarefas', dados, e.target && document.body.contains(e.target) ? e.target : null,
+        r => (r.documento ? 'Confirmado. ' + (arm ? 'Transferência ' : 'Saída ') + r.documento + ' gravada.' : 'Tarefa(s) encerrada(s) sem movimento.') +
+          (r.restos ? ' Criada tarefa com o resto.' : '') + (r.bloqueados && r.bloqueados.length ? ' Endereço bloqueado para inventário: ' + r.bloqueados.join(', ') + '.' : ''));
+      if (r) fecharModal();
+    };
   }
 
   // ------------------------------------------------------------------ CONJUNTOS E FOTOS DE FERRAMENTAS
@@ -1829,7 +2955,7 @@
       (ab.length ? '<span class="selo repor">Incompleto</span>' : comp.length ? '<span class="selo ok">Completo</span>' : '') + '</div></div>' +
       (comp.length ? '<h4>Composição</h4><table class="comp-ed"><thead><tr><th>Peça</th><th class="num">Qtd</th><th class="num">Faltando</th></tr></thead><tbody>' +
         comp.map(c => '<tr><td>' + esc(c.peca) + '</td><td class="num">' + qtd(c.qtd) + '</td><td class="num">' + (falt[c.peca] ? '<strong style="color:var(--red)">' + qtd(falt[c.peca]) + '</strong>' : '—') + '</td></tr>').join('') + '</tbody></table>'
-        : '<p class="nota">Este material não tem composição cadastrada (Cadastros → Materiais → editar ' + esc(u.cod) + ').</p>') +
+        : '<p class="nota">Este material não tem composição cadastrada (WMS → Materiais → editar ' + esc(u.cod) + ').</p>') +
       (ab.length ? '<h4>Peças faltando</h4><table class="comp-ed"><tbody>' + ab.map(f => '<tr><td>' + (ed ? '<input type="checkbox" data-rp="' + f.id + '"> ' : '') + esc(f.peca) + (f.qtd !== 1 ? ' ×' + qtd(f.qtd) : '') + '</td><td class="nota">' +
         esc([fmtD(f.data), f.doc, f.pessoa && 'com ' + f.pessoa].filter(Boolean).join(' · ')) + '</td></tr>').join('') + '</tbody></table>' : '') +
       '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:10px"><button class="btn" type="button" id="cjChk">Imprimir checklist</button>' + (ed ? '<button class="btn" type="button" id="cjFalta">Registrar falta</button>' +
@@ -2045,11 +3171,11 @@
         { t: '', h: r => (ed ? '<button class="btn peq prim" type="button" data-insp="' + esc(r.pat) + '">Registrar ' + esc(r.ctl.toLowerCase()) + '</button> ' : '') + (C.inspecoes.some(i => i.pat === r.pat) ? '<button class="btn peq" type="button" data-hinsp="' + esc(r.pat) + '">Histórico</button>' : '') }
       ], lista, { ordem: { c: 0, d: 1 } });
       F._t = t;
-      corpo = '<p class="nota">Calibração, inspeção ou teste periódico das ferramentas e EPC. O controle e a periodicidade ficam no cadastro do material (Cadastros → Materiais). ' +
+      corpo = '<p class="nota">Calibração, inspeção ou teste periódico das ferramentas e EPC. O controle e a periodicidade ficam no cadastro do material (WMS → Materiais). ' +
         'Unidade vencida ou sem registro fica bloqueada para empréstimo; aviso ' + C.alertaInsp + ' dias antes de vencer (Administração → Configurações).</p>' +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="inBusca" placeholder="Patrimônio, item, equipe, local…" value="' + esc(F.buscaIn || '') + '"></div>' +
         '<div class="campo"><label>Mostrar</label><select id="inSit">' + [['pend', 'Vencidas, a vencer e sem registro'], ['vencida', 'Vencidas'], ['vence', 'A vencer'], ['sem', 'Sem registro'], ['ok', 'Em dia'], ['todas', 'Todas']].map(x => '<option value="' + x[0] + '"' + (x[0] === fi ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div></div>' +
-        (comCtl.length ? '<div id="tInsp">' + t.html + '</div>' : '<div class="vazio">Nenhum material com controle periódico. Configure em Cadastros → Materiais → editar a ferramenta ou o EPC → Controle periódico.</div>');
+        (comCtl.length ? '<div id="tInsp">' + t.html + '</div>' : '<div class="vazio">Nenhum material com controle periódico. Configure em WMS → Materiais → editar a ferramenta ou o EPC → Controle periódico.</div>');
     } else if (F.vista === 'faltas') {
       const fl = F.fltSit || 'abertas', b = norm(F.buscaFl);
       const lista = faltasT.filter(f => (fl === 'todas' || (fl === 'abertas' ? !f.reposta_em : f.reposta_em)) && (!b || norm([f.pat, f.peca, f.pessoa, f.doc, (C.mapaUn[f.pat] || {}).desc].join(' ')).includes(b)));
@@ -2097,7 +3223,7 @@
           '<p class="nota">Sem "dar entrada", as unidades precisam caber no saldo que já existe (ex.: entrou por NF). O patrimônio é o código do material + P + número: FEM-001-P01, FEM-001-P02…</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="uGerar">Gerar patrimônios</button></div></details>' : '') +
         (ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length ? '<p class="msg aviso" style="box-shadow:none;max-width:none">Sem foto (' + ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).length + '): ' +
-          esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em Cadastros → Materiais → editar o item.</p>' : '') +
+          esc(ferMats.filter(m => ehEmprestimo(m.fam) && !CONJ.fotos['M:' + m.cod]).map(m => m.cod).join(', ')) + '. Cadastre em WMS → Materiais → editar o item.</p>' : '') +
         (conf.length ? '<p class="msg erro" style="box-shadow:none">Conferir: ' + conf.map(x => esc(x.m.cod) + ' tem ' + x.n + ' unidade(s) cadastrada(s) para ' + x.total + ' no estoque/emprestadas').join(' · ') + '.</p>' : '') +
         '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label>Buscar</label><input type="search" id="uBusca" placeholder="Patrimônio, ' + A.item + ', modelo, série, local, pessoa…" value="' + esc(F.buscaUn || '') + '"></div>' +
         '<div class="campo"><label>Situação</label><select id="uSit"><option value="">Ativas</option>' + ['Disponível', 'Emprestada', 'Atrasada', 'Em manutenção', 'Baixada'].map(s => '<option' + (s === fs ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
@@ -2445,7 +3571,7 @@
         '<div class="rodape-form"><button class="btn" type="button" id="edCanc">Cancelar</button><button class="btn prim" type="button" id="edOk">Salvar</button></div>', 'peq');
       const fotoUn = () => {
         $('#edFt').innerHTML = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">' + (FU.mini ? '<img src="' + FU.mini + '" alt="" style="width:72px;height:72px;object-fit:cover">' : thumb(u.cod, '', 72)) +
-          '<div><p class="nota" style="margin:0 0 4px">' + (FU.mini ? 'Foto própria desta unidade.' : CONJ.fotos['M:' + u.cod] ? 'Usando a foto do material. Foto própria é opcional (ex.: estado da maleta).' : 'Sem foto: cadastre a do material em Cadastros → Materiais.') + '</p>' +
+          '<div><p class="nota" style="margin:0 0 4px">' + (FU.mini ? 'Foto própria desta unidade.' : CONJ.fotos['M:' + u.cod] ? 'Usando a foto do material. Foto própria é opcional (ex.: estado da maleta).' : 'Sem foto: cadastre a do material em WMS → Materiais.') + '</p>' +
           '<button class="btn peq" type="button" id="edFtB">' + (FU.mini ? 'Trocar foto da unidade' : 'Foto própria da unidade') + '</button>' + (FU.mini ? ' <button class="btn peq" type="button" id="edFtX">Usar a do material</button>' : '') + '</div></div>';
         $('#edFtB').onclick = async () => { const f = await escolherFoto(); if (!f) return; Object.assign(FU, f, { mudou: true }); fotoUn(); };
         if ($('#edFtX')) $('#edFtX').onclick = () => { Object.assign(FU, { mini: '', foto: null, mudou: true }); fotoUn(); };
@@ -2646,7 +3772,7 @@
   const CAMPOS_ETQ = {
     material: [['fds2', '2º QR da FDS (químicos)'], ['ca', 'CA (EPI)'], ['desc', 'Descrição'], ['famun', 'Família e unidade'], ['logo', 'Logo TPC'], ['lote', 'Lote e validade']],
     patrimonio: [['desc', 'Descrição'], ['ms', 'Modelo e série'], ['logo', 'Logo TPC'], ['rod', 'Faixa “Não remova”']],
-    endereco: [['desc', 'Posição'], ['famun', 'Área e tipo'], ['logo', 'Logo TPC']]
+    endereco: [['desc', 'Posição'], ['famun', 'Depósito e finalidade'], ['logo', 'Logo TPC']]
   };
   const MIDIA_ETQ = { a4: 'A4 para recortar (PDF)', rolo: 'Rolo (PDF)', zebra: 'Zebra (arquivo ZPL)', folha: 'Folha adesiva' };
   // tamanhos de fábrica: valem enquanto ninguém cadastrar os da operação (Admin. → Tamanhos de etiqueta)
@@ -2670,11 +3796,11 @@
     const om = [], pad = Math.max(1.2, Math.min(2.5, Math.min(w, h) * 0.06));
     if (tipo === 'patrimonio') return layoutPat(l, w, h, usa, om, pad);
     const end = tipo === 'endereco';
-    const o = end ? { cod: l.cod, desc: l.pos || '', linha3: 'Área ' + (l.area || '—') + ' · Tipo ' + (l.tipo || ''), rot: 'ENDEREÇO', curto: 'ENDEREÇO' }
+    const o = end ? { cod: l.cod, desc: l.pos || '', linha3: 'Depósito ' + (l.area || '—') + ' · ' + (l.tipo || ''), rot: 'ENDEREÇO', curto: 'ENDEREÇO' }
       : { cod: l.cod, desc: l.desc || '', linha3: [l.fam ? 'Família ' + l.fam : '', l.un ? 'Unidade ' + l.un : ''].filter(Boolean).join(' · '), rot: 'IDENTIFICAÇÃO DE MATERIAL', curto: 'MATERIAL',
         ca: l.ca || '', aviso: !!l.fds, fds: l.fds || '', lote: [l.lote ? 'Lote ' + l.lote : '', l.validade ? 'Validade ' + fmtD(l.validade) : '', l.entrada ? 'Entrada ' + fmtD(l.entrada) : ''].filter(Boolean).join(' · ') };
     const E = [], r = w / h, logoOk = usa('logo');
-    const nomes = { desc: end ? 'posição' : 'descrição', linha3: end ? 'área e tipo' : 'família e unidade', ca: 'CA', aviso: 'aviso de químico', lote: 'lote e validade' };
+    const nomes = { desc: end ? 'posição' : 'descrição', linha3: end ? 'depósito e finalidade' : 'família e unidade', ca: 'CA', aviso: 'aviso de químico', lote: 'lote e validade' };
     // itens de texto em ordem de exibição; pri = ordem em que saem quando falta espaço (maior sai primeiro)
     const itens = (tw, fsD) => {
       const it = [];
@@ -3223,7 +4349,7 @@
       if (!it.loc) {
         if (SIN[g.tipo] > 0) it.loc = it.mat.local;
         else { const com = Object.keys(sl).filter(k => sl[k] > 1e-9); it.loc = com.length === 1 ? com[0] : ((sl[it.mat.local] || 0) > 1e-9 ? it.mat.local : ''); }
-        if (!it.loc) { it.erros.push('informe o local (o material está em mais de um local ou sem local padrão)'); return; }
+        if (!it.loc) { it.erros.push('informe o local (o material está em mais de um local ou não tem endereço fixo na estratégia)'); return; }
       }
       const disp = sl[it.loc] || 0;
       if ((SIN[g.tipo] < 0 || transf) && it.q > disp + 1e-9) it.erros.push('saldo insuficiente em ' + it.loc + ' (' + qtd(Math.max(disp, 0)) + ' ' + it.mat.un + ')');
@@ -3276,10 +4402,10 @@
   }
 
   // ------------------------------------------------------------------ INVENTÁRIO
-  // sugestão de endereço para guardar: local padrão → onde já tem saldo → endereço vazio da mesma área
+  // sugestão de endereço para guardar (estratégia desligada): endereço fixo → onde já tem saldo → endereço vazio da mesma área
   function sugerirEndereco(m) {
     const at = c => C.mapaLoc[c] && C.mapaLoc[c].ativo && C.mapaLoc[c].tipoLoc === 'Armazenagem';
-    if (m.local && at(m.local)) return { cod: m.local, motivo: 'local padrão do material' };
+    if (m.local && at(m.local)) return { cod: m.local, motivo: 'endereço fixo da estratégia' };
     const com = Object.keys(m.locs).filter(k => m.locs[k] > 1e-9 && at(k)).sort((a, b) => m.locs[b] - m.locs[a]);
     if (com.length) return { cod: com[0], motivo: 'já tem saldo deste material' };
     const ocup = {}; C.mats.forEach(x => Object.keys(x.locs).forEach(k => { if (x.locs[k] > 1e-9) ocup[k] = true; }));
@@ -3289,12 +4415,18 @@
     return livre ? { cod: livre.cod, motivo: 'endereço vazio' + (livre.area === area ? ' na área da família' : '') } : { cod: '', motivo: '' };
   }
   // lista de separação: endereços com saldo de cada item (maior saldo primeiro)
-  function imprimirSeparacao(doc, para, itens) {
+  function imprimirSeparacao(doc, para, itens, prontas) {
     const w = window.open('', '_blank');
     if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
-    const linhas = [];
+    const linhas = prontas ? prontas.slice() : []; // prontas: linhas das tarefas de estoque (endereço e lote já definidos)
     itens.forEach(i => {
       const m = C.mapa[i.codigo]; if (!m) return;
+      const pl = ctlSaida(m) ? planoSaida(m, i.q, { cru: true }) : null;
+      if (pl && pl.partes.length) {
+        pl.partes.forEach(p => linhas.push({ loc: p.loc, m, q: p.q, saldo: m.locs[p.loc] || 0, lote: loteLig() ? (p.lote || 's/ lote') + (p.val ? ' · val ' + fmtCurto(p.val) : '') : '' }));
+        if (pl.falta > 1e-9) linhas.push({ loc: 'SEM SALDO', m, q: pl.falta, saldo: 0 });
+        return;
+      }
       let resta = i.q;
       Object.keys(m.locs).filter(k => m.locs[k] > 1e-9).sort((a, b) => m.locs[b] - m.locs[a]).forEach(k => {
         if (resta <= 1e-9) return;
@@ -3307,7 +4439,7 @@
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Separação ' + esc(doc) + '</title><style>@page{size:A4;margin:10mm}body{font-family:Raleway,Arial,sans-serif;font-size:10pt;color:#1d1d1b}' +
       'h1{font-size:14pt;color:#0047bb;margin:0}table{width:100%;border-collapse:collapse;margin-top:8px}th{background:#0047bb;color:#fff;text-align:left;padding:4px}td{border-bottom:1px solid #ccc;padding:6px 4px}td.n{text-align:right}td.q{width:22mm;border:1px solid #999}</style></head><body>' +
       '<h1>Lista de separação · ' + esc(doc) + '</h1><p>' + esc(para) + ' · ordenada por endereço</p><table><thead><tr><th>Endereço</th><th>Código</th><th>Material</th><th>Separar</th><th>UN</th><th>Saldo no endereço</th><th>Separado</th></tr></thead><tbody>' +
-      linhas.map(l => '<tr><td><strong>' + esc(l.loc) + '</strong></td><td>' + esc(l.m.cod) + '</td><td>' + esc(l.m.desc) + '</td><td class="n"><strong>' + qtd(l.q) + '</strong></td><td>' + esc(l.m.un) + '</td><td class="n">' + qtd(l.saldo) + '</td><td class="q"></td></tr>').join('') +
+      linhas.map(l => '<tr><td><strong>' + esc(l.loc) + '</strong></td><td>' + esc(l.m.cod) + (l.tarefa ? '<br><small>' + esc(l.tarefa) + '</small>' : '') + '</td><td>' + esc(l.m.desc) + (l.lote ? '<br><small>Lote ' + esc(l.lote) + '</small>' : '') + '</td><td class="n"><strong>' + qtd(l.q) + '</strong></td><td>' + esc(l.m.un) + '</td><td class="n">' + qtd(l.saldo) + '</td><td class="q"></td></tr>').join('') +
       '</tbody></table><p style="margin-top:14px">Separado por: ______________________ Data: ___/___/______</p><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>');
     w.document.close();
   }
@@ -3442,8 +4574,8 @@
       const locsArea = C.locais.filter(l => l.ativo && (!I.area || l.area === I.area));
       if (I.aba === 'geral') {
         abrir = '<div class="form-grade">' +
-          '<div class="campo"><label>Área</label><select id="vArea"><option value="">Todas</option>' + areasLoc.map(a => '<option' + (a.cod === I.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select></div>' +
-          '<div class="campo"><label>Endereço</label><select id="vLocal"><option value="">' + (I.area ? 'Todos da área ' + esc(I.area) : 'Todos os endereços') + '</option>' + locsArea.map(l => '<option' + (l.cod === I.local ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Tipo de depósito</label><select id="vArea"><option value="">Todos</option>' + areasLoc.map(a => '<option' + (a.cod === I.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select></div>' +
+          '<div class="campo"><label>Endereço</label><select id="vLocal"><option value="">' + (I.area ? 'Todos do tipo de depósito ' + esc(I.area) : 'Todos os endereços') + '</option>' + locsArea.map(l => '<option' + (l.cod === I.local ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Família</label><select id="vFam"><option value="">Todas</option>' + C.familias.map(f => '<option' + (f.nome === I.fam ? ' selected' : '') + '>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
           '<div class="campo"><label>Data da contagem</label><input type="date" id="vData" max="' + C.hoje + '"' + (C.fimFechado ? ' min="' + somaDias(C.fimFechado, 1) + '"' : '') + ' value="' + esc(I.data || C.hoje) + '"></div>' +
           '<div class="campo largo"><label>Observação</label><input type="text" id="vObs" value="' + esc(I.obs || '') + '"></div></div>';
@@ -3456,7 +4588,7 @@
           const todos = comSaldo.concat(I.locsX.filter(l => !comSaldo.includes(l)));
           const marcados = todos.filter(l => !I.locsOff[l]);
           tabelaLoc = '<table class="comp-ed" style="margin-top:8px"><thead><tr><th style="width:34px"></th><th>Endereço</th><th class="num">Saldo no sistema</th><th></th></tr></thead><tbody>' +
-            (todos.length ? todos.map(l => '<tr><td><input type="checkbox" data-vil="' + esc(l) + '"' + (I.locsOff[l] ? '' : ' checked') + '></td><td><strong>' + esc(l) + '</strong>' + (l === m.local ? ' <span class="nota">(local padrão)</span>' : '') + '</td><td class="num">' + qtd(m.locs[l] || 0) + ' ' + esc(m.un) + '</td><td>' +
+            (todos.length ? todos.map(l => '<tr><td><input type="checkbox" data-vil="' + esc(l) + '"' + (I.locsOff[l] ? '' : ' checked') + '></td><td><strong>' + esc(l) + '</strong>' + (m.fixos.includes(l) ? ' <span class="nota">(endereço fixo)</span>' : '') + '</td><td class="num">' + qtd(m.locs[l] || 0) + ' ' + esc(m.un) + '</td><td>' +
               (comSaldo.includes(l) ? '' : '<button class="btn peq" type="button" data-vilx="' + esc(l) + '">Tirar</button>') + '</td></tr>').join('') : '<tr><td colspan="4" class="nota">Sem saldo em nenhum endereço.</td></tr>') + '</tbody></table>' +
             '<div class="linha-acoes" style="justify-content:flex-start;gap:6px;margin-top:8px"><span style="min-width:260px">' + selLocal('vLocAdd', m.local && !todos.includes(m.local) ? m.local : '', { soAtivos: true, todos: 'Escolha o endereço…' }) + '</span><button class="btn peq" type="button" id="vLocAddB">Adicionar endereço</button></div>' +
             '<p class="nota">' + (marcados.length ? 'Serão contados <strong>' + marcados.length + '</strong> endereço(s). O que for encontrado num endereço sem saldo entra como sobra (A01); o que não for encontrado num endereço com saldo sai como falta (A02).'
@@ -3557,40 +4689,51 @@
     if ($('#tInv')) ligarTabela($('#tInv'), hist);
   }
 
+  /** linha do inventário por lote: chave igual à do Code.gs (chaveInv_) */
+  function chaveInv(cod, loc, lote, val, ent) { const l = [String(lote || '').trim().toUpperCase(), val || '', ent || '']; return String(cod) + '|' + String(loc || '').toUpperCase() + (l.join('') ? '|' + l.join('|') : ''); }
+  function loteInv(x) { const lote = String(x['Lote'] || '').trim(), val = dataStr(x['Validade']), ent = dataStr(x['Entrada do lote']); return { lote, val, ent, k: chaveInv(x['Código'], x['Local'], lote, val, ent) }; }
+  function txtLoteInv(x) { const l = loteInv(x); return l.lote || l.val || l.ent ? '<br><span class="nota">lote ' + esc(l.lote || 's/ lote') + (l.val ? ' · val ' + fmtD(l.val) : '') + (l.ent ? ' · entrou ' + fmtD(l.ent) : '') + '</span>' : ''; }
   // contagem cega: não mostra saldo do sistema nem diferença
   function renderContagem(el, inv) {
     const K = UI.invCont;
     const etapa = inv.status === 'Em contagem' ? 1 : 2;
     const linhas = itensDoInv(inv.id).filter(x => etapa === 1 || precisaRecontar(x))
-      .map(x => ({ cod: String(x['Código']), desc: x['Material'], loc: String(x['Local']).toUpperCase(), k: x['Código'] + '|' + String(x['Local']).toUpperCase() }))
-      .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, k: x.cod + '|' + x.loc, extra: true })))
+      .map(x => Object.assign({ cod: String(x['Código']), desc: x['Material'], loc: String(x['Local']).toUpperCase() }, loteInv(x)))
+      .concat(K.extras.map(x => ({ cod: x.cod, desc: (C.mapa[x.cod] || {}).desc || '', loc: x.loc, lote: x.lote || '', val: x.val || '', ent: '', k: chaveInv(x.cod, x.loc, x.lote, x.val, ''), extra: true })))
       .sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true }) || a.cod.localeCompare(b.cod));
     const feitos = linhas.filter(r => K.cont[r.k] !== undefined && K.cont[r.k] !== '').length;
+    const porLote = loteLig() || linhas.some(r => r.lote || r.val || r.ent);
     el.innerHTML = '<h2 class="secao">' + esc(inv.id) + ' · ' + (etapa === 1 ? '1ª contagem' : '2ª contagem') + '</h2>' +
       '<p class="nota">' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + '. Contagem cega: conte o que está fisicamente em cada endereço e digite a quantidade. Item não encontrado = 0.' +
       (etapa === 2 ? ' Reconte estes itens com atenção.' : '') + '</p>' +
       '<div class="linha-acoes"><span class="nota">' + feitos + ' de ' + linhas.length + ' digitados · ordenado por endereço</span><span><button class="btn" type="button" id="kVoltar">Voltar</button> <button class="btn prim" type="button" id="kGravar">Registrar ' + etapa + 'ª contagem</button></span></div>' +
-      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th></tr></thead><tbody>' +
-      linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td><td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
+      '<div class="tab-wrap"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th>' + (porLote ? '<th class="sem-ordem">Lote</th><th class="sem-ordem">Validade</th><th class="sem-ordem">Entrada</th>' : '') + '<th class="sem-ordem">UN</th><th class="sem-ordem num">Contado</th></tr></thead><tbody>' +
+      linhas.map(r => '<tr><td><strong>' + esc(r.loc) + '</strong></td><td><strong>' + esc(r.cod) + '</strong> ' + esc(r.desc) + (r.extra ? ' <span class="selo maximo">encontrado fora da lista</span>' : '') + '</td>' +
+        (porLote ? '<td>' + esc(r.lote || (r.val || r.ent ? 's/ lote' : '')) + '</td><td>' + fmtD(r.val) + '</td><td>' + fmtD(r.ent) + '</td>' : '') + '<td>' + esc((C.mapa[r.cod] || {}).un || '') + '</td>' +
         '<td class="num"><input type="number" min="0" step="any" style="width:110px;text-align:right" data-cont="' + esc(r.k) + '" value="' + esc(K.cont[r.k] == null ? '' : K.cont[r.k]) + '"></td></tr>').join('') +
       '</tbody></table></div>' +
       (etapa === 1 ? '<details class="painel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Achou um material que não está na lista?</summary>' + dlMateriais() +
         '<div class="itens-add2" style="margin-top:10px"><div class="campo mat"><label>Material</label><input type="text" id="xMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
-        '<div class="campo"><label>Endereço onde foi encontrado</label>' + selLocal('xLoc', '', { soAtivos: true }) + '</div><button class="btn" type="button" id="xAdd">Incluir na contagem</button></div></details>' : '');
+        '<div class="campo"><label>Endereço onde foi encontrado</label>' + selLocal('xLoc', '', { soAtivos: true }) + '</div>' +
+        (loteLig() ? '<div class="campo"><label>Lote</label><input type="text" id="xLote" style="text-transform:uppercase"></div><div class="campo"><label>Validade</label><input type="date" id="xVal"></div>' : '') +
+        '<button class="btn" type="button" id="xAdd">Incluir na contagem</button></div>' +
+        (loteLig() ? '<p class="nota">Material que controla validade: informe o lote e a validade do que achou (um lote que não está na lista entra com saldo 0 no sistema).</p>' : '') + '</details>' : '');
     $$('[data-cont]', el).forEach(i => i.oninput = () => { K.cont[i.dataset.cont] = i.value; });
     $$('[data-just]', el).forEach(i => i.oninput = () => { K.just[i.dataset.just] = i.value; });
     $('#kVoltar').onclick = () => { UI.invCont = null; renderInventario(); };
     if ($('#xAdd')) $('#xAdd').onclick = () => {
       const m = matDoTexto($('#xMat').value), loc = $('#xLoc').value;
       if (!m || !loc) { toast('Escolha o material e o endereço.', 'erro'); return; }
-      if (linhas.some(r => r.k === m.cod + '|' + loc)) { toast('Este item já está na lista.', 'erro'); return; }
-      K.extras.push({ cod: m.cod, loc }); renderInventario();
+      const porL = loteLig() && m.val, lote = porL ? $('#xLote').value.trim().toUpperCase() : '', val = porL ? $('#xVal').value : '';
+      if (porL && !val) { toast('Informe a validade (material controla validade).', 'erro'); return; }
+      if (porL ? linhas.some(r => r.cod === m.cod && r.loc === loc && (r.lote || '') === lote && (r.val || '') === val) : linhas.some(r => r.k === m.cod + '|' + loc)) { toast('Este item já está na lista.', 'erro'); return; }
+      K.extras.push({ cod: m.cod, loc, lote, val }); renderInventario();
     };
     $('#kGravar').onclick = async e => {
       const falta = linhas.filter(r => K.cont[r.k] === undefined || K.cont[r.k] === '');
       if (falta.length) { toast('Faltam ' + falta.length + ' itens sem contagem. Digite 0 para o que não foi encontrado.', 'erro'); return; }
-      const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
-      const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, contado: num(K.cont[r.k]) }));
+      const lista = linhas.filter(r => !r.extra).map(r => ({ codigo: r.cod, local: r.loc, lote: r.lote, validade: r.val, entradaLote: r.ent, contado: num(K.cont[r.k]), justificativa: K.just[r.k] || '' }));
+      const extras = linhas.filter(r => r.extra).map(r => ({ codigo: r.cod, local: r.loc, lote: r.lote, validade: r.val, contado: num(K.cont[r.k]) }));
       if (!confirmar('Registrar a ' + etapa + 'ª contagem de ' + linhas.length + ' itens? Depois de registrada, a contagem não pode ser alterada.')) return;
       const r = await gravar('contarInventario', { id: inv.id, itens: lista, extras }, e.target, etapa + 'ª contagem registrada.');
       if (r) { UI.invCont = null; renderInventario(); }
@@ -3605,12 +4748,12 @@
       '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br><strong>' + dif.length + ' diferença(s)</strong> confirmadas na 2ª contagem, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
       'Informe o motivo de cada uma e envie para a aprovação do administrador.</p>' +
       '<div class="tab-wrap" style="max-height:380px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo <span class="obr">*</span></th></tr></thead><tbody>' +
-      dif.map((x, i) => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+      dif.map((x, i) => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + txtLoteInv(x) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
         '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td>' +
         '<td><input type="text" style="min-width:220px;width:100%" data-mot="' + i + '" value="' + esc(x['Justificativa'] || '') + '" placeholder="Ex.: perda, consumo sem registro, erro de lançamento"></td></tr>').join('') +
       '</tbody></table></div><div class="rodape-form"><button class="btn prim" type="button" id="ajEnviar">Enviar para aprovação</button></div>', 'largo');
     $('#ajEnviar').onclick = async e => {
-      const itens = dif.map((x, i) => ({ codigo: x['Código'], local: x['Local'], justificativa: $('[data-mot="' + i + '"]').value.trim() }));
+      const itens = dif.map((x, i) => { const l = loteInv(x); return { codigo: x['Código'], local: x['Local'], lote: l.lote, validade: l.val, entradaLote: l.ent, justificativa: $('[data-mot="' + i + '"]').value.trim() }; });
       const falta = itens.filter(x => !x.justificativa);
       if (falta.length) { toast('Informe o motivo de todas as diferenças (' + falta.length + ' sem motivo).', 'erro'); return; }
       if (await gravar('justificarInventario', { id: inv.id, itens }, e.target, r => r.status === 'Concluído' ? 'Ajustes lançados (abaixo do limite de aprovação). Inventário concluído.' : 'Enviado para a aprovação do administrador.')) { fecharModal(); renderInventario(); }
@@ -3625,7 +4768,7 @@
       '<p>' + esc(rotEscopoInv(inv)) + ' · data ' + fmtD(inv.data) + ' · 1ª contagem: ' + esc(inv.c1) + ' · 2ª: ' + esc(inv.c2) + '<br>' + qtd(itens.length) + ' itens contados, <strong>' + dif.length + ' com diferença</strong>, ajuste líquido <strong>' + brl(tot) + '</strong>. ' +
       'Aprovando, o sistema lança A01 (sobra) e A02 (falta) com o documento IV e libera os itens.</p>' +
       '<div class="tab-wrap" style="max-height:360px;overflow:auto"><table><thead><tr><th class="sem-ordem">Endereço</th><th class="sem-ordem">Material</th><th class="sem-ordem num">Sistema</th><th class="sem-ordem num">1ª</th><th class="sem-ordem num">2ª</th><th class="sem-ordem num">Diferença</th><th class="sem-ordem num">Valor</th><th class="sem-ordem">Motivo</th></tr></thead><tbody>' +
-      dif.map(x => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
+      dif.map(x => '<tr><td>' + esc(x['Local']) + '</td><td><strong>' + esc(x['Código']) + '</strong> ' + esc(x['Material']) + txtLoteInv(x) + '</td><td class="num">' + qtd(x['Saldo no sistema']) + '</td><td class="num">' + qtd(x['Contagem 1']) + '</td><td class="num">' + qtd(x['Contagem 2']) + '</td>' +
         '<td class="num"><strong style="color:var(--red)">' + (num(x['Diferença']) > 0 ? '+' : '') + qtd(x['Diferença']) + '</strong></td><td class="num">' + brl(x['Valor da diferença']) + '</td><td>' + esc(x['Justificativa']) + '</td></tr>').join('') +
       '</tbody></table></div><div class="campo" style="margin-top:12px"><label>Observação / motivo (obrigatório para rejeitar)</label><input type="text" id="apMot"></div>' +
       '<div class="rodape-form"><button class="btn" type="button" id="apRej">Rejeitar (não ajusta)</button><button class="btn prim" type="button" id="apOk">Aprovar e lançar ajustes</button></div>');
@@ -3685,12 +4828,18 @@
   function selCad(id) { UI.sel = UI.sel || {}; const set = UI.sel[id] = UI.sel[id] || new Set(); return { id, set, key: r => r.cod, mudou: renderCadastros }; }
   function barraSel(t) {
     const S = t && t.opc.sel; if (!S || !S.set.size) return '';
-    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button><button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
+    return '<div class="barra-sel"><strong>' + S.set.size + ' selecionado(s)</strong><button class="btn prim peq" type="button" id="selEditar">Editar selecionados</button>' + (S.id === 'cadMat' ? '<button class="btn peq" type="button" id="selEst">Aplicar estratégia</button>' : '') + (S.id === 'cadLoc' ? '<button class="btn perigo peq" type="button" id="selExcl">Excluir selecionados (' + S.set.size + ')</button>' : '') + '<button class="btn peq" type="button" id="selEtq">Imprimir etiquetas dos selecionados (' + S.set.size + ')</button><button class="btn peq" type="button" id="selLimpar">Limpar seleção</button></div>';
   }
   function ligarBarraSel(el, t) {
     const S = t && t.opc.sel; if (!S) return;
     if ($('#selLimpar', el)) $('#selLimpar', el).onclick = () => { S.set.clear(); renderCadastros(); };
     if ($('#selEditar', el)) $('#selEditar', el).onclick = () => S.id === 'cadLoc' ? editarLoteLocais(S.set) : editarLoteMateriais(S.set);
+    if ($('#selEst', el)) $('#selEst', el).onclick = () => aplicarEstLote(S.set);
+    if ($('#selExcl', el)) $('#selExcl', el).onclick = async e => {
+      const cods = [...S.set];
+      if (await excluirCad('Excluir ' + cods.length + ' endereço(s)? Eles saem do cadastro de vez; o código continua só no histórico das movimentações.\n\n' + cods.slice(0, 30).join(', ') + (cods.length > 30 ? '…' : ''),
+        'excluirLocais', { codigos: cods }, e.target, r => r.excluidos + ' endereço(s) excluído(s).')) S.set.clear();
+    };
     if ($('#selEtq', el)) $('#selEtq', el).onclick = () => {
       if (S.id === 'cadLoc') imprimirEtiquetasEnd(C.locais.filter(l => S.set.has(l.cod)));
       else { const ms = C.mats.filter(m => S.set.has(m.cod)).map(m => C.mapa[m.cod] || m); if (ms.length > 300) { toast('Selecione até 300 itens para gerar etiquetas.', 'erro'); return; } abrirEtiquetasMaterial([].concat.apply([], ms.map(m => linhasEtiqueta(m))), 'Etiquetas · ' + ms.length + ' material(is) selecionado(s)'); }
@@ -3702,6 +4851,9 @@
     ' data-orig="' + esc(v === undefined || v === null ? '' : v) + '" value="' + esc(v === undefined || v === null ? '' : v) + '"' + (v === undefined ? ' placeholder="Vários · manter como está"' : '') + '></div>';
   const simNaoLote = (id, rot, v, sim, nao) => '<div class="campo"><label>' + rot + '</label><select id="' + id + '" data-orig="' + (v === undefined ? '' : v ? '1' : '0') + '">' +
     (v === undefined ? '<option value="">Vários · manter como está</option>' : '') + '<option value="1"' + (v === true ? ' selected' : '') + '>' + sim + '</option><option value="0"' + (v === false ? ' selected' : '') + '>' + nao + '</option></select></div>';
+  /** lista de opções no lote: com "Vários · manter como está" quando os valores são diferentes */
+  const selLoteOpc = (id, rot, v, opts) => '<div class="campo"><label for="' + id + '">' + rot + '</label><select id="' + id + '" data-orig="' + esc(v === undefined ? '' : v) + '">' +
+    (v === undefined ? '<option value="" selected>Vários · manter como está</option>' + opts('').replace(' selected', '') : opts(v)) + '</select></div>';
   /** campos que mudaram: { id: valor } */
   const mudados = ids => { const o = {}; ids.forEach(id => { const x = $('#' + id); if (x && x.value !== x.dataset.orig && !(x.value === '' && x.dataset.orig === '' )) o[id] = x.value; }); return o; };
   /** "O CA não confere": devolve true em "Salvar mesmo assim" */
@@ -3753,45 +4905,62 @@
     if (!lista.length) { set.clear(); renderCadastros(); return; }
     const areas = Array.from(new Set(lista.map(l => l.area)));
     abrirModal('Editar ' + lista.length + ' endereço(s)', '<p class="nota">' + esc(lista.slice(0, 12).map(l => l.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
-      '<div class="form-grade">' + campoLote('loDesc', 'Descrição', 'text', comum(lista, l => l.desc || '')) + simNaoLote('loAtivo', 'Situação', comum(lista, l => !!l.ativo), 'Ativo', 'Inativo') + '</div>' +
-      '<p class="nota">Só aparecem os campos que podem ser iguais para todos. ' + (areas.length > 1 ? 'Área e tipo não mudam (são ' + areas.length + ' áreas diferentes). ' : 'Área e tipo não mudam. ') + 'Campos que você não alterar ficam como estão em cada endereço.</p>' +
+      '<div class="form-grade">' + campoLote('loDesc', 'Descrição', 'text', comum(lista, l => l.desc || '')) + simNaoLote('loAtivo', 'Situação', comum(lista, l => !!l.ativo), 'Ativo', 'Inativo') +
+      selLoteOpc('loTP', 'Tipo de posição', comum(lista, l => l.tipoPos), optsTP) +
+      (areas.length === 1 ? selLoteOpc('loAArm', 'Área de armazenamento', comum(lista, l => l.aArm), v => optsAArm(areas[0], v)) : '') +
+      simNaoLote('loBlE', 'Bloqueio de entrada', comum(lista, l => !!l.blEnt), 'Bloqueado', 'Livre') + simNaoLote('loBlS', 'Bloqueio de saída', comum(lista, l => !!l.blSai), 'Bloqueado', 'Livre') +
+      campoLote('loMot', 'Motivo do bloqueio', 'text', comum(lista, l => l.motBloq || '')) + '</div>' +
+      (areas.length > 1 ? '<p class="nota">A área de armazenamento só aparece quando todos os endereços são do mesmo tipo de depósito.</p>' : '') +
+      '<p class="nota">Só aparecem os campos que podem ser iguais para todos. ' + (areas.length > 1 ? 'Tipo de depósito e finalidade não mudam (são ' + areas.length + ' tipos de depósito diferentes). ' : 'Tipo de depósito e finalidade não mudam. ') + 'Campos que você não alterar ficam como estão em cada endereço.</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="loCanc">Cancelar</button><button class="btn prim" type="button" id="loOk">Salvar em ' + lista.length + ' endereço(s)</button></div>');
     $('#loCanc').onclick = fecharModal;
     $('#loOk').onclick = () => {
-      const m = mudados(['loDesc', 'loAtivo']);
+      const m = mudados(['loDesc', 'loAtivo', 'loTP', 'loAArm', 'loBlE', 'loBlS', 'loMot']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
-      gravarLote('Editar endereços', lista, 'salvarLocal', l => ({ codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo }), set);
+      const semMotivo = lista.filter(l => ('loBlE' in m ? m.loBlE === '1' : l.blEnt) || ('loBlS' in m ? m.loBlS === '1' : l.blSai)).some(l => !('loMot' in m ? m.loMot.trim() : l.motBloq));
+      if (('loBlE' in m || 'loBlS' in m || 'loMot' in m) && semMotivo) { toast('Informe o motivo do bloqueio.', 'erro'); if ($('#loMot')) $('#loMot').focus(); return; }
+      gravarLote('Editar endereços', lista, 'salvarLocal', l => {
+        const d = { codigo: l.cod, descricao: 'loDesc' in m ? m.loDesc.trim() : (l.desc || ''), ativo: 'loAtivo' in m ? m.loAtivo === '1' : !!l.ativo };
+        if ('loTP' in m) d.tipoPos = m.loTP;
+        if ('loAArm' in m) d.areaArm = m.loAArm;
+        if ('loBlE' in m || 'loBlS' in m || 'loMot' in m) {
+          d.bloqEnt = 'loBlE' in m ? m.loBlE === '1' : l.blEnt; d.bloqSai = 'loBlS' in m ? m.loBlS === '1' : l.blSai; d.motivoBloq = 'loMot' in m ? m.loMot.trim() : l.motBloq;
+          if ((d.bloqEnt || d.bloqSai) && !d.motivoBloq) return 'informe o motivo do bloqueio';
+        }
+        return d;
+      }, set);
     };
   }
   function editarLoteMateriais(set) {
     const lista = C.mats.filter(m => set.has(m.cod));
     if (!lista.length) { set.clear(); renderCadastros(); return; }
-    const locC = comum(lista, m => m.local || '');
     abrirModal('Editar ' + lista.length + ' material(is)', '<p class="nota">' + esc(lista.slice(0, 12).map(m => m.cod).join(', ') + (lista.length > 12 ? ' e mais ' + (lista.length - 12) : '')) + '</p>' +
       '<div class="form-grade">' +
       campoLote('lmUn', 'Unidade', 'text', comum(lista, m => m.un), ' list="dlUnL" style="text-transform:uppercase"') +
-      '<div class="campo"><label>Local padrão</label>' + selLocal('lmLocal', locC || '', { soAtivos: true, todos: locC === undefined ? 'Vários · manter como está' : '— nenhum —' }).replace('<select id="lmLocal"', '<select id="lmLocal" data-orig="' + esc(locC || '') + '"') + '</div>' +
       campoLote('lmMin', 'Estoque mínimo', 'number', comum(lista, m => m.min), ' min="0" step="any"') +
       campoLote('lmMax', 'Estoque máximo', 'number', comum(lista, m => m.max), ' min="0" step="any"') +
       campoLote('lmPrazo', 'Prazo de reposição (dias)', 'number', comum(lista, m => m.prazoProprio == null ? '' : m.prazoProprio), ' min="0" step="1"') +
       simNaoLote('lmVal', 'Validade / lote', comum(lista, m => !!m.val), 'Controla', 'Não controla') +
       simNaoLote('lmAtivo', 'Situação', comum(lista, m => !!m.ativo), 'Ativo', 'Inativo') +
       campoLote('lmObs', 'Observação', 'text', comum(lista, m => m.obs || '')) +
+
+      selLoteOpc('lmCtlS', 'Controle de saída', comum(lista, m => m.ctlSaida), optsCtl) +
       '</div><datalist id="dlUnL">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option value="' + u + '">').join('') + '</datalist>' +
       '<p class="nota">Só aparecem os campos que podem ser iguais para todos: descrição, família, CA e custo são de cada item e não aparecem aqui. Campos que você não alterar ficam como estão em cada material.' +
-      (locC === undefined ? '' : ' Para o local padrão, "— nenhum —" tira o local padrão.') + '</p>' +
+      ' Onde guardar fica na estratégia de armazenagem (endereço fixo).</p>' +
       '<div class="rodape-form"><button class="btn" type="button" id="lmCanc">Cancelar</button><button class="btn prim" type="button" id="lmOk">Salvar em ' + lista.length + ' material(is)</button></div>');
     $('#lmCanc').onclick = fecharModal;
     $('#lmOk').onclick = async () => {
-      const m = mudados(['lmUn', 'lmLocal', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs']);
+      const m = mudados(['lmUn', 'lmMin', 'lmMax', 'lmPrazo', 'lmVal', 'lmAtivo', 'lmObs', 'lmCtlS']);
       if (!Object.keys(m).length) { toast('Nada foi alterado.', 'erro'); return; }
       if ('lmUn' in m && !m.lmUn.trim()) { toast('A unidade não pode ficar vazia.', 'erro'); return; }
       const montar = it => {
-        const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un, local: 'lmLocal' in m ? m.lmLocal : (it.local || ''),
+        const d = { codigo: it.cod, descricao: it.desc, familia: it.fam, unidade: 'lmUn' in m ? m.lmUn.trim().toUpperCase() : it.un,
           minimo: 'lmMin' in m ? num(m.lmMin) : it.min, maximo: 'lmMax' in m ? num(m.lmMax) : it.max, ca: it.caPadrao || '', prazo: 'lmPrazo' in m ? m.lmPrazo : (it.prazoProprio == null ? '' : it.prazoProprio),
           ultimoCusto: it.uc > 0 ? it.uc.toFixed(2) : '', validade: 'lmVal' in m ? m.lmVal === '1' : !!it.val, ativo: 'lmAtivo' in m ? m.lmAtivo === '1' : !!it.ativo,
           observacao: 'lmObs' in m ? m.lmObs.trim() : (it.obs || ''), modelo: '', variacao: '' };
         if (d.maximo && d.minimo > d.maximo) return 'mínimo maior que o máximo';
+        if ('lmCtlS' in m) d.armaz = { altura: it.alt || '', largura: it.larg || '', profundidade: it.prof || '', peso: it.peso || '', controleSaida: m.lmCtlS };
         return d;
       };
       const dados = lista.map(montar), bt = $('#lmOk'), rotulo = bt.textContent;
@@ -3811,15 +4980,19 @@
     };
   }
 
+  /** Materiais e Endereços ficam no menu WMS; o resto em Gestão → Cadastros (mesma função de desenho) */
+  function cadWms() { return UI.aba === 'wmsMateriais' ? 'materiais' : UI.aba === 'wmsEnderecos' ? 'locais' : ''; }
   function renderCadastros() {
-    const el = $('#aba-cadastros');
+    const wms = cadWms();
+    const el = $('#aba-' + (wms ? UI.aba : 'cadastros'));
     const todas = { materiais: 'Materiais', cas: 'CAs (EPI)', locais: 'Endereços', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' }, subs = {};
-    Object.keys(todas).forEach(k => { if (verMod(CAD_MOD[k])) subs[k] = todas[k]; });
+    Object.keys(todas).forEach(k => { if ((wms ? k === wms : k !== 'materiais' && k !== 'locais') && (verMod(CAD_MOD[k]) || (k === 'locais' && wms && verMod('cad_armazenagem')))) subs[k] = todas[k]; });
+    if (wms) UI.cad = wms;
     if (!Object.keys(subs).length) { el.innerHTML = '<p class="nota">Sem acesso.</p>'; return; }
     if (!subs[UI.cad]) { UI.cad = Object.keys(subs)[0]; UI.edit = null; }
     renderCadastrosCore(el, subs);
     if (!gravaMod(CAD_MOD[UI.cad])) somenteLeitura(el);
-    edicaoEmJanela(el, renderCadastros);
+    listaFicha(el, renderCadastros);
   }
   function renderCadastrosCore(el, subs) {
     const sub = UI.cad;
@@ -3836,7 +5009,7 @@
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Família', k: r => r.fam, h: r => esc(r.fam) },
         { t: 'UN', k: r => r.un, h: r => esc(r.un) },
-        { t: 'Local padrão', k: r => r.local, h: r => esc(r.local) },
+        { t: 'Endereço fixo', k: r => r.local, h: r => r.fixos.length ? esc(r.fixos.join(', ')) : '<span class="nota">—</span>' },
         { t: 'Mín.', num: 1, k: r => r.min, h: r => qtd(r.min) },
         { t: 'Máx.', num: 1, k: r => r.max, h: r => qtd(r.max) },
         { t: 'Último custo', num: 1, k: r => r.uc, h: r => r.uc > 0 ? brl(r.uc) : '<span class="nota">—</span>' },
@@ -3851,7 +5024,6 @@
         (E ? '' : '<div class="campo"><label>Modelo</label><select id="cModelo"><option value="">Novo modelo</option></select><span class="nota">Para outro tamanho ou cor de um item já cadastrado, escolha o modelo dele</span><div id="cModAviso" class="aviso-leitura oculto"></div></div>' +
           '<div class="campo"><label>Variação <span class="nota">(tamanho ou cor)</span></label><input type="text" id="cVar" list="dlVar" maxlength="3" style="text-transform:uppercase" placeholder="Ex.: 42, G, AZ"><datalist id="dlVar">' + ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XXG', 'AZ', 'BR', 'CZ', 'AM', 'VM'].map(v => '<option>' + v + '</option>').join('') + '</datalist></div>') +
         '<div class="campo"><label>Unidade <span class="obr">*</span></label><input type="text" id="cUn" list="dlUn" value="' + esc(E ? E.un : '') + '" placeholder="UN, CJ, JG, L, KG, PCT, CX, M, PAR"><datalist id="dlUn">' + ['UN', 'CJ', 'JG', 'PCT', 'CX', 'L', 'ML', 'KG', 'G', 'M', 'PAR', 'RL', 'GL', 'FD'].map(u => '<option>' + u + '</option>').join('') + '</datalist></div>' +
-        '<div class="campo"><label>Local padrão</label>' + selLocal('cLocal', E ? E.local : '', { soAtivos: true }) + '</div>' +
         (CFG.nuvem
           ? '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><div class="campo-ca"><input type="text" id="cCA" inputmode="numeric" value="' + esc(E ? E.caPadrao : '') + '" placeholder="Nº do CA"><button class="btn" type="button" id="cCAok">Consultar</button></div><span class="nota">Confere com a base oficial do CAEPI</span></div>'
           : '<div class="campo"><label>CA padrão <span class="nota">(só EPI)</span></label><select id="cCA"><option value="">—</option>' + C.cas.filter(c => c.ativo || (E && c.ca === E.caPadrao)).map(c => '<option value="' + esc(c.ca) + '"' + (E && E.caPadrao === c.ca ? ' selected' : '') + '>' + esc(c.ca + ' · ' + String(c.tipo).replace(/^EPI\s*-\s*/i, '') + ' · ' + c.fab) + '</option>').join('') + '</select></div>') +
@@ -3866,8 +5038,9 @@
         '<div class="campo obs"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '<div class="marcas"><label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
+        blocoArmzMaterial(E) +
         (CFG.nuvem ? '<div class="campo largo oculto" id="caRes"></div>' : '') +
-        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. O local padrão é onde o material costuma ficar: ele já vem escolhido nas entradas. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
+        '</div><p class="nota">O código segue TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o tipo vem da família, o modelo é o produto (fabricante, referência e CA) e a variação é o tamanho ou a cor, quando houver. A família não muda depois do cadastro. Onde o material fica (endereço fixo) é definido na seção Estratégia de armazenagem. O saldo pode estar em vários locais (veja no Estoque). Para lançar o saldo inicial, use uma Entrada' + (CFG.nuvem ? '' : ' (ou a aba CargaInicial da planilha)') + '.</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn" type="button" id="cEtq">Imprimir etiqueta</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">' + (E ? 'Salvar alterações' : 'Cadastrar material') + '</button></div></div>';
     }
     if (sub === 'cas') {
@@ -3907,7 +5080,7 @@
     if (sub === 'locais') {
       const nMat = {}, nSaldo = {}, valor = {};
       C.mats.forEach(m => {
-        if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1;
+        if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; });
         Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } });
       });
       t = tabela('cadLoc', [
@@ -3915,7 +5088,7 @@
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Área', k: r => r.area, h: r => esc(r.area) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
-        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Endereço fixo de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
         { t: 'Valor no local', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
@@ -3960,7 +5133,7 @@
         '<label class="check"><input type="checkbox" id="ckObr"' + (!E || E.obrig ? ' checked' : '') + '> Obrigatório</label>' +
         (E ? '<label class="check"><input type="checkbox" id="ckAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
         '<div id="ckPerg"></div>' +
-        '<p class="nota">Ligue o modelo a cada material (Cadastros → Materiais → Checklist digital) ou como padrão da família (Cadastros → Famílias). Alterar o modelo não muda checklists já respondidos. ' +
+        '<p class="nota">Ligue o modelo a cada material (WMS → Materiais → Checklist digital) ou como padrão da família (Cadastros → Famílias). Alterar o modelo não muda checklists já respondidos. ' +
         (chkLigado() ? '' : '<strong>O checklist digital está desligado em Admin. → Configurações.</strong>') + '</p>' +
         '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="cSalvar">Salvar</button></div></div>';
     }
@@ -4013,8 +5186,7 @@
     const permSub = { materiais: 'materiais', cas: 'materiais', locais: 'locais', pessoas: 'pessoas', frentes: 'pessoas', checklists: 'materiais', destinos: 'destinos', familias: 'familias' }[sub];
     const editavel = pode(permSub);
     if (!editavel) { corpo = '<p class="nota">Seu perfil pode consultar este cadastro, mas não alterar.</p>'; t.opc.clique = null; }
-    el.innerHTML = '<h2 class="secao">Cadastros</h2>' +
-      '<div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === sub ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>' +
+    el.innerHTML = subAbasCad(subs) +
       corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + (editavel ? barraSel(t) : '') + t.html.replace(/ clicavel/g, editavel ? ' clicavel' : '') + '</div>' + (editavel ? '<p class="nota">Clique numa linha para editar' + (t.opc.sel ? ', ou marque várias para editar de uma vez' : '') + '.</p>' : '');
     ligarBarraSel(el, t); ligarBuscaCad(el);
 
@@ -4139,7 +5311,7 @@
       };
     }
     if (sub === 'materiais' && $('#cSalvar')) {
-      montarFerrCad(E);
+      montarFerrCad(E); ligarArmzMaterial();
       const ctlVis = () => $$('[data-ctl]').forEach(x => x.classList.toggle('oculto', !ehFerramenta(E ? E.fam : $('#cFam').value)));
       if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); });
     }
@@ -4149,7 +5321,7 @@
       let acao, dados, msg;
       if (sub === 'materiais') {
         acao = 'salvarMaterial';
-        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(), local: $('#cLocal').value,
+        dados = { codigo: E ? E.cod : '', descricao: $('#cDesc').value.trim().toUpperCase(), familia: E ? E.fam : $('#cFam').value, unidade: $('#cUn').value.trim().toUpperCase(),
           minimo: num($('#cMin').value), maximo: num($('#cMax').value), ca: $('#cCA').value, prazo: $('#cPrazo').value, ultimoCusto: $('#cUC').value, validade: $('#cVal').checked, ativo: E ? $('#cAtivo').checked : true, observacao: $('#cObs').value.trim(),
           modelo: E ? '' : $('#cModelo').value, variacao: E ? '' : $('#cVar').value.trim().toUpperCase() };
         if (ehFerramenta(dados.familia)) {
@@ -4157,6 +5329,9 @@
           if (dados.controle && !(dados.periodicidade >= 1)) { toast('Informe a periodicidade da ' + dados.controle.toLowerCase() + ' em dias.', 'erro'); return; }
         }
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
+        const armz = lerArmzMaterial(dados.validade);
+        if (typeof armz === 'string') { toast(armz, 'erro'); return; }
+        dados.armaz = armz;
         if (!E && ehEmprestimo(dados.familia) && !(UI.cf && UI.cf.mini)) { toast('Inclua a foto da ferramenta: é obrigatória para ferramentas.', 'erro'); return; }
         if (dados.maximo && dados.minimo > dados.maximo) { toast('O mínimo não pode ser maior que o máximo.', 'erro'); return; }
         if (!E && !dados.modelo) {
@@ -4202,7 +5377,9 @@
       if (sub === 'frentes') { acao = 'salvarFrente'; dados = { frente: $('#frNome').value.trim(), descricao: $('#frDesc').value.trim(), ativo: E ? $('#frAtivo').checked : true, novo: !E }; if (!dados.frente) { toast('Informe o nome da equipe / frente.', 'erro'); return; } msg = 'Equipe / frente salva.'; }
       if (sub === 'destinos') { acao = 'salvarDestino'; dados = { destino: $('#dNome').value.trim(), tipo: $('#dTipo').value, ativo: $('#dAtivo').checked }; if (!dados.destino) { toast('Informe o destino.', 'erro'); return; } msg = 'Destino salvo.'; }
       if (sub === 'familias') { acao = 'salvarFamilia'; dados = { familia: $('#fNome').value.trim(), prefixo: $('#fPre').value.trim().toUpperCase(), ativo: $('#fAtivo').checked, tipo: $('#fTipo').value, checklistPadrao: $('#fChk').value }; if (!dados.familia) { toast('Informe a família.', 'erro'); return; } msg = 'Família salva.'; }
+      const estS = sub === 'materiais' ? UI.estEd : null; // a recarga redesenha o formulário: guarda as linhas antes
       const r = await gravar(acao, dados, e.target, msg);
+      if (r && estS) await salvarEstMaterial(r.codigo || dados.codigo, estS);
       if (r && sub === 'materiais' && ehFerramenta(dados.familia)) await posSalvarFerr(r.codigo || dados.codigo);
       if (r) { UI.edit = null; UI.chkEd = null; renderCadastros(); }
     };
@@ -4229,7 +5406,10 @@
   }
 
   function subAbasCad(subs) {
-    return '<h2 class="secao">Cadastros</h2><div class="sub-abas">' + Object.keys(subs).map(k => '<button type="button" data-sub="' + k + '" class="' + (k === UI.cad ? 'ativa' : '') + '">' + subs[k] + '</button>').join('') + '</div>';
+    const wms = cadWms();
+    if (wms === 'locais') return '<h2 class="secao">' + esc((LOC_ROT.find(x => x[0] === ((UI.locV || {}).vista || 'enderecos')) || LOC_ROT[0])[1]) + '</h2>';
+    if (wms) return '<h2 class="secao">Materiais</h2>';
+    return '<h2 class="secao">' + esc(subs[UI.cad] || 'Cadastros') + '</h2>';
   }
   function ligarSubAbasCad(el) { $$('[data-sub]', el).forEach(b => b.onclick = () => { UI.cad = b.dataset.sub; UI.edit = null; renderCadastros(); }); }
 
@@ -4282,86 +5462,96 @@
   function renderCadLocais(el, subs) {
     const V = UI.locV = UI.locV || { vista: 'enderecos', area: '' };
     const ed = pode('locais');
-    let corpo = '', t;
-    if (V.vista === 'areas') {
+    let corpo = '', t, XA = null;
+    if (['areasArm', 'tiposPos', 'pend'].includes(V.vista)) { XA = htmlArmz(V.vista); corpo = XA.corpo; t = XA.t; }
+    else if (V.vista === 'areas') {
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
       const nEnd = {}; C.locais.forEach(l => { if (l.area) nEnd[l.area] = (nEnd[l.area] || 0) + 1; });
       t = tabela('cadArea', [
-        { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Tipo de depósito', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
-        { t: 'Tipo', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Finalidade', k: r => r.tipo, h: r => esc(r.tipo) },
         { t: 'Estrutura', k: r => r.est.map(e => e.nome).join(' · '), h: r => r.est.length ? esc(r.est.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '<br><span class="nota">ex.: ' + esc(codEnd(r.cod, r.est, r.est.map(() => 1))) + '</span>' : '<span class="nota">local especial (só a área)</span>' },
         { t: 'Endereços', num: 1, k: r => nEnd[r.cod] || 0, h: r => qtd(nEnd[r.cod] || 0) },
         { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
       ], C.areas, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areas', reg: r }; renderCadastros(); } : null });
-      corpo = ed ? '<div class="painel"><h3>' + (E ? 'Editar área ' + esc(E.cod) : 'Nova área') + '</h3><div class="form-grade">' +
-        '<div class="campo"><label>Código da área <span class="obr">*</span></label><input type="text" id="arCod" maxlength="12" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ALM, EPI, PATIO"></div>' +
+      corpo = ed ? '<div class="painel"><h3>' + (E ? 'Editar tipo de depósito ' + esc(E.cod) : 'Novo tipo de depósito') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label>Código do tipo de depósito <span class="obr">*</span></label><input type="text" id="arCod" maxlength="12" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ALM, EPI, PATIO"></div>' +
         '<div class="campo largo"><label>Descrição</label><input type="text" id="arDesc" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: Almoxarifado principal"></div>' +
-        '<div class="campo"><label>Tipo</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label>Finalidade</label><select id="arTipo">' + TIPOS_LOCAL.map(x => '<option' + (E && E.tipo === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' +
         (E ? '<label class="check"><input type="checkbox" id="arAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
-        '</div><h3 style="margin-top:14px">Estrutura do endereço depois da área</h3><div class="form-grade">' +
+        '</div><h3 style="margin-top:14px">Estrutura do endereço depois do tipo de depósito</h3><div class="form-grade">' +
         [0, 1, 2, 3].map(i => { const e = (E ? E.est : EST_PADRAO)[i] || { nome: '', dig: 3 };
           return '<div class="campo"><label>Parte ' + (i + 1) + '</label><input type="text" data-estnome="' + i + '" value="' + esc(e.nome) + '" placeholder="' + (i ? '(não usar)' : 'Ex.: Corredor') + '" maxlength="20"></div>' +
             '<div class="campo"><label>Dígitos</label><select data-estdig="' + i + '">' + [1, 2, 3, 4].map(d => '<option' + (d === e.dig ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>'; }).join('') +
-        '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só a área (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
+        '</div><p class="nota" id="arPrev"></p><p class="nota">Ex.: Corredor 3 · Coluna 3 · Nível 3 → ALM-001-002-003. Deixe todas as partes em branco para um local especial que é só o tipo de depósito (HIGIENIZACAO, SUCATA, QUARENTENA). ' +
         'Mudar a estrutura não muda os endereços já criados: vale para os novos.</p>' +
-        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar área</button></div></div>' : '';
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button>' + (nEnd[E.cod] ? '' : '<button class="btn perigo" type="button" id="arExcluir">Excluir tipo de depósito</button>') : '') + '<button class="btn prim" type="button" id="arSalvar">Salvar tipo de depósito</button></div></div>' : '';
     } else {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
-      const nMat = {}; C.mats.forEach(m => { if (m.ativo && m.local) nMat[m.local] = (nMat[m.local] || 0) + 1; });
+      const nMat = {}; C.mats.forEach(m => { if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; }); });
       const nSaldo = {}, valor = {};
       C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } }));
       const lista = C.locais.filter(l => !V.area || l.area === V.area);
+      const occ = ocupacao();
       t = tabela('cadLoc', [
         { t: 'Endereço', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
-        { t: 'Área', k: r => r.area, h: r => esc(r.area) },
+        { t: 'Tipo de depósito', k: r => r.area, h: r => esc(r.area) },
         { t: 'Posição', k: r => posicaoTxt(r), h: r => esc(posicaoTxt(r) || '—') },
-        { t: 'Tipo', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
+        { t: 'Área de armazenamento', k: r => r.aArm, h: r => r.aArm ? esc(r.aArm) : '<span class="nota">—</span>' },
+        { t: 'Tipo de posição', k: r => r.tipoPos, h: r => r.tipoPos ? esc(r.tipoPos) : '<span class="nota">—</span>' },
+        { t: 'Ocupação (peso · vol.)', k: r => { const x = occ[r.cod]; return x ? Math.max(x.pPeso || 0, x.pVol || 0) : -1; }, h: r => seloOcup(occ[r.cod]) },
+        { t: 'Bloqueio', k: r => (r.blEnt ? 'E' : '') + (r.blSai ? 'S' : ''), h: r => r.blEnt || r.blSai ? '<span class="selo zerado" title="' + esc(r.motBloq) + '">' + [r.blEnt ? 'entrada' : '', r.blSai ? 'saída' : ''].filter(Boolean).join(' e ') + '</span>' : '' },
+        { t: 'Finalidade', k: r => r.tipoLoc, h: r => esc(r.tipoLoc) },
         { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
         { t: 'Itens com saldo', num: 1, k: r => nSaldo[r.cod] || 0, h: r => qtd(nSaldo[r.cod] || 0) },
-        { t: 'Local padrão de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
+        { t: 'Endereço fixo de', num: 1, k: r => nMat[r.cod] || 0, h: r => qtd(nMat[r.cod] || 0) + ' mat.' },
         { t: 'Valor', num: 1, k: r => valor[r.cod] || 0, h: r => brl(valor[r.cod] || 0) },
         { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') },
         { t: '', h: r => (nSaldo[r.cod] ? '<button class="btn peq" type="button" data-verloc="' + esc(r.cod) + '">Ver estoque</button>' : '') }
       ], lista, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'locais', reg: r }; renderCadastros(); } : null, sel: ed ? selCad('cadLoc') : null });
       const areasAt = C.areas.filter(a => a.ativo);
+      const selArmz = (pre, dep) => '<div class="campo"><label for="' + pre + 'AArm">Área de armazenamento</label><select id="' + pre + 'AArm">' + optsAArm(dep, '') + '</select></div>' +
+        '<div class="campo"><label for="' + pre + 'TP">Tipo de posição</label><select id="' + pre + 'TP">' + optsTP('') + '</select></div>';
       const selArea = (id, v) => '<select id="' + id + '"><option value="">Selecione…</option>' + areasAt.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select>';
-      const tipoDa = a => '<div class="campo"><label>Tipo <span class="nota">(vem da área)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
-      corpo = '<div class="linha-acoes"><span class="nota">Filtrar área: <select id="locArea"><option value="">Todas</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
+      const tipoDa = a => '<div class="campo"><label>Finalidade <span class="nota">(vem do tipo de depósito)</span></label><input type="text" readonly value="' + esc(a ? a.tipo : '—') + '"></div>';
+      corpo = '<div class="linha-acoes"><span class="nota">Filtrar tipo de depósito: <select id="locArea"><option value="">Todos</option>' + C.areas.map(a => '<option' + (a.cod === V.area ? ' selected' : '') + '>' + esc(a.cod) + '</option>').join('') + '</select> · ' + lista.length + ' endereços</span>' +
         '<button class="btn" type="button" id="locEtq">Imprimir etiquetas (' + lista.filter(l => l.ativo).length + ')</button></div>';
       if (ed && E) {
         corpo += '<div class="painel"><h3>Editar endereço ' + esc(E.cod) + '</h3><div class="form-grade">' +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc" value="' + esc(E.desc) + '"></div>' +
           tipoDa(areaDe(E.area)) +
           '<label class="check"><input type="checkbox" id="lcAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' +
-          '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (Lançar → Transferência → Esvaziar um local) e depois inative este.</p>' +
-          '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
+          blocoArmzEndereco(E, occ) +
+          '</div><p class="nota">O código do endereço não muda. Para trocar de endereço, cadastre o novo, transfira o saldo (WMS → Transferência → Esvaziar um local) e depois exclua ou inative este. ' +
+          'Excluir tira o endereço do cadastro de vez (o código fica só no histórico); só vale para endereço sem saldo, sem inventário em andamento, sem patrimônio guardado e que não seja endereço fixo de material.</p>' +
+          '<div class="rodape-form"><button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="lcExcluir">Excluir endereço</button><button class="btn prim" type="button" id="lcSalvar">Salvar alterações</button></div></div>';
       } else if (ed) {
         const aN = areaDe(V.novaArea || V.area || ''), estN = aN ? aN.est : [];
         corpo += '<div class="painel"><h3>Novo endereço</h3><div class="form-grade">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
+          '<div class="campo"><label>Tipo de depósito <span class="obr">*</span></label>' + selArea('lcArea', aN ? aN.cod : '') + '</div>' +
           estN.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' <span class="nota">(' + e.dig + ' díg.)</span></label><input type="text" data-parte="' + i + '" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + '0'.repeat(e.dig - 1) + '1"></div>').join('') +
-          tipoDa(aN) +
+          tipoDa(aN) + selArmz('lcN', aN ? aN.cod : '') +
           '<div class="campo largo"><label>Descrição</label><input type="text" id="lcDesc"></div>' +
           '<div class="campo"><label>Código</label><input type="text" id="lcPrev" readonly></div>' +
-          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura da área ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : '<b>A área ' + esc(aN.cod) + ' não tem estrutura de endereço</b>: o local será a própria área (local especial). Para criar endereços com partes (ex.: Rua e Box), defina a estrutura em Áreas → editar ' + esc(aN.cod) + '.') : 'Escolha a área: os campos seguem a estrutura dela.') + '</p>' +
+          '</div><p class="nota">' + (aN ? (estN.length ? 'Estrutura do tipo de depósito ' + esc(aN.cod) + ': ' + esc(estN.map(e => e.nome + ' (' + e.dig + ')').join(' · ')) + '. Números ganham zeros à esquerda.' : '<b>O tipo de depósito ' + esc(aN.cod) + ' não tem estrutura de endereço</b>: o local será o próprio tipo de depósito (local especial). Para criar endereços com partes (ex.: Rua e Box), defina a estrutura em Tipos de depósito → editar ' + esc(aN.cod) + '.') : 'Escolha o tipo de depósito: os campos seguem a estrutura dele.') + '</p>' +
           '<div class="rodape-form"><button class="btn prim" type="button" id="lcSalvar">Cadastrar endereço</button></div></div>';
         const aG = areaDe(V.gerArea || V.area || ''), estG = aG ? aG.est : [];
         corpo += '<details class="painel" style="margin-top:12px"' + (V.gerAberto ? ' open' : '') + ' id="gDet"><summary style="cursor:pointer;font-weight:700;color:var(--blue-2728)">Gerar vários endereços de uma vez</summary><div class="form-grade" style="margin-top:10px">' +
-          '<div class="campo"><label>Área <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
+          '<div class="campo"><label>Tipo de depósito <span class="obr">*</span></label>' + selArea('gArea', aG ? aG.cod : '') + '</div>' +
           estG.map((e, i) => '<div class="campo"><label>' + esc(e.nome) + ' de</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="1 ou A" data-gde="' + i + '" value="1"></div>' +
             '<div class="campo"><label>até</label><input type="text" maxlength="' + e.dig + '" style="text-transform:uppercase" placeholder="' + (Math.pow(10, e.dig) - 1) + ' ou Z" data-gate="' + i + '" value="' + (i === estG.length - 1 ? 3 : 1) + '"></div>').join('') +
-          tipoDa(aG) +
+          tipoDa(aG) + selArmz('g', aG ? aG.cod : '') +
           '<div class="campo largo"><label>Descrição (opcional)</label><input type="text" id="gDesc"></div>' +
-          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>A área ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Áreas → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
+          '</div><p class="nota" id="gPrev">' + (aG && !estG.length ? '<b>O tipo de depósito ' + esc(aG.cod) + ' não tem estrutura de endereço.</b> Defina as partes (ex.: Rua 3 dígitos · Box 2 dígitos) em Tipos de depósito → editar ' + esc(aG.cod) + '; depois volte aqui.' : '') + '</p><div class="rodape-form"><button class="btn prim" type="button" id="gGerar"' + (estG.length ? '' : ' disabled') + '>Gerar endereços</button></div></details>';
       }
     }
     el.innerHTML = subAbasCad(subs) +
-      '<div class="tipos" style="margin-bottom:12px">' + [['enderecos', 'Endereços'], ['areas', 'Áreas']].map(x => '<button type="button" data-locv="' + x[0] + '" class="' + (V.vista === x[0] ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
       corpo + '<div style="margin-top:16px" id="tCad">' + buscaCad() + barraSel(t) + t.html + '</div>';
     ligarBarraSel(el, t); ligarBuscaCad(el);
     ligarSubAbasCad(el);
     ligarTabela($('#tCad'), t);
+    if (XA) XA.ligar(el);
     $$('[data-locv]', el).forEach(b => b.onclick = () => { V.vista = b.dataset.locv; UI.edit = null; renderCadastros(); });
     $$('[data-verloc]', el).forEach(b => b.onclick = () => { UI.est.local = b.dataset.verloc; irPara('estoque'); });
     if ($('#cNovo')) $('#cNovo').onclick = () => { UI.edit = null; renderCadastros(); };
@@ -4369,14 +5559,14 @@
     if ($('#locEtq')) $('#locEtq').onclick = () => imprimirEtiquetasEnd(C.locais.filter(l => l.ativo && (!V.area || l.area === V.area)));
     const lerEst = () => [0, 1, 2, 3].map(i => ({ nome: $('[data-estnome="' + i + '"]').value.trim(), digitos: num($('[data-estdig="' + i + '"]').value) })).filter(x => x.nome);
     const prevEst = () => { if (!$('#arPrev')) return; const est = lerEst(), a = ($('#arCod').value || 'ÁREA').trim().toUpperCase();
-      $('#arPrev').textContent = est.length ? 'Exemplo: ' + codEnd(a, est.map(x => ({ dig: x.digitos })), est.map(() => 1)) : 'Sem partes: o local é a própria área ' + a + '.'; };
+      $('#arPrev').textContent = est.length ? 'Exemplo: ' + codEnd(a, est.map(x => ({ dig: x.digitos })), est.map(() => 1)) : 'Sem partes: o local é o próprio tipo de depósito ' + a + '.'; };
     $$('[data-estnome],[data-estdig],#arCod', el).forEach(x => { x.oninput = prevEst; x.onchange = prevEst; });
     prevEst();
     if ($('#arSalvar')) $('#arSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'areas' ? UI.edit.reg : null;
       const dados = { area: $('#arCod').value.trim().toUpperCase(), descricao: $('#arDesc').value.trim(), tipo: $('#arTipo').value, ativo: E ? $('#arAtivo').checked : true, estrutura: lerEst() };
-      if (!dados.area) { toast('Informe o código da área.', 'erro'); return; }
-      if (await gravar('salvarArea', dados, e.target, r => 'Área ' + dados.area + ' salva.' + (r.enderecosAtualizados ? ' ' + r.enderecosAtualizados + ' endereço(s) passaram para o tipo ' + dados.tipo + '.' : ''))) { UI.edit = null; renderCadastros(); }
+      if (!dados.area) { toast('Informe o código do tipo de depósito.', 'erro'); return; }
+      if (await gravar('salvarArea', dados, e.target, r => 'Tipo de depósito ' + dados.area + ' salvo.' + (r.enderecosAtualizados ? ' ' + r.enderecosAtualizados + ' endereço(s) passaram para a finalidade ' + dados.tipo + '.' : ''))) { UI.edit = null; renderCadastros(); }
     };
     const aN = $('#lcArea') ? areaDe($('#lcArea').value) : null;
     const prev = () => { if (!$('#lcPrev')) return; const a = areaDe($('#lcArea').value); if (!a) { $('#lcPrev').value = ''; return; }
@@ -4407,7 +5597,7 @@
     prevG();
     if ($('#gGerar')) $('#gGerar').onclick = async e => {
       const a = areaDe($('#gArea').value);
-      if (!a) { toast('Escolha a área.', 'erro'); return; }
+      if (!a) { toast('Escolha o tipo de depósito.', 'erro'); return; }
       const l = listaGer();
       if (typeof l === 'string') { toast(l, 'erro'); return; }
       if (l === null) { toast('No máximo 500 endereços por vez.', 'erro'); return; }
@@ -4415,16 +5605,22 @@
       const ja = l.filter(c => C.mapaLoc[c]), novos = l.filter(c => !C.mapaLoc[c]);
       if (!novos.length) { toast('Todos esses endereços já existem.', 'erro'); return; }
       if (!confirmar('Serão criados ' + novos.length + ' endereços:\n' + novos.join(', ') + (ja.length ? '\n\nJá existem (não mudam): ' + ja.join(', ') : '') + '\n\nConfirma?')) return;
-      const dados = { area: a.cod, faixas: faixas(), descricao: $('#gDesc').value.trim() };
+      const dados = { area: a.cod, faixas: faixas(), descricao: $('#gDesc').value.trim(), areaArm: $('#gAArm').value, tipoPos: $('#gTP').value };
       const r = await gravar('gerarEnderecos', dados, e.target, r => r.criados + ' endereços criados' + (r.existentes ? ' (' + r.existentes + ' já existiam)' : '') + '.');
       if (r) { V.area = a.cod; V.gerAberto = false; renderCadastros(); }
     };
+    if ($('#lcExcluir')) $('#lcExcluir').onclick = e => { const c = UI.edit.reg.cod;
+      excluirCad('Excluir o endereço ' + c + '? Ele sai do cadastro de vez; o código continua só no histórico das movimentações.', 'excluirLocais', { codigos: [c] }, e.target, 'Endereço ' + c + ' excluído.'); };
+    if ($('#arExcluir')) $('#arExcluir').onclick = e => { const c = UI.edit.reg.cod;
+      excluirCad('Excluir o tipo de depósito ' + c + '?', 'excluirArea', { area: c }, e.target, 'Tipo de depósito ' + c + ' excluído.'); };
     if ($('#lcSalvar')) $('#lcSalvar').onclick = async e => {
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const a = E ? null : areaDe($('#lcArea').value);
-      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), ativo: $('#lcAtivo').checked }
-        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim() };
-      if (!E && !a) { toast('Escolha a área.', 'erro'); return; }
+      const dados = E ? { codigo: E.cod, descricao: $('#lcDesc').value.trim(), ativo: $('#lcAtivo').checked, areaArm: $('#lcAArm').value, tipoPos: $('#lcTP').value,
+          bloqEnt: $('#lcBlE').checked, bloqSai: $('#lcBlS').checked, motivoBloq: $('#lcMot').value.trim() }
+        : { novo: true, area: a ? a.cod : '', partes: a ? a.est.map((x, i) => $('[data-parte="' + i + '"]').value.trim()) : [], descricao: $('#lcDesc').value.trim(), areaArm: $('#lcNAArm').value, tipoPos: $('#lcNTP').value };
+      if (!E && !a) { toast('Escolha o tipo de depósito.', 'erro'); return; }
+      if (E && (dados.bloqEnt || dados.bloqSai) && !dados.motivoBloq) { toast('Informe o motivo do bloqueio.', 'erro'); $('#lcMot').focus(); return; }
       if (!E && dados.partes.some(x => !x)) { toast('Preencha ' + a.est.map(x => x.nome).join(', ') + '.', 'erro'); return; }
       if (await gravar('salvarLocal', dados, e.target, r => 'Endereço ' + r.codigo + ' salvo.')) { UI.edit = null; renderCadastros(); }
     };
@@ -4434,6 +5630,1407 @@
       return { cod: l.cod, pos: pos || 'Local especial', area: l.area || '—', tipo: l.tipoLoc || 'Armazenagem', copias: 1 }; }), 'Etiquetas de endereço');
   }
 
+
+  // ------------------------------------------------------------------ ESTRATÉGIA DE ENTRADA (sugestão de endereço, com divisão)
+  const estrLigada = () => C.cfg['Armazenagem: estratégia de entrada'] === 'Sim';
+  /** saldo e ocupação que o lançamento em andamento já vai somar/tirar (para a sugestão considerar as linhas da lista) */
+  function pendenteLanc(L) {
+    const sal = {}, occ = {};
+    const soma = (cod, loc, q) => { const m = C.mapa[cod]; if (!m || !loc) return; sal[cod + '|' + loc] = (sal[cod + '|' + loc] || 0) + q;
+      const o = occ[loc] = occ[loc] || { peso: 0, vol: 0, itens: 0 }; o.peso += q * (m.peso || 0); o.vol += q * (m.vol || 0); if (q > 0) o.itens++; };
+    ((L && L.itens) || []).forEach(i => {
+      if (L.tipo === 'Transferência') { soma(i.codigo, i.local, -i.quantidade); soma(i.codigo, i.localDestino, i.quantidade); }
+      else soma(i.codigo, i.local, (SIN_T[L.tipo] || 0) * i.quantidade);
+    });
+    return { sal, occ };
+  }
+  /**
+   * Plano de endereços para guardar q unidades de m: [{ local, q, motivo }].
+   * Linhas da estratégia em ordem. Linha com endereço fixo: só ele; o que não couber vai para o TRANSITORIO (ou para a próxima linha, se ela
+   * também tiver endereço fixo). Linha sem endereço fixo: endereço que já tem o item (até o limite %) → endereço vazio.
+   * Duas passadas por linha: primeiro com todas as regras, depois só com as "fixas". Sem estratégia → SEM_ESTRATEGIA; sobra → TRANSITORIO.
+   * opc: { excluir: local de origem (transferência), pend: pendenteLanc(), ctx: estado compartilhado entre vários itens }
+   */
+  function planoEstrategia(m, q, opc) {
+    opc = opc || {};
+    const ctx = opc.ctx || {};
+    ctx.occ = ctx.occ || (() => { const o = ocupacao(), p = (opc.pend && opc.pend.occ) || {}, r = {};
+      new Set(Object.keys(o).concat(Object.keys(p))).forEach(k => { r[k] = { peso: ((o[k] || {}).peso || 0) + ((p[k] || {}).peso || 0), vol: ((o[k] || {}).vol || 0) + ((p[k] || {}).vol || 0), itens: ((o[k] || {}).itens || 0) + ((p[k] || {}).itens || 0) }; });
+      return r; })();
+    ctx.sal = ctx.sal || {};
+    const salDe = loc => { const k = m.cod + '|' + loc; if (!(k in ctx.sal)) ctx.sal[k] = (m.locs[loc] || 0) + ((opc.pend && opc.pend.sal[k]) || 0); return ctx.sal[k]; };
+    const ls = (C.estrat[m.cod] || []).filter(l => !l.ignorar);
+    if (!ls.length) return [{ local: 'SEM_ESTRATEGIA', q, motivo: 'material sem estratégia' }];
+    const inteiro = Math.abs(q - Math.round(q)) < 1e-9;
+    const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
+    const cmpCod = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true });
+    const pct = (l) => { const tp = C.mapaTP[l.tipoPos], o = ctx.occ[l.cod] || { peso: 0, vol: 0 }; if (!tp) return 0; return Math.max(tp.pesoMax ? o.peso / tp.pesoMax : 0, tp.vol ? o.vol / tp.vol : 0); };
+    const ordena = arr => arr.sort((a, b) => des === 'Ordem do endereço' ? cmpCod(a.cod, b.cod) : des === 'Mais vazia' ? pct(a) - pct(b) || cmpCod(a.cod, b.cod) : pct(b) - pct(a) || cmpCod(a.cod, b.cod));
+    /** quanto do item ainda cabe no endereço (limite % só quando o endereço já tem o item) */
+    const cabe = (l, lim) => {
+      const tp = C.mapaTP[l.tipoPos]; if (!tp) return Infinity;
+      if (m.alt > 0 && !cabeMedidas(m, tp)) return 0;
+      const o = ctx.occ[l.cod] || { peso: 0, vol: 0 }, f = (lim || 100) / 100;
+      let c = Infinity;
+      if (m.peso > 0 && tp.pesoMax > 0) c = Math.min(c, (tp.pesoMax * f - o.peso) / m.peso);
+      if (m.vol > 0 && tp.vol > 0) c = Math.min(c, (tp.vol * f - o.vol) / m.vol);
+      c = Math.max(c, 0);
+      return inteiro && c !== Infinity ? Math.floor(c + 1e-9) : c;
+    };
+    const plano = [];
+    let resta = q;
+    const guarda = (l, qq, motivo) => {
+      if (!(qq > 1e-9)) return;
+      plano.push({ local: l.cod, q: Math.round(qq * 1000) / 1000, motivo });
+      const o = ctx.occ[l.cod] = ctx.occ[l.cod] || { peso: 0, vol: 0, itens: 0 };
+      o.peso += qq * (m.peso || 0); o.vol += qq * (m.vol || 0); o.itens = (o.itens || 0) + 1;
+      ctx.sal[m.cod + '|' + l.cod] = salDe(l.cod) + qq; resta -= qq;
+    };
+    let parar = false;
+    ls.forEach((ln, i) => {
+      if (parar || resta <= 1e-9) return;
+      if (ln.fixo) {
+        const l = C.mapaLoc[ln.fixo];
+        if (l && l.ativo && !l.blEnt && l.cod !== opc.excluir) {
+          const tem = salDe(l.cod) > 1e-9;
+          const naLinha = ln.qtdMax ? Math.max(ln.qtdMax - salDe(l.cod), 0) : Infinity;
+          guarda(l, Math.min(resta, cabe(l, tem ? ln.limite : 100), naLinha), 'linha ' + (i + 1) + ' · endereço fixo');
+        }
+        if (resta > 1e-9 && !(ls[i + 1] && ls[i + 1].fixo)) parar = true;
+        return;
+      }
+      [true, false].forEach(estrito => {
+        if (resta <= 1e-9) return;
+        const cand = C.locais.filter(l => endArmz(l) && !l.blEnt && l.cod !== opc.excluir && l.area === ln.tipoDeposito &&
+          (!ln.areaArm || !(estrito || ln.areaFixa) || l.aArm === ln.areaArm) && (!ln.tipoPos || !(estrito || ln.tipoFixo) || l.tipoPos === ln.tipoPos));
+        const noDep = () => C.locais.filter(l => l.area === ln.tipoDeposito && salDe(l.cod) > 1e-9);
+        const podeNovo = () => !ln.nMax || !(estrito || ln.nMaxFixo) || noDep().length < ln.nMax;
+        const qMaxResta = () => ln.qtdMax ? Math.max(ln.qtdMax - noDep().reduce((s, l) => s + salDe(l.cod), 0), 0) : Infinity;
+        const rot = 'linha ' + (i + 1) + (estrito ? '' : ' (sem as regras não fixas)');
+        const tenta = (lista, motivo, lim) => ordena(lista).forEach(l => {
+          if (resta <= 1e-9) return;
+          const tem = salDe(l.cod) > 1e-9;
+          if (!tem && !podeNovo()) return;
+          guarda(l, Math.min(resta, cabe(l, tem ? lim : 100), qMaxResta()), rot + ' · ' + motivo);
+        });
+        if (!ln.vazia) tenta(cand.filter(l => salDe(l.cod) > 1e-9), 'já tem o item', ln.limite);
+        tenta(cand.filter(l => !((ctx.occ[l.cod] || {}).itens > 0) && salDe(l.cod) <= 1e-9), 'posição vazia', 100);
+      });
+    });
+    if (resta > 1e-9) plano.push({ local: 'TRANSITORIO', q: Math.round(resta * 1000) / 1000, motivo: parar ? 'não coube no endereço fixo' : 'sem espaço pela estratégia' });
+    return plano;
+  }
+  const textoPlano = p => p.map(x => x.local + ' (' + qtd(x.q) + ')').join(' + ');
+
+  /** WMS → Transferência: saldo parado em SEM_ESTRATEGIA e TRANSITORIO, com o destino sugerido pela estratégia */
+  function enderecarPendentes() {
+    const patr = new Set((C.unidades || []).map(u => u.cod));
+    const ctx = {}, linhas = [];
+    C.mats.filter(m => !patr.has(m.cod)).forEach(m => ['SEM_ESTRATEGIA', 'TRANSITORIO'].forEach(o => {
+      const q = m.locs[o] || 0; if (!(q > 1e-9)) return;
+      const p = planoEstrategia(m, q, { excluir: o, ctx }), uteis = p.filter(x => !['SEM_ESTRATEGIA', 'TRANSITORIO'].includes(x.local));
+      linhas.push({ m, o, q, p, uteis });
+    }));
+    if (!linhas.length) { toast('Não há saldo em SEM_ESTRATEGIA nem em TRANSITORIO.', 'ok'); return; }
+    abrirModal('Endereçar pendentes', '<p class="nota">Saldo parado em SEM_ESTRATEGIA e TRANSITORIO, com o destino sugerido pela estratégia de cada material. Gera um documento de transferência (T01).</p>' +
+      '<table class="tab-simples"><thead><tr><th></th><th>Material</th><th>Está em</th><th class="num">Qtd.</th><th>Destino sugerido</th></tr></thead><tbody>' +
+      linhas.map((r, i) => '<tr><td>' + (r.uteis.length ? '<input type="checkbox" data-epl="' + i + '" checked aria-label="Selecionar">' : '') + '</td><td><strong>' + esc(r.m.cod) + '</strong> ' + esc(r.m.desc) + '</td><td>' + esc(r.o) + '</td><td class="num">' + qtd(r.q) + ' ' + esc(r.m.un) + '</td><td>' +
+        (r.uteis.length ? esc(textoPlano(r.uteis)) + (r.uteis.length < r.p.length ? ' <span class="nota">(o resto fica onde está: sem espaço)</span>' : '') : '<span class="selo repor">' + (r.p[0].local === 'SEM_ESTRATEGIA' ? 'cadastre a estratégia' : 'sem espaço pela estratégia') + '</span>') + '</td></tr>').join('') +
+      '</tbody></table><div class="rodape-form"><button class="btn" type="button" id="epCanc">Cancelar</button><button class="btn prim" type="button" id="epOk">Transferir os selecionados</button></div>');
+    $('#epCanc').onclick = fecharModal;
+    $('#epOk').onclick = async e => {
+      const itens = [];
+      $$('[data-epl]').forEach(c => { if (!c.checked) return; const r = linhas[+c.dataset.epl]; r.uteis.forEach(x => itens.push({ codigo: r.m.cod, quantidade: x.q, local: r.o, localDestino: x.local })); });
+      if (!itens.length) { toast('Selecione pelo menos um item.', 'erro'); return; }
+      const r = await gravar('movimentar', { mov: 'T01', tipo: 'Transferência', data: hojeStr(), justificativa: 'Endereçamento pela estratégia de armazenagem', itens }, e.target, r => 'Documento ' + r.documento + ': ' + itens.length + ' transferência(s) para os endereços da estratégia.');
+      if (r) fecharModal();
+    };
+  }
+
+  // ------------------------------------------------------------------ ARMAZENAGEM (tipos de posição, áreas de armazenamento, medidas, pendências e configuração)
+  // Medidas gravadas sempre em metros, quilos e m³; na tela, cada campo tem a sua unidade (m, cm, mm / kg, g).
+  const UN_MED = { len: [['m', 1], ['cm', 0.01], ['mm', 0.001]], peso: [['kg', 1], ['g', 0.001]] };
+  const fatorUn = (tipo, u) => (UN_MED[tipo].find(x => x[0] === String(u || '').trim().toLowerCase()) || [])[1];
+  const fmtMed = (v, un) => v > 0 ? Number(v).toLocaleString('pt-BR', { maximumSignificantDigits: 6 }) + (un ? ' ' + un : '') : '—';
+  const fmtDim = x => x && x.alt > 0 ? [x.alt, x.larg, x.prof].map(v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 4 })).join(' × ') + ' m' : '—';
+  function campoMedida(id, rot, valor, tipo, extra) {
+    UI.unMed = UI.unMed || {};
+    const u = UI.unMed[tipo] || UN_MED[tipo][0][0], f = fatorUn(tipo, u);
+    const v = valor > 0 ? +(valor / f).toFixed(6) : '';
+    return '<div class="campo"><label for="' + id + '">' + rot + '</label><div class="campo-med"><input type="number" min="0" step="any" id="' + id + '" value="' + v + '" data-med="' + tipo + '"' + (extra || '') + '>' +
+      '<select data-medun="' + id + '" aria-label="Unidade">' + UN_MED[tipo].map(x => '<option' + (x[0] === u ? ' selected' : '') + '>' + x[0] + '</option>').join('') + '</select></div></div>';
+  }
+  /** valor do campo em m ou kg ('' quando vazio) */
+  function lerMedida(id) {
+    const i = $('#' + id); if (!i || i.value === '') return '';
+    return num(i.value) * fatorUn(i.dataset.med, $('[data-medun="' + id + '"]').value);
+  }
+  /** troca de unidade: vale para todos os campos do mesmo tipo (A, L e P juntos), converte os números mostrados e fica lembrada */
+  function ligarMedidas(aoMudar) {
+    const sels = $$('[data-medun]');
+    sels.forEach(s => { s.dataset.ant = s.value; s.onchange = () => {
+      const tipo = $('#' + s.dataset.medun).dataset.med, nova = s.value;
+      sels.filter(x => $('#' + x.dataset.medun).dataset.med === tipo).forEach(x => {
+        const i = $('#' + x.dataset.medun);
+        if (i.value !== '') i.value = +(num(i.value) * fatorUn(tipo, x.dataset.ant) / fatorUn(tipo, nova)).toFixed(6);
+        x.value = nova; x.dataset.ant = nova;
+      });
+      UI.unMed = UI.unMed || {}; UI.unMed[tipo] = nova;
+      if (aoMudar) aoMudar();
+    }; });
+    if (aoMudar) $$('[data-med]').forEach(i => i.addEventListener('input', aoMudar));
+  }
+  /** volume em m³ das três medidas (ou '') */
+  const volDe = (a, l, p) => a > 0 && l > 0 && p > 0 ? a * l * p : '';
+  /** peso e volume ocupados em cada endereço (saldo × peso e volume unitários) */
+  function ocupacao() {
+    const o = {};
+    C.mats.forEach(m => Object.keys(m.locs).forEach(k => {
+      const q = m.locs[k]; if (!(q > 1e-9)) return;
+      const x = o[k] = o[k] || { peso: 0, vol: 0, sem: 0, itens: 0, naoPassa: [] };
+      x.itens++;
+      if (m.peso > 0) x.peso += q * m.peso;
+      if (m.vol > 0) x.vol += q * m.vol;
+      if (!(m.peso > 0) || !(m.vol > 0)) x.sem++;
+      const l = C.mapaLoc[k], tp = l && C.mapaTP[l.tipoPos];
+      if (tp && m.alt > 0 && !cabeMedidas(m, tp)) x.naoPassa.push(m.cod);
+    }));
+    Object.keys(o).forEach(k => { const l = C.mapaLoc[k], tp = l && C.mapaTP[l.tipoPos]; const x = o[k];
+      x.pPeso = tp && tp.pesoMax > 0 ? x.peso / tp.pesoMax * 100 : null; x.pVol = tp && tp.vol > 0 ? x.vol / tp.vol * 100 : null; });
+    return o;
+  }
+  /** o item passa na posição? compara as medidas em ordem (pode girar o item) */
+  function cabeMedidas(m, tp) {
+    const a = [m.alt, m.larg, m.prof].sort((x, y) => x - y), b = [tp.alt, tp.larg, tp.prof].sort((x, y) => x - y);
+    return a.every((v, i) => v <= b[i] + 1e-9);
+  }
+  const seloPct = p => p == null ? '<span class="nota">—</span>' : '<span class="selo ' + (p > 100 ? 'zerado' : p > 85 ? 'repor' : 'ok') + '">' + qtd(Math.round(p)) + '%</span>';
+  const seloOcup = x => !x ? '<span class="nota">vazio</span>' : x.pPeso == null && x.pVol == null ? '<span class="nota">sem tipo de posição</span>'
+    : '<span class="ocup">' + seloPct(x.pPeso) + seloPct(x.pVol) + '</span>' + (x.sem ? '<br><span class="nota" title="Itens sem peso ou medidas não entram na conta">' + x.sem + ' item(ns) sem medida</span>' : '');
+  /** endereço de armazenagem de verdade (com partes); locais especiais ficam fora das regras */
+  const endArmz = l => l.ativo && l.partes.length > 0 && l.tipoLoc === 'Armazenagem';
+  const optsAArm = (dep, v) => '<option value="">— nenhuma —</option>' + C.areasArm.filter(a => (a.ativo || a.cod === v) && (!dep || a.dep === dep)).map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('');
+  const optsTP = v => '<option value="">— nenhum —</option>' + C.tiposPos.filter(t => t.ativo || t.cod === v).map(t => '<option value="' + esc(t.cod) + '"' + (t.cod === v ? ' selected' : '') + '>' + esc(t.cod + ' · ' + t.desc) + '</option>').join('');
+  const optsDep = v => '<option value="">— nenhum —</option>' + C.areas.filter(a => a.ativo || a.cod === v).map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === v ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('');
+  const CTL_SAIDA = [['', '— não definido —'], ['FIFO', 'FIFO · ordem de entrada'], ['FEFO', 'FEFO · ordem de validade'], ['LIFO', 'LIFO · último que entrou']];
+  const optsCtl = v => CTL_SAIDA.map(x => '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + x[1] + '</option>').join('');
+
+  /** bloco Armazenagem do cadastro de material */
+  function blocoArmzMaterial(E) {
+    return '<div class="campo-titulo">Armazenagem <span class="nota">medidas e peso de 1 unidade de estoque (UN, PAR, CX…), como fica guardada</span></div>' +
+      campoMedida('cAlt', 'Altura', E ? E.alt : 0, 'len') + campoMedida('cLarg', 'Largura', E ? E.larg : 0, 'len') + campoMedida('cProf', 'Profundidade', E ? E.prof : 0, 'len') +
+      campoMedida('cPeso', 'Peso unitário', E ? E.peso : 0, 'peso') +
+      '<div class="campo"><label>Volume unitário</label><input type="text" id="cVolPrev" readonly value="' + esc(E && E.vol > 0 ? fmtMed(E.vol, 'm³') : '') + '" placeholder="calculado"></div>' +
+      '<div class="campo"><label for="cCtlS">Controle de saída</label><select id="cCtlS">' + optsCtl(E ? E.ctlSaida : '') + '</select></div>' +
+      '<div class="campo-titulo">Estratégia de armazenagem <span class="nota">onde guardar, em ordem: a 1ª linha que tiver espaço recebe o material. Sem linha ativa, a entrada vai para SEM_ESTRATEGIA.</span></div>' +
+      '<div class="est-box" id="estBox"></div>';
+  }
+  function ligarArmzMaterial() {
+    if (!$('#cAlt')) return;
+    const vol = () => { const v = volDe(lerMedida('cAlt'), lerMedida('cLarg'), lerMedida('cProf')); $('#cVolPrev').value = v ? fmtMed(v, 'm³') : ''; };
+    ligarMedidas(vol); vol();
+    const E = UI.edit && UI.edit.tipo === 'materiais' ? UI.edit.reg : null;
+    const linhas = JSON.parse(JSON.stringify((E && C.estrat[E.cod]) || []));
+    UI.estEd = { linhas, sel: -1, orig: JSON.stringify(linhas) };
+    desenharEst();
+  }
+  /** linhas da estratégia como o servidor recebe */
+  const estParaEnviar = ls => ls.map(l => ({ tipoDeposito: l.tipoDeposito, areaArm: l.areaArm, areaFixa: !!l.areaFixa, tipoPos: l.tipoPos, tipoFixo: !!l.tipoFixo, nMax: l.nMax, nMaxFixo: !!l.nMaxFixo,
+    qtdMax: l.qtdMax, limite: l.limite, vazia: !!l.vazia, ignorar: !!l.ignorar, enderecoFixo: l.fixo || '' }));
+  /** grava a estratégia do material depois do cadastro, se mudou */
+  async function salvarEstMaterial(cod, S) {
+    if (!S || JSON.stringify(S.linhas) === S.orig) return;
+    const r = await enviar('salvarEstrategia', { codigos: [cod], linhas: estParaEnviar(S.linhas) });
+    if (!r.ok) { toast('Material salvo, mas a estratégia não: ' + (r.erro || 'erro'), 'erro'); return; }
+    S.orig = JSON.stringify(S.linhas); await recarregar();
+  }
+  /** endereços que podem ser fixos numa linha do depósito (ativos e com posição; nada de local especial) */
+  const optsFixo = (dep, v) => '<option value="">— nenhum (qualquer endereço da linha) —</option>' + C.locais.filter(l => l.area === dep && (l.ativo || l.cod === v) && l.partes.length)
+    .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true })).map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === v ? ' selected' : '') + '>' + esc(l.cod + (l.aArm || l.tipoPos ? ' · ' + [l.aArm, l.tipoPos].filter(Boolean).join(' · ') : '')) + '</option>').join('');
+  const depsEst = () => C.areas.filter(a => a.ativo && !['SEM_ESTRATEGIA', 'TRANSITORIO', 'HIGIENIZACAO', 'SUCATA'].includes(a.cod));
+  /** editor da estratégia (material e edição em lote): lista à esquerda, formulário à direita */
+  function desenharEst() {
+    const box = $('#estBox'), S = UI.estEd; if (!box || !S) return;
+    const L = S.sel >= 0 ? S.linhas[S.sel] : (S.novo || {});
+    const ck = (id, v, rot) => '<label class="check"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '> ' + rot + '</label>';
+    const txt = l => [l.fixo ? 'endereço fixo ' + l.fixo : '', l.areaArm ? l.areaArm + (l.areaFixa ? ' fixa' : '') : '', l.tipoPos ? l.tipoPos + (l.tipoFixo ? ' fixo' : '') : '', l.nMax ? 'máx. ' + l.nMax + ' end.' + (l.nMaxFixo ? ' fixo' : '') : '',
+      l.qtdMax ? 'até ' + qtd(l.qtdMax) : '', l.limite ? l.limite + '%' : '', l.vazia ? 'pos. vazia' : ''].filter(Boolean).join(' · ');
+    box.innerHTML = '<div class="est-duas"><div><table class="tab-simples"><thead><tr><th>Seq.</th><th>Depósito</th><th>Regras</th><th></th></tr></thead><tbody>' +
+      (S.linhas.length ? S.linhas.map((l, i) => '<tr class="clicavel' + (i === S.sel ? ' selecionada' : '') + (l.ignorar ? ' ignorada' : '') + '" data-esl="' + i + '"><td>' + (i + 1) + '</td><td><strong>' + esc(l.tipoDeposito) + '</strong></td><td>' +
+        esc(txt(l) || 'qualquer endereço do depósito') + (l.ignorar ? ' <span class="selo">ignorada</span>' : '') + '</td><td style="white-space:nowrap"><button class="btn peq" type="button" data-essob="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button> ' +
+        '<button class="btn peq" type="button" data-esdes="' + i + '"' + (i < S.linhas.length - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button> <button class="btn peq" type="button" data-esdel="' + i + '" aria-label="Excluir linha">✕</button></td></tr>').join('')
+        : '<tr><td colspan="4" class="vazio">Sem estratégia: as entradas vão para SEM_ESTRATEGIA.</td></tr>') + '</tbody></table></div>' +
+      '<div class="est-form"><p class="nota" style="margin:0 0 6px">' + (S.sel >= 0 ? 'Editando a linha ' + (S.sel + 1) : 'Nova linha') + '</p><div class="form-grade est-grade">' +
+      '<div class="campo"><label for="esDep">Tipo de depósito <span class="obr">*</span></label><select id="esDep"><option value="">Selecione…</option>' + depsEst().map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === L.tipoDeposito ? ' selected' : '') + '>' + esc(a.cod + (a.desc ? ' · ' + a.desc : '')) + '</option>').join('') + '</select></div>' +
+      '<div class="campo"><label for="esFixo">Endereço fixo</label><select id="esFixo">' + optsFixo(L.tipoDeposito || '-', L.fixo || '') + '</select><span class="nota">A entrada vai só para ele; o que não couber vai para o TRANSITORIO</span></div>' +
+      '<div class="campo"><label for="esAArm">Área de armazenamento</label><select id="esAArm">' + optsAArm(L.tipoDeposito || '-', L.areaArm || '') + '</select>' + ck('esAFix', L.areaFixa, 'fixa (só essa área)') + '</div>' +
+      '<div class="campo"><label for="esTP">Tipo de posição</label><select id="esTP">' + optsTP(L.tipoPos || '') + '</select>' + ck('esTFix', L.tipoFixo, 'fixo (só esse tipo)') + '</div>' +
+      '<div class="campo"><label for="esNMax">Nº máx. de endereços</label><input type="number" id="esNMax" min="0" step="1" value="' + esc(L.nMax || '') + '" placeholder="sem limite">' + ck('esNFix', L.nMaxFixo, 'fixo (não passa)') + '</div>' +
+      '<div class="campo"><label for="esQMax">Quantidade máxima no depósito</label><input type="number" id="esQMax" min="0" step="any" value="' + esc(L.qtdMax || '') + '" placeholder="sem limite"></div>' +
+      '<div class="campo"><label for="esLim">Limite ao juntar c/ estoque existente (%)</label><input type="number" id="esLim" min="0" max="100" step="1" value="' + esc(L.limite || '') + '" placeholder="100"></div>' +
+      '<div class="campo">' + ck('esVazia', L.vazia, 'Sempre posição vazia') + ck('esIgn', L.ignorar, 'Ignorar na entrada') + '</div>' +
+      '</div><div class="rodape-form" style="justify-content:flex-start"><button class="btn prim" type="button" id="esTransf">← ' + (S.sel >= 0 ? 'Atualizar linha' : 'Transferir') + '</button><button class="btn" type="button" id="esNova">Nova linha</button></div></div></div>';
+    $$('[data-esl]', box).forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; S.sel = +tr.dataset.esl; S.novo = null; desenharEst(); });
+    const mover = (i, j) => { const l = S.linhas; [l[i], l[j]] = [l[j], l[i]]; S.sel = -1; desenharEst(); };
+    $$('[data-essob]', box).forEach(b => b.onclick = () => mover(+b.dataset.essob, +b.dataset.essob - 1));
+    $$('[data-esdes]', box).forEach(b => b.onclick = () => mover(+b.dataset.esdes, +b.dataset.esdes + 1));
+    $$('[data-esdel]', box).forEach(b => b.onclick = () => { S.linhas.splice(+b.dataset.esdel, 1); S.sel = -1; desenharEst(); });
+    $('#esDep').onchange = () => { const v = $('#esAArm').value; $('#esAArm').innerHTML = optsAArm($('#esDep').value || '-', C.mapaAA[v] && C.mapaAA[v].dep === $('#esDep').value ? v : ''); $('#esFixo').innerHTML = optsFixo($('#esDep').value || '-', ''); };
+    $('#esFixo').onchange = () => { const l = C.mapaLoc[$('#esFixo').value]; if (!l) return; if (l.aArm) $('#esAArm').value = l.aArm; if (l.tipoPos) $('#esTP').value = l.tipoPos; };
+    $('#esNova').onclick = () => { S.sel = -1; S.novo = sugestaoEst(); desenharEst(); };
+    $('#esTransf').onclick = () => {
+      const l = { tipoDeposito: $('#esDep').value, areaArm: $('#esAArm').value, areaFixa: $('#esAFix').checked, tipoPos: $('#esTP').value, tipoFixo: $('#esTFix').checked,
+        nMax: $('#esNMax').value === '' ? '' : num($('#esNMax').value), nMaxFixo: $('#esNFix').checked, qtdMax: $('#esQMax').value === '' ? '' : num($('#esQMax').value),
+        limite: $('#esLim').value === '' ? '' : num($('#esLim').value), vazia: $('#esVazia').checked, ignorar: $('#esIgn').checked, fixo: $('#esFixo').value };
+      if (!l.tipoDeposito) { toast('Escolha o tipo de depósito da linha.', 'erro'); return; }
+      if (l.areaFixa && !l.areaArm) { toast('Para "área fixa", escolha a área de armazenamento.', 'erro'); return; }
+      if (l.tipoFixo && !l.tipoPos) { toast('Para "tipo fixo", escolha o tipo de posição.', 'erro'); return; }
+      if (l.nMaxFixo && !l.nMax) { toast('Para "nº máx. fixo", informe o número máximo de endereços.', 'erro'); return; }
+      if (l.limite !== '' && !(l.limite >= 0 && l.limite <= 100)) { toast('O limite ao juntar vai de 0 a 100%.', 'erro'); return; }
+      if (l.fixo && S.linhas.some((x, i) => x.fixo === l.fixo && i !== S.sel)) { toast('O endereço fixo ' + l.fixo + ' já está em outra linha.', 'erro'); return; }
+      if (S.sel >= 0) S.linhas[S.sel] = l; else S.linhas.push(l);
+      if (S.linhas.length > 20) { S.linhas.pop(); toast('No máximo 20 linhas.', 'erro'); return; }
+      S.sel = -1; S.novo = sugestaoEst(); desenharEst();
+    };
+  }
+  /** nova linha já preenchida com o tipo de depósito, a área e o tipo de posição de um endereço (S.local, se houver) */
+  function sugestaoEst() {
+    const S = UI.estEd, l = C.mapaLoc[(S && S.local && S.local()) || ''];
+    if (!l || !l.partes.length) return {};
+    const usados = new Set((S.linhas || []).map(x => x.tipoDeposito));
+    return usados.has(l.area) ? {} : { tipoDeposito: l.area, areaArm: l.aArm, tipoPos: l.tipoPos };
+  }
+  /** algum controle de armazenagem ligado (capacidade ou estratégia) */
+  const armzLigado = () => [C.cfg['Armazenagem: checagem de capacidade'], C.cfg['Armazenagem: material fora do tipo de depósito ou da área']].some(v => v && v !== 'Desligado');
+  /** o endereço serve em alguma linha ativa da estratégia? (mesma regra do servidor, sem nº máx. e quantidade máxima) */
+  function estrServe(m, l) {
+    const ls = (C.estrat[m.cod] || []).filter(x => !x.ignorar);
+    if (!ls.length) return { ok: false, txt: 'sem estratégia' };
+    let motivo = 'depósito ' + l.area + ' fora da estratégia';
+    const i = ls.findIndex(x => {
+      if (x.tipoDeposito !== l.area) return false;
+      if (x.areaFixa && x.areaArm && x.areaArm !== l.aArm) { motivo = 'área ' + x.areaArm + ' fixa'; return false; }
+      if (x.tipoFixo && x.tipoPos && x.tipoPos !== l.tipoPos) { motivo = 'tipo ' + x.tipoPos + ' fixo'; return false; }
+      return true;
+    });
+    return i >= 0 ? { ok: true, txt: 'linha ' + (i + 1) } : { ok: false, txt: motivo };
+  }
+  /** célula da linha do lançamento: ocupação do destino agora → depois e situação na estratégia */
+  function celulaArmzLanc(az, m, loc, q) {
+    const l = C.mapaLoc[loc]; if (!l) return '';
+    if (!l.partes.length) return '<span class="nota">local especial</span>';
+    const tp = C.mapaTP[l.tipoPos], x = az.occ[loc] || { peso: 0, vol: 0 }, a = az.add[loc] = az.add[loc] || { peso: 0, vol: 0 };
+    const p0 = x.peso + a.peso, v0 = x.vol + a.vol;
+    a.peso += q * (m.peso || 0); a.vol += q * (m.vol || 0);
+    const pc = (v, max) => max > 0 ? Math.round(v / max * 100) : null;
+    const sel = (de, para) => para == null ? '—' : de + '% → <span class="selo ' + (para > 100 ? 'zerado' : para > 85 ? 'repor' : 'ok') + '">' + para + '%</span>';
+    let h = !tp ? '<span class="nota">sem tipo de posição</span>' : !(m.peso > 0) || !(m.vol > 0) ? '<span class="nota">item sem medida</span>'
+      : 'peso ' + sel(pc(p0, tp.pesoMax), pc(p0 + q * m.peso, tp.pesoMax)) + ' · vol. ' + sel(pc(v0, tp.vol), pc(v0 + q * m.vol, tp.vol)) + (m.alt > 0 && !cabeMedidas(m, tp) ? ' <span class="selo zerado">não passa</span>' : '');
+    const e = estrServe(m, l);
+    return h + '<br><span class="selo ' + (e.ok ? 'ok' : 'repor') + '">' + esc(e.ok ? 'estratégia: ' + e.txt : 'fora: ' + e.txt) + '</span>';
+  }
+  /** WMS → Materiais: aplicar a mesma estratégia em vários materiais selecionados */
+  function aplicarEstLote(set) {
+    const cods = Array.from(set); if (!cods.length) return;
+    UI.estEd = { linhas: [], sel: -1, orig: '', local: () => '' };
+    abrirModal('Aplicar estratégia em ' + cods.length + ' material(is)', '<p class="nota">' + esc(cods.slice(0, 15).join(', ') + (cods.length > 15 ? ' e mais ' + (cods.length - 15) : '')) + '</p>' +
+      '<div class="form-grade"><div class="campo"><label for="elModo">O que fazer</label><select id="elModo"><option value="substituir">Substituir as linhas de cada material</option><option value="acrescentar">Acrescentar no fim das linhas de cada material</option></select></div>' +
+      '<div class="campo"><label for="elCopia">Copiar as linhas de um material (opcional)</label><select id="elCopia"><option value="">—</option>' +
+      C.mats.filter(m => C.estrat[m.cod]).map(m => '<option value="' + esc(m.cod) + '">' + esc(m.cod + ' · ' + m.desc) + '</option>').join('') + '</select></div></div>' +
+      '<div class="est-box" id="estBox" style="margin-top:12px"></div>' +
+      '<p class="nota">Substituir com a lista vazia apaga a estratégia dos materiais selecionados.</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="elCanc">Cancelar</button><button class="btn prim" type="button" id="elOk">Aplicar em ' + cods.length + ' material(is)</button></div>');
+    desenharEst();
+    $('#elCopia').onchange = e => { UI.estEd.linhas = JSON.parse(JSON.stringify(C.estrat[e.target.value] || [])); UI.estEd.sel = -1; desenharEst(); };
+    $('#elCanc').onclick = fecharModal;
+    $('#elOk').onclick = async e => {
+      const modo = $('#elModo').value, ls = UI.estEd.linhas;
+      if (modo === 'acrescentar' && !ls.length) { toast('Transfira pelo menos uma linha para acrescentar.', 'erro'); return; }
+      if (modo === 'substituir' && !ls.length && !confirmar('A lista está vazia: a estratégia dos ' + cods.length + ' materiais será apagada. Confirma?')) return;
+      const r = await gravar('salvarEstrategia', { codigos: cods, linhas: estParaEnviar(ls), modo }, e.target, r => 'Estratégia aplicada em ' + r.materiais + ' material(is).');
+      if (r) { set.clear(); fecharModal(); renderCadastros(); }
+    };
+  }
+  /** lê o bloco; devolve texto de erro ou o objeto armaz */
+  function lerArmzMaterial(validade) {
+    const a = { altura: lerMedida('cAlt'), largura: lerMedida('cLarg'), profundidade: lerMedida('cProf'), peso: lerMedida('cPeso'), controleSaida: $('#cCtlS').value };
+    const n = [a.altura, a.largura, a.profundidade].filter(v => v !== '' && v > 0).length;
+    if (n && n < 3) return 'Informe as três medidas (altura, largura e profundidade) ou nenhuma.';
+    if (a.controleSaida === 'FEFO' && !validade) return 'FEFO usa a validade: marque "Controla validade / lote" ou escolha FIFO.';
+    return a;
+  }
+
+  /** campos de armazenagem na janela do endereço */
+  function blocoArmzEndereco(E, occ) {
+    const tp = C.mapaTP[E.tipoPos], x = occ[E.cod];
+    return '<div class="campo"><label for="lcAArm">Área de armazenamento</label><select id="lcAArm">' + optsAArm(E.area, E.aArm) + '</select></div>' +
+      '<div class="campo"><label for="lcTP">Tipo de posição</label><select id="lcTP">' + optsTP(E.tipoPos) + '</select></div>' +
+      '<div class="campo-titulo">Capacidade <span class="nota">(vem do tipo de posição)</span></div>' +
+      '<div class="campo"><label>A × L × P</label><input type="text" readonly id="lcDim" value="' + esc(tp ? fmtDim(tp) : '—') + '"></div>' +
+      '<div class="campo"><label>Volume máx. / ocupado</label><input type="text" readonly value="' + esc(tp ? fmtMed(tp.vol, 'm³') + ' / ' + fmtMed(x ? x.vol : 0, 'm³') + (x && x.pVol != null ? ' · ' + Math.round(x.pVol) + '%' : '') : '—') + '"></div>' +
+      '<div class="campo"><label>Peso máx. / ocupado</label><input type="text" readonly value="' + esc(tp ? fmtMed(tp.pesoMax, 'kg') + ' / ' + fmtMed(x ? x.peso : 0, 'kg') + (x && x.pPeso != null ? ' · ' + Math.round(x.pPeso) + '%' : '') : '—') + '"></div>' +
+      '<div class="campo"><label>Itens sem medida</label><input type="text" readonly value="' + (x ? x.sem : 0) + (x && x.naoPassa.length ? ' · não passam: ' + esc(x.naoPassa.join(', ')) : '') + '"></div>' +
+      '<div class="campo-titulo">Bloqueios</div>' +
+      '<label class="check"><input type="checkbox" id="lcBlE"' + (E.blEnt ? ' checked' : '') + '> Bloqueio de entrada</label>' +
+      '<label class="check"><input type="checkbox" id="lcBlS"' + (E.blSai ? ' checked' : '') + '> Bloqueio de saída</label>' +
+      '<div class="campo largo"><label for="lcMot">Motivo do bloqueio <span class="nota">(obrigatório com bloqueio)</span></label><input type="text" id="lcMot" value="' + esc(E.motBloq) + '" placeholder="Ex.: estante em manutenção"></div>';
+  }
+
+  /** Tipos de posição, áreas de armazenamento e pendências (WMS → Endereços) */
+  function htmlArmz(vista) {
+    const ed = pode('armazenagem'), occ = ocupacao();
+    let corpo = '', t;
+    const nTP = {}, nAA = {}, mAA = {};
+    C.locais.forEach(l => { if (l.ativo && l.tipoPos) nTP[l.tipoPos] = (nTP[l.tipoPos] || 0) + 1; if (l.ativo && l.aArm) nAA[l.aArm] = (nAA[l.aArm] || 0) + 1; });
+    Object.keys(C.estrat).forEach(c => new Set(C.estrat[c].map(l => l.areaArm).filter(Boolean)).forEach(a => { mAA[a] = (mAA[a] || 0) + 1; }));
+    const aviso = ed ? '' : '<p class="aviso-leitura">Tipos de posição, áreas de armazenamento e estratégia só são alterados com a permissão "Configurar armazenagem".</p>';
+    if (vista === 'tiposPos') {
+      const E = UI.edit && UI.edit.tipo === 'tiposPos' ? UI.edit.reg : null;
+      t = tabela('cadTP', [
+        { t: 'Tipo', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'A × L × P', k: r => r.vol, h: r => esc(fmtDim(r)) },
+        { t: 'Volume', num: 1, k: r => r.vol, h: r => fmtMed(r.vol, 'm³') },
+        { t: 'Peso máx.', num: 1, k: r => r.pesoMax, h: r => fmtMed(r.pesoMax, 'kg') },
+        { t: 'Endereços', num: 1, k: r => nTP[r.cod] || 0, h: r => qtd(nTP[r.cod] || 0) },
+        { t: 'Ativo', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.tiposPos, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'tiposPos', reg: r }; renderCadastros(); } : null });
+      corpo = aviso + (ed ? '<div class="painel"><h3>' + (E ? 'Editar tipo de posição ' + esc(E.cod) : 'Novo tipo de posição') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label for="tpCod">Código <span class="obr">*</span></label><input type="text" id="tpCod" maxlength="4" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: GA, PR, PP"></div>' +
+        '<div class="campo largo"><label for="tpDesc">Descrição <span class="obr">*</span></label><input type="text" id="tpDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: GAVETA, PRATELEIRA, PORTA-PALETE"></div>' +
+        campoMedida('tpAlt', 'Altura *', E ? E.alt : 0, 'len') + campoMedida('tpLarg', 'Largura *', E ? E.larg : 0, 'len') + campoMedida('tpProf', 'Profundidade *', E ? E.prof : 0, 'len') +
+        campoMedida('tpPeso', 'Peso máximo *', E ? E.pesoMax : 0, 'peso') +
+        '<div class="campo"><label>Volume</label><input type="text" id="tpVol" readonly placeholder="calculado"></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="tpAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') +
+        '</div><p class="nota">Medidas internas úteis da posição. Todos os endereços desse tipo têm a mesma capacidade; o volume é calculado.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="tpExcluir">Excluir tipo de posição</button>' : '') + '<button class="btn prim" type="button" id="tpSalvar">Salvar tipo de posição</button></div></div>' : '');
+    } else if (vista === 'areasArm') {
+      const E = UI.edit && UI.edit.tipo === 'areasArm' ? UI.edit.reg : null;
+      t = tabela('cadAA', [
+        { t: 'Área', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'Tipo de depósito', k: r => r.dep, h: r => esc(r.dep) },
+        { t: 'Endereços', num: 1, k: r => nAA[r.cod] || 0, h: r => qtd(nAA[r.cod] || 0) },
+        { t: 'Materiais', num: 1, k: r => mAA[r.cod] || 0, h: r => qtd(mAA[r.cod] || 0) },
+        { t: 'Ativa', k: r => r.ativo, h: r => r.ativo ? 'Sim' : seloSit('Inativo') }
+      ], C.areasArm, { ordem: { c: 0, d: 1 }, clique: ed ? r => { UI.edit = { tipo: 'areasArm', reg: r }; renderCadastros(); } : null });
+      corpo = aviso + (ed ? '<div class="painel"><h3>' + (E ? 'Editar área de armazenamento ' + esc(E.cod) : 'Nova área de armazenamento') + '</h3><div class="form-grade">' +
+        '<div class="campo"><label for="aaCod">Código <span class="obr">*</span></label><input type="text" id="aaCod" maxlength="6" style="text-transform:uppercase" value="' + esc(E ? E.cod : '') + '"' + (E ? ' readonly' : '') + ' placeholder="Ex.: ROL, MEC"></div>' +
+        '<div class="campo largo"><label for="aaDesc">Descrição <span class="obr">*</span></label><input type="text" id="aaDesc" style="text-transform:uppercase" value="' + esc(E ? E.desc : '') + '" placeholder="Ex.: ROLAMENTOS"></div>' +
+        '<div class="campo"><label for="aaDep">Tipo de depósito <span class="obr">*</span></label><select id="aaDep">' + optsDep(E ? E.dep : '').replace('— nenhum —', 'Selecione…') + '</select></div>' +
+        (E ? '<label class="check"><input type="checkbox" id="aaAtivo"' + (E.ativo ? ' checked' : '') + '> Ativa</label>' : '') +
+        '</div><p class="nota">A área de armazenamento divide o tipo de depósito pelo tipo de material (ex.: AL1 → MEC mecânica, ROL rolamentos). O endereço recebe uma área e o material aponta para a área onde deve ser guardado.</p>' +
+        '<div class="rodape-form">' + (E ? '<button class="btn" type="button" id="cNovo">Cancelar edição</button><button class="btn perigo" type="button" id="aaExcluir">Excluir área</button>' : '') + '<button class="btn prim" type="button" id="aaSalvar">Salvar área de armazenamento</button></div></div>' : '');
+    } else {
+      const pend = [];
+      C.mats.filter(m => m.ativo).forEach(m => {
+        const f = [];
+        const es = C.estrat[m.cod] || [];
+        if (!(m.vol > 0)) f.push('medidas'); if (!(m.peso > 0)) f.push('peso'); if (!es.length) f.push('estratégia'); if (!m.ctlSaida) f.push('controle de saída');
+        if (f.length) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Sem ' + f.join(', ') });
+        if (es.length && es.every(l => l.ignorar)) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Todas as linhas da estratégia estão ignoradas' });
+        ['SEM_ESTRATEGIA', 'TRANSITORIO'].forEach(k => { if ((m.locs[k] || 0) > 1e-9) pend.push({ tipo: 'Material', cod: m.cod, desc: m.desc, falta: 'Saldo de ' + qtd(m.locs[k]) + ' ' + m.un + ' em ' + k + ': endereçar' }); });
+      });
+      C.locais.filter(endArmz).forEach(l => {
+        const f = []; if (!l.tipoPos) f.push('tipo de posição'); if (!l.aArm) f.push('área de armazenamento');
+        if (f.length) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Sem ' + f.join(', ') });
+        const x = occ[l.cod];
+        if (x && ((x.pPeso || 0) > 100 || (x.pVol || 0) > 100)) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Acima da capacidade: peso ' + Math.round(x.pPeso || 0) + '%, volume ' + Math.round(x.pVol || 0) + '%' });
+        if (x && x.naoPassa.length) pend.push({ tipo: 'Endereço', cod: l.cod, desc: l.desc || l.area, falta: 'Itens maiores que a posição: ' + x.naoPassa.join(', ') });
+      });
+      const nM = C.mats.filter(m => m.ativo).length, nMok = nM - new Set(pend.filter(p => p.tipo === 'Material').map(p => p.cod)).size;
+      const nE = C.locais.filter(endArmz).length, nEok = C.locais.filter(l => endArmz(l) && l.tipoPos && l.aArm).length;
+      t = tabela('cadPend', [
+        { t: 'Cadastro', k: r => r.tipo, h: r => esc(r.tipo) },
+        { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
+        { t: 'Descrição', k: r => r.desc, h: r => esc(r.desc) },
+        { t: 'O que falta', k: r => r.falta, h: r => esc(r.falta) }
+      ], pend, { ordem: { c: 0, d: -1 }, limite: 2000, clique: r => {
+        if (r.tipo === 'Material') { irPara('wmsMateriais'); UI.edit = { tipo: 'materiais', reg: C.mapa[r.cod] }; } else { UI.locV.vista = 'enderecos'; UI.edit = { tipo: 'locais', reg: C.mapaLoc[r.cod] }; }
+        renderCadastros(); } });
+      const kp = (r, v) => '<div class="kpi"><div class="rot">' + r + '</div><div class="val">' + v + '</div></div>';
+      corpo = '<div class="kpis">' + kp('Materiais completos', nMok + ' de ' + nM) + kp('Endereços completos', nEok + ' de ' + nE) +
+        kp('Tipos de posição', C.tiposPos.filter(x => x.ativo).length) + kp('Áreas de armazenamento', C.areasArm.filter(x => x.ativo).length) + '</div>' +
+        '<div class="painel"><h3>Planilhas de coleta</h3><p class="nota">Baixe a planilha, preencha e importe aqui. Materiais e endereços: célula vazia mantém o que já está cadastrado; as colunas de unidade aceitam m, cm ou mm e kg ou g. ' +
+        'Estratégia: uma linha por material e tipo de depósito, na ordem da coluna Seq.; o material que aparece com tipo de depósito preenchido tem as linhas trocadas pelas da planilha (linha sem tipo de depósito é ignorada). ' +
+        'Se alguma linha tiver erro, nada é gravado e o sistema mostra o que corrigir.</p>' +
+        '<div class="rodape-form" style="justify-content:flex-start">' +
+        (pode('materiais') ? '<button class="btn" type="button" id="armBaixM">Baixar planilha de materiais</button><button class="btn" type="button" id="armBaixS">Baixar planilha de estratégia</button>' : '') +
+        (pode('locais') ? '<button class="btn" type="button" id="armBaixE">Baixar planilha de endereços</button>' : '') +
+        (pode('materiais') || pode('locais') ? '<button class="btn prim" type="button" id="armImp">Importar planilha</button>' : '') + '</div></div>' +
+        '<p class="nota" style="margin-top:12px">Pendências (clique para abrir o cadastro). Locais especiais (HIGIENIZACAO, SUCATA, TRANSITORIO…) ficam fora.</p>';
+    }
+    return { corpo, t, ligar: el => ligarArmz(vista, el) };
+  }
+  function ligarArmz(vista, el) {
+    if ($('#tpExcluir')) $('#tpExcluir').onclick = e => { const c = UI.edit.reg.cod; excluirCad('Excluir o tipo de posição ' + c + '?', 'excluirTipoPosicao', { tipo: c }, e.target, 'Tipo de posição ' + c + ' excluído.'); };
+    if ($('#aaExcluir')) $('#aaExcluir').onclick = e => { const c = UI.edit.reg.cod; excluirCad('Excluir a área de armazenamento ' + c + '?', 'excluirAreaArm', { area: c }, e.target, 'Área ' + c + ' excluída.'); };
+    if (vista === 'tiposPos' && $('#tpSalvar')) {
+      const vol = () => { const v = volDe(lerMedida('tpAlt'), lerMedida('tpLarg'), lerMedida('tpProf')); $('#tpVol').value = v ? fmtMed(v, 'm³') : ''; };
+      ligarMedidas(vol); vol();
+      $('#tpSalvar').onclick = async e => {
+        const E = UI.edit && UI.edit.tipo === 'tiposPos' ? UI.edit.reg : null;
+        const d = { tipo: $('#tpCod').value.trim().toUpperCase(), descricao: $('#tpDesc').value.trim().toUpperCase(), altura: lerMedida('tpAlt'), largura: lerMedida('tpLarg'), profundidade: lerMedida('tpProf'),
+          pesoMax: lerMedida('tpPeso'), ativo: E ? $('#tpAtivo').checked : true, novo: !E };
+        if (!d.tipo || !d.descricao) { toast('Informe código e descrição.', 'erro'); return; }
+        if (!(d.altura > 0 && d.largura > 0 && d.profundidade > 0 && d.pesoMax > 0)) { toast('Informe altura, largura, profundidade e peso máximo.', 'erro'); return; }
+        if (await gravar('salvarTipoPosicao', d, e.target, 'Tipo de posição ' + d.tipo + ' salvo.')) { UI.edit = null; renderCadastros(); }
+      };
+    }
+    if (vista === 'areasArm' && $('#aaSalvar')) $('#aaSalvar').onclick = async e => {
+      const E = UI.edit && UI.edit.tipo === 'areasArm' ? UI.edit.reg : null;
+      const d = { area: $('#aaCod').value.trim().toUpperCase(), descricao: $('#aaDesc').value.trim().toUpperCase(), tipoDeposito: $('#aaDep').value, ativo: E ? $('#aaAtivo').checked : true, novo: !E };
+      if (!d.area || !d.descricao || !d.tipoDeposito) { toast('Informe código, descrição e tipo de depósito.', 'erro'); return; }
+      if (await gravar('salvarAreaArm', d, e.target, 'Área de armazenamento ' + d.area + ' salva.')) { UI.edit = null; renderCadastros(); }
+    };
+    if ($('#armBaixM')) $('#armBaixM').onclick = () => csv('coleta_materiais', [
+      { t: 'Código', csv: r => r.cod }, { t: 'Material', csv: r => r.desc }, { t: 'Unidade de estoque', csv: r => r.un },
+      { t: 'Altura', csv: r => r.alt > 0 ? +(r.alt * 100).toFixed(4) : '' }, { t: 'Largura', csv: r => r.larg > 0 ? +(r.larg * 100).toFixed(4) : '' }, { t: 'Profundidade', csv: r => r.prof > 0 ? +(r.prof * 100).toFixed(4) : '' },
+      { t: 'Unidade das medidas (m, cm, mm)', csv: () => 'cm' }, { t: 'Peso', csv: r => r.peso > 0 ? +r.peso.toFixed(6) : '' }, { t: 'Unidade do peso (kg, g)', csv: () => 'kg' },
+      { t: 'Controle de saída (FIFO, FEFO, LIFO)', csv: r => r.ctlSaida }, { t: 'Controla validade', csv: r => r.val ? 'Sim' : 'Não' }
+    ], C.mats.filter(m => m.ativo));
+    if ($('#armBaixS')) $('#armBaixS').onclick = () => {
+      const sn = v => v ? 'Sim' : 'Não', rows = [];
+      C.mats.filter(m => m.ativo).forEach(m => { const ls = C.estrat[m.cod] || []; if (ls.length) ls.forEach((l, i) => rows.push(Object.assign({ m, seq: i + 1 }, l))); else rows.push({ m, seq: 1 }); });
+      csv('coleta_estrategia', [
+        { t: 'Código', csv: r => r.m.cod }, { t: 'Material', csv: r => r.m.desc }, { t: 'Seq.', csv: r => r.seq }, { t: 'Tipo de depósito', csv: r => r.tipoDeposito || '' }, { t: 'Endereço fixo', csv: r => r.fixo || '' },
+        { t: 'Área de armazenamento', csv: r => r.areaArm || '' }, { t: 'Área fixa (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.areaFixa) : '' },
+        { t: 'Tipo de posição', csv: r => r.tipoPos || '' }, { t: 'Tipo fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.tipoFixo) : '' },
+        { t: 'Nº máx. de endereços', csv: r => r.nMax || '' }, { t: 'Nº máx. fixo (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.nMaxFixo) : '' },
+        { t: 'Quantidade máxima', csv: r => r.qtdMax || '' }, { t: 'Limite ao juntar (%)', csv: r => r.limite || '' },
+        { t: 'Sempre posição vazia (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.vazia) : '' }, { t: 'Ignorar na entrada (Sim, Não)', csv: r => r.tipoDeposito ? sn(r.ignorar) : '' }
+      ], rows);
+    };
+    if ($('#armBaixE')) $('#armBaixE').onclick = () => csv('coleta_enderecos', [
+      { t: 'Endereço', csv: r => r.cod }, { t: 'Tipo de depósito', csv: r => r.area }, { t: 'Descrição', csv: r => r.desc },
+      { t: 'Tipo de posição', csv: r => r.tipoPos }, { t: 'Área de armazenamento', csv: r => r.aArm }
+    ], C.locais.filter(endArmz));
+    if ($('#armImp')) $('#armImp').onclick = abrirImportArmz;
+  }
+  /** lê a planilha de coleta (materiais e/ou endereços), mostra a prévia e grava tudo de uma vez */
+  function abrirImportArmz() {
+    abrirModal('Importar dados de armazenagem', '<p class="nota">Use as planilhas baixadas em Pendências e importação (.csv ou .xlsx). Nada é gravado antes de você conferir.</p>' +
+      '<div class="campo"><label for="iaArq">Arquivo (.xlsx ou .csv)</label><input type="file" id="iaArq" accept=".xlsx,.csv"></div><div id="iaPrev" style="margin-top:14px"></div>');
+    $('#iaArq').onchange = async e => {
+      const f = e.target.files[0], box = $('#iaPrev'); if (!f) return;
+      box.innerHTML = '<p class="nota">Lendo o arquivo…</p>';
+      let planilhas;
+      try { planilhas = /\.csv$/i.test(f.name) ? lerCsv(await f.text()) : await lerXlsx(await f.arrayBuffer()); }
+      catch (err) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc(err.message) + '</p>'; return; }
+      const P = prepararImportArmz(planilhas);
+      if (!P.materiais.length && !P.enderecos.length && !P.estrategias.length && !P.erros.length) { box.innerHTML = '<p class="msg erro" style="box-shadow:none">Não encontrei linhas para importar. Use as planilhas de materiais, endereços ou estratégia baixadas aqui.</p>'; return; }
+      box.innerHTML = (P.erros.length ? '<p class="msg erro" style="box-shadow:none">' + P.erros.length + ' linha(s) com problema. Corrija e escolha o arquivo de novo.</p><ul class="lista-erros">' + P.erros.slice(0, 50).map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'
+        : '<p class="msg ok" style="box-shadow:none">' + P.materiais.length + ' material(is), ' + P.enderecos.length + ' endereço(s) e ' + new Set(P.estrategias.map(x => x.codigo)).size + ' estratégia(s) (' + P.estrategias.length + ' linha(s)) para atualizar. As regras são conferidas ao gravar.</p>') +
+        '<div class="rodape-form"><button class="btn" type="button" id="iaCanc">Cancelar</button><button class="btn prim" type="button" id="iaOk"' + (P.erros.length ? ' disabled' : '') + '>Gravar</button></div>';
+      $('#iaCanc').onclick = fecharModal;
+      $('#iaOk').onclick = async ev => {
+        ev.target.disabled = true; ev.target.textContent = 'Gravando…';
+        const r = await enviar('importarArmazenagem', { materiais: P.materiais, enderecos: P.enderecos, estrategias: P.estrategias });
+        if (r && r.ok) { await recarregar(); fecharModal(); toast(r.materiais + ' material(is), ' + r.enderecos + ' endereço(s) e ' + r.estrategias + ' estratégia(s) atualizados.', 'ok'); return; }
+        box.innerHTML = '<p class="msg erro" style="box-shadow:none">' + esc((r && r.erro) || 'Erro ao gravar.') + '</p>' + (r && r.erros ? '<ul class="lista-erros">' + r.erros.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+          '<div class="rodape-form"><button class="btn prim" type="button" id="iaFim">OK</button></div>';
+        $('#iaFim').onclick = fecharModal;
+      };
+    };
+  }
+  function prepararImportArmz(planilhas) {
+    const out = { materiais: [], enderecos: [], estrategias: [], erros: [] };
+    const vazio = v => v === '' || v == null || String(v).trim() === '';
+    Object.keys(planilhas).forEach(nome => {
+      const ls = planilhas[nome] || [];
+      const h = ls.findIndex(l => l && l.some(c => norm(c) === 'codigo') && l.some(c => norm(c) === 'altura'));
+      const he = ls.findIndex(l => l && l.some(c => norm(c) === 'endereco') && l.some(c => norm(c) === 'tipo de posicao'));
+      if (h >= 0) {
+        const cab = ls[h].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('codigo'), alt: ix('altura'), larg: ix('largura'), prof: ix('profundidade'), unM: ix('unidade das medidas'), peso: ix('peso'), unP: ix('unidade do peso'), ctl: ix('controle de saida') };
+        ls.slice(h + 1).forEach((l, i) => {
+          const linha = h + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod'))) return;
+          const r = { linha, codigo: String(g('cod')).trim().toUpperCase() };
+          const fM = vazio(g('unM')) ? 1 : fatorUn('len', g('unM')), fP = vazio(g('unP')) ? 1 : fatorUn('peso', g('unP'));
+          if (!fM) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): unidade das medidas deve ser m, cm ou mm.'); return; }
+          if (!fP) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): unidade do peso deve ser kg ou g.'); return; }
+          let ruim = '';
+          [['alt', 'altura', fM], ['larg', 'largura', fM], ['prof', 'profundidade', fM], ['peso', 'peso', fP]].forEach(([k, n, fat]) => {
+            const v = g(k); if (vazio(v)) return;
+            const x = num(v); if (!(x >= 0) || isNaN(Number(String(v).replace(',', '.')))) ruim = n; else r[n] = x * fat;
+          });
+          if (ruim) { out.erros.push('Linha ' + linha + ' (' + r.codigo + '): ' + ruim + ' não é um número.'); return; }
+          if (!vazio(g('ctl'))) r.controleSaida = String(g('ctl')).trim().toUpperCase();
+          out.materiais.push(r);
+        });
+      }
+      const hs = ls.findIndex(l => l && l.some(c => norm(c) === 'codigo') && l.some(c => norm(c).startsWith('seq')) && l.some(c => norm(c) === 'tipo de deposito'));
+      if (hs >= 0) {
+        const cab = ls[hs].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('codigo'), seq: ix('seq'), dep: ix('tipo de deposito'), aa: ix('area de armazenamento'), af: ix('area fixa'), tp: ix('tipo de posicao'), tf: ix('tipo fixo'),
+          nm: ix('no max. de enderecos') >= 0 ? ix('no max. de enderecos') : ix('nº max. de enderecos'), nf: ix('no max. fixo') >= 0 ? ix('no max. fixo') : ix('nº max. fixo'), qm: ix('quantidade maxima'), li: ix('limite'), pv: ix('sempre posicao vazia'), ig: ix('ignorar'), fx: ix('endereco fixo') };
+        const sn = v => /^s/i.test(String(v || '').trim());
+        ls.slice(hs + 1).forEach((l, i) => {
+          const linha = hs + i + 2, g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod')) || vazio(g('dep'))) return;
+          const r = { linha, codigo: String(g('cod')).trim().toUpperCase(), seq: vazio(g('seq')) ? 99 : num(g('seq')), tipoDeposito: String(g('dep')).trim().toUpperCase(),
+            areaArm: String(g('aa') || '').trim().toUpperCase(), areaFixa: sn(g('af')), tipoPos: String(g('tp') || '').trim().toUpperCase(), tipoFixo: sn(g('tf')),
+            nMax: vazio(g('nm')) ? '' : num(g('nm')), nMaxFixo: sn(g('nf')), qtdMax: vazio(g('qm')) ? '' : num(g('qm')), limite: vazio(g('li')) ? '' : num(g('li')), vazia: sn(g('pv')), ignorar: sn(g('ig')), enderecoFixo: String(g('fx') || '').trim().toUpperCase() };
+          out.estrategias.push(r);
+        });
+      }
+      if (he >= 0) {
+        const cab = ls[he].map(norm), ix = p => cab.findIndex(c => c.startsWith(p));
+        const c = { cod: ix('endereco'), tp: ix('tipo de posicao'), aa: ix('area de armazenamento') };
+        ls.slice(he + 1).forEach((l, i) => {
+          const g = k => c[k] >= 0 ? l[c[k]] : '';
+          if (!l || vazio(g('cod'))) return;
+          const r = { linha: he + i + 2, codigo: String(g('cod')).trim().toUpperCase() };
+          if (!vazio(g('tp'))) r.tipoPos = String(g('tp')).trim().toUpperCase();
+          if (!vazio(g('aa'))) r.areaArm = String(g('aa')).trim().toUpperCase();
+          if (r.tipoPos || r.areaArm) out.enderecos.push(r);
+        });
+      }
+    });
+    return out;
+  }
+
+  /** WMS → Estratégia (geral): controles (ligam conforme as etapas ficam prontas), desempate e regras fixas */
+  const ARMZ_CHAVES = [
+    ['Armazenagem: checagem de capacidade', 'Desligado', 'Confere peso, volume e medidas (A×L×P) do endereço na entrada e na transferência'],
+    ['Armazenagem: material fora do tipo de depósito ou da área', 'Desligado', 'Confere se o endereço está na estratégia do material (tipo de depósito, área e tipo de posição fixos)'],
+    ['Armazenagem: saldo por lote e validade', 'Não', 'Saldo por material, endereço, lote, validade e data de entrada'],
+    ['Armazenagem: saída de lote vencido', 'Bloquear', 'Requisição (S01) e entrega de EPI (S02/S03) de lote com validade vencida'],
+    ['Armazenagem: lote obrigatório na entrada', 'Não', 'Material que controla validade exige o número do lote na entrada'],
+    ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
+    ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
+    ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material'],
+    ['Armazenagem: tarefas na requisição (S01)', 'Não', 'A requisição reserva o saldo e gera tarefas de separação; a baixa (S01) sai na confirmação da tarefa'],
+    ['Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Não', 'A entrega de EPI reserva o saldo e vira tarefa; a pessoa assina e a saída sai na confirmação'],
+    ['Armazenagem: tarefas na entrada (E01/E02/E05)', 'Não', 'A entrada vai para o RECEBIMENTO e gera a tarefa de armazenagem; a confirmação faz a transferência (T01)']
+  ];
+  const ARMZ_PRONTO_CLI = ['Armazenagem: checagem de capacidade', 'Armazenagem: material fora do tipo de depósito ou da área', 'Armazenagem: estratégia de entrada',
+    'Armazenagem: saldo por lote e validade', 'Armazenagem: saída de lote vencido', 'Armazenagem: lote obrigatório na entrada',
+    'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Armazenagem: tarefas na requisição (S01)',
+    'Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Armazenagem: tarefas na entrada (E01/E02/E05)'];
+  const ARMZ_OPCOES = { 'Armazenagem: saída de lote vencido': ['Bloquear', 'Avisar', 'Liberar'] };
+  const ARMZ_NOTAS = {
+    'Armazenagem: tarefas na entrega de EPI (S02/S03)': 'Sim: a tela Entrega de EPI cria a tarefa (sem assinar) e reserva o saldo; na confirmação (WMS → Tarefas) a pessoa assina e a saída S02/S03 é gravada. Só desliga sem tarefa de EPI aberta.',
+    'Armazenagem: tarefas na entrada (E01/E02/E05)': 'Sim: a entrada grava o saldo no RECEBIMENTO (não sai daí) e a tarefa leva para o endereço escolhido ou sugerido; na confirmação dá para trocar o destino. Armazenou menos: "Armazenar o resto depois" cria outra tarefa; "Falta no recebimento" deixa o resto no RECEBIMENTO. Devolução (E03/E04) e importação continuam diretas.',
+    'Armazenagem: tarefas na requisição (S01)': 'Sim: a requisição (com ou sem aprovação) separa o saldo como reservado; o almoxarife pega e confirma em WMS → Tarefas. Separou menos: "Pedido menor" libera o resto; "Falta no endereço" bloqueia o endereço para inventário. Só desliga sem tarefa aberta.',
+    'Armazenagem: estratégia de entrada': 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.',
+    'Armazenagem: saldo por lote e validade': 'Sim: na saída e na transferência escolhe-se o lote (sugere o que vence primeiro; sem validade, o que entrou antes) e a quantidade é dividida entre lotes. Inventário conta por lote.',
+    'Armazenagem: saída de lote vencido': 'Bloquear: não sai (só descarte e transferência). Avisar: mostra e deixa lançar (fica na observação). Liberar: sem conferência. Vale com o saldo por lote ligado.',
+    'Armazenagem: lote obrigatório na entrada': 'Vale com o saldo por lote ligado. Não: só a validade é obrigatória.',
+    'Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)': 'Sim: na S01/S02/S03, no atendimento da requisição e na folha de separação, o endereço e o lote vêm pelo controle de saída do material (FIFO, FEFO ou LIFO), olhando todos os endereços; empate: menor saldo. Material sem controle de saída: sem sugestão.',
+    'Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)': 'Vale com a sugestão de saída ligada. Avisar: mostra e deixa lançar (fica na observação). Bloquear: só deixa sair na ordem sugerida.'
+  };
+  function htmlAdmArmz() {
+    const des = C.cfg['Armazenagem: desempate da estratégia'] || 'Mais cheia';
+    const nSem = C.mats.filter(m => m.ativo && !(C.estrat[m.cod] || []).some(l => !l.ignorar)).length;
+    return '<div class="painel"><h3>Controles</h3><table class="tab-simples"><thead><tr><th>Controle</th><th>Situação</th><th></th></tr></thead><tbody>' +
+      ARMZ_CHAVES.map((c, i) => { const n = c[0].replace('Armazenagem: ', ''), v = C.cfg[c[0]] || c[1];
+        return '<tr><td>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '<br><span class="nota">' + esc(c[2]) + '</span></td><td>' +
+          (ARMZ_PRONTO_CLI.includes(c[0]) ? '<select data-azc="' + i + '">' + (ARMZ_OPCOES[c[0]] || (c[1] === 'Não' ? ['Não', 'Sim'] : ['Desligado', 'Avisar', 'Bloquear'])).map(x => '<option' + (x === v ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="selo">' + esc(v) + '</span>') +
+          '</td><td class="nota">' + (!ARMZ_PRONTO_CLI.includes(c[0]) ? 'chega numa próxima etapa' : ARMZ_NOTAS[c[0]] ? ARMZ_NOTAS[c[0]] : 'Avisar: mostra e deixa lançar (fica na observação). Bloquear: não deixa lançar.') + '</td></tr>'; }).join('') +
+      '</tbody></table><p class="nota">Valem nas entradas, no destino da transferência e na devolução de empréstimo. Inventário e estorno ficam fora. Locais especiais e endereços sem tipo de posição não entram na conta da capacidade; item sem peso ou medidas só gera aviso depois de lançar.</p></div>' +
+      '<div class="painel" style="margin-top:16px"><h3>Como a estratégia de entrada vai escolher o endereço</h3><ol class="nota" style="margin:0 0 10px 18px;line-height:1.7">' +
+      '<li>Material sem linha ativa na estratégia: a entrada vai para <strong>SEM_ESTRATEGIA</strong> (hoje: ' + nSem + ' material(is) ativos nessa situação).</li>' +
+      '<li>Com estratégia: testa as linhas na ordem (Seq.). Linha com endereço fixo: só ele, e o que não couber vai para o TRANSITORIO (ou para a próxima linha, se ela também tiver endereço fixo). Linha sem endereço fixo: primeiro um endereço que já tem o item (até o limite %), depois um vazio, respeitando área, tipo de posição, nº máx. de endereços, quantidade máxima e capacidade. Sem "fixo", tenta primeiro com a regra e depois sem ela.</li>' +
+      '<li>Nenhuma linha achou espaço: vai para <strong>TRANSITORIO</strong>.</li></ol>' +
+      '<p class="nota">A estratégia de cada material fica em WMS → Materiais → editar (ou "Aplicar estratégia" para vários selecionados, ou a planilha de estratégia em Endereços → Pendências e importação).</p>' +
+      '<div class="form-grade" style="margin-top:12px;max-width:420px"><div class="campo"><label for="azDes">Desempate entre endereços que servem</label><select id="azDes">' + ['Mais cheia', 'Mais vazia', 'Ordem do endereço'].map(x => '<option' + (x === des ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
+      '<span class="nota">Mais cheia: enche um endereço antes de começar outro (aproveita espaço). Mais vazia: espalha. Ordem do endereço: o primeiro da lista.</span></div></div>' +
+      '<div class="rodape-form"><button class="btn prim" type="button" id="azSalvar">Salvar</button></div></div>';
+  }
+  function ligarAdmArmz(el) {
+    if ($('#azSalvar')) $('#azSalvar').onclick = async e => {
+      const parametros = { 'Armazenagem: desempate da estratégia': $('#azDes').value };
+      $$('[data-azc]').forEach(s => { parametros[ARMZ_CHAVES[+s.dataset.azc][0]] = s.value; });
+      if (await gravar('salvarConfigArmazenagem', { parametros }, e.target, 'Configuração salva.')) renderEstrategia();
+    };
+  }
+  /** WMS → Estratégia */
+  function renderEstrategia() {
+    const el = $('#aba-wmsEstrategia');
+    el.innerHTML = '<h2 class="secao">WMS · Estratégia de armazenagem</h2>' + htmlAdmArmz();
+    ligarAdmArmz(el);
+    if (!gravaMod('cad_armazenagem')) somenteLeitura(el);
+  }
+
+  // ------------------------------------------------------------------ LAYOUT (planta 2D do estoque)
+  // Só desenho: cada estrutura aponta para os endereços pelo tipo de depósito e pelas partes do código antes do "Nível"
+  // (estrutura do tipo de depósito). Nada aqui grava endereço ou saldo. Servidor: salvarLayout / excluirLayout (permissão armazenagem).
+  const LAY_TIPOS = {
+    estante: { rot: 'Estante', w: 2, p: 0.5, h: 2, liga: 1 },
+    portapalete: { rot: 'Porta-palete', w: 2.7, p: 1.1, h: 4.5, liga: 1 },
+    piso: { rot: 'Área de piso', w: 2, p: 2, liga: 1 },
+    corredor: { rot: 'Corredor', w: 4, p: 1.2 },
+    parede: { rot: 'Parede', w: 4, p: 0.15 },
+    porta: { rot: 'Porta', w: 0.9, p: 0.15 }
+  };
+  const LAY_CORES = [['saldo', 'Com saldo × vazio'], ['ocup', 'Ocupação (peso/volume)'], ['aArm', 'Área de armazenamento'], ['tipoPos', 'Tipo de posição'], ['bloq', 'Bloqueio'], ['mat', 'Material (onde está)']];
+  const LAY_PAL = ['#0047bb', '#71cc98', '#69b3e7', '#e0a030', '#8e6cc9', '#d0607a', '#3a9d9b', '#9a7b4f', '#3a5dae', '#b5c934'];
+  const LAY_VAZIO = '#e4e8ef', LAY_HACH = 'url(#layHach)';
+  const LAY_COR_PAD = { corredor: '#f7f9fc', parede: '#3b3b3b', porta: '#0047bb' }; // peças de referência: cor que o usuário pode trocar
+  const layCorRef = pc => pc.cor || LAY_COR_PAD[pc.tipo];
+  const corClara = h => { const m = /^#([0-9a-f]{6})$/i.exec(h || ''); if (!m) return true; const v = parseInt(m[1], 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150; };
+  const m3 = v => Math.round(v * 1000) / 1000;
+  const fmtM = v => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m';
+
+  function layPlantas() {
+    return (DB.layouts || []).map(x => { let pc = []; try { pc = JSON.parse(x['Peças'] || '[]'); } catch (e) { pc = []; }
+      return { planta: String(x['Planta']).trim().toUpperCase(), desc: String(x['Descrição'] || ''), larg: num(x['Largura (m)']), comp: num(x['Comprimento (m)']),
+        pecas: Array.isArray(pc) ? pc : [], versao: Number(x['Versão']) || 0, por: x['Alterado por'] || '', em: String(x['Alterado em'] || '') }; })
+      .sort((a, b) => a.planta.localeCompare(b.planta));
+  }
+  /** posição da parte "Nível" na estrutura do tipo de depósito (-1 = não tem nível) */
+  function layINiv(dep) { const a = C.areas.find(x => x.cod === dep); return a ? a.est.findIndex(e => /^n[ií]vel/i.test(e.nome.trim())) : -1; }
+  const layPartes = l => l.partes.length ? l.partes : l.cod.split('-').slice(1);
+  /** posição do nível neste endereço: se o código tem menos partes que a estrutura, o nível é a última parte (ALM-P01-N1 → estante P01, nível N1) */
+  const layNivI = (l, iN) => { const n = layPartes(l).length; return iN >= n ? Math.max(0, n - 1) : iN; };
+  /** endereços do tipo de depósito em grupos: com Nível, um grupo por estante (partes antes do nível); sem Nível, o depósito inteiro */
+  function layGrupos(dep) {
+    const iN = layINiv(dep), g = {};
+    C.locais.filter(l => l.area === dep && l.ativo && layPartes(l).length).forEach(l => {
+      const k = iN > 0 ? layPartes(l).slice(0, layNivI(l, iN)).join('-') : '';
+      (g[k] = g[k] || []).push(l);
+    });
+    return g;
+  }
+  const layNomeGrupo = (dep, k) => dep + (k ? '-' + k : '');
+  /** endereços da peça para desenhar: níveis de baixo para cima, cada um com as posições lado a lado */
+  function layEstrutura(pc) {
+    if (!pc.dep) return null;
+    const ls = (layGrupos(pc.dep)[pc.chave || ''] || []).slice().sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
+    const iN = layINiv(pc.dep), niv = {};
+    ls.forEach(l => { const n = iN >= 0 ? (layPartes(l)[layNivI(l, iN)] || '') : l.cod; (niv[n] = niv[n] || []).push(l); });
+    const niveis = Object.keys(niv).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })).map(n => ({ n, locs: niv[n] }));
+    return { locs: ls, niveis, temNivel: iN >= 0 };
+  }
+  /** contexto de cores: ocupação, itens por endereço e cores das áreas/tipos de posição */
+  function layCtx(V) {
+    const itens = {};
+    C.mats.forEach(m => Object.keys(m.locs).forEach(k => { const q = m.locs[k]; if (q > 1e-9) (itens[k] = itens[k] || []).push({ m, q }); }));
+    const pal = lista => { const o = {}; lista.forEach((c, i) => { o[c] = LAY_PAL[i % LAY_PAL.length]; }); return o; };
+    return { occ: ocupacao(), itens, palA: pal(C.areasArm.map(a => a.cod)), palT: pal(C.tiposPos.map(t => t.cod)), mat: V.mat ? C.mapa[V.mat] : null };
+  }
+  function layInfo(l, ctx) {
+    const x = ctx.occ[l.cod], itens = ctx.itens[l.cod] || [];
+    const pct = x && (x.pPeso != null || x.pVol != null) ? Math.max(x.pPeso || 0, x.pVol || 0) : null;
+    return { l, x, itens, pct, saldo: itens.length > 0, qMat: ctx.mat ? (ctx.mat.locs[l.cod] || 0) : 0 };
+  }
+  const corOcup = p => p <= 0 ? LAY_VAZIO : p < 50 ? '#b9d3f5' : p < 85 ? '#5b8ee0' : p <= 100 ? '#e0a030' : '#c00000';
+  const corBloq = l => l.blEnt && l.blSai ? '#7a0000' : l.blSai ? '#c00000' : l.blEnt ? '#e0a030' : LAY_VAZIO;
+  const corTexto = f => ['#0047bb', '#5b8ee0', '#c00000', '#7a0000', '#8e6cc9', '#d0607a', '#3a9d9b', '#9a7b4f', '#3a5dae', '#7fa6e6'].includes(f) ? '#fff' : '#1d1d1b';
+  /** cor de um endereço no modo escolhido */
+  function layCorLoc(i, V, ctx) {
+    switch (V.cor) {
+      case 'ocup': return i.pct == null ? (i.saldo ? LAY_HACH : LAY_VAZIO) : corOcup(i.pct);
+      case 'aArm': return i.l.aArm ? ctx.palA[i.l.aArm] || '#9aa5b8' : LAY_VAZIO;
+      case 'tipoPos': return i.l.tipoPos ? ctx.palT[i.l.tipoPos] || '#9aa5b8' : LAY_VAZIO;
+      case 'bloq': return corBloq(i.l);
+      case 'mat': return i.qMat > 1e-9 ? '#e0a030' : LAY_VAZIO;
+      default: return i.saldo ? '#0047bb' : LAY_VAZIO;
+    }
+  }
+  const layTxtLoc = (i, V) => V.cor === 'ocup' ? (i.pct == null ? (i.saldo ? 'sem medida' : 'vazio') : Math.round(i.pct) + '%')
+    : V.cor === 'aArm' ? (i.l.aArm || '—') : V.cor === 'tipoPos' ? (i.l.tipoPos || '—')
+    : V.cor === 'bloq' ? (i.l.blEnt && i.l.blSai ? 'bloq. entrada e saída' : i.l.blSai ? 'bloq. saída' : i.l.blEnt ? 'bloq. entrada' : 'livre')
+    : V.cor === 'mat' ? (i.qMat > 1e-9 ? qtd(i.qMat) + ' ' + ctx_un() : '—') : (i.saldo ? i.itens.length + (i.itens.length > 1 ? ' itens' : ' item') : 'vazio');
+  function ctx_un() { const m = UI.lay && UI.lay.mat ? C.mapa[UI.lay.mat] : null; return m ? m.un : ''; }
+  /** cor e texto da estrutura inteira (vista de cima) */
+  function layResumo(pc, V, ctx) {
+    const E = layEstrutura(pc);
+    if (!E || !E.locs.length) return { f: '#f4f6fa', t: pc.dep ? 'sem endereços' : 'não ligada', infos: [] };
+    const infos = E.locs.map(l => layInfo(l, ctx)), n = infos.length;
+    const iguais = k => { const s = new Set(infos.map(i => i.l[k])); return s.size === 1 ? [...s][0] : (s.size ? '*' : ''); };
+    let f, t;
+    if (V.cor === 'ocup') {
+      const ps = infos.filter(i => i.pct != null).map(i => i.pct);
+      if (ps.length) { const mx = Math.max(...ps); f = corOcup(mx); t = 'máx. ' + Math.round(mx) + '%'; } else { f = infos.some(i => i.saldo) ? LAY_HACH : LAY_VAZIO; t = infos.some(i => i.saldo) ? 'sem medida' : 'vazia'; }
+    } else if (V.cor === 'aArm' || V.cor === 'tipoPos') {
+      const k = V.cor, v = iguais(k), pal = k === 'aArm' ? ctx.palA : ctx.palT;
+      f = v === '*' ? '#9aa5b8' : v ? pal[v] || '#9aa5b8' : LAY_VAZIO; t = v === '*' ? 'vários' : v || 'sem ' + (k === 'aArm' ? 'área' : 'tipo');
+    } else if (V.cor === 'bloq') {
+      const b = infos.filter(i => i.l.blEnt || i.l.blSai);
+      f = b.length ? corBloq({ blEnt: b.some(i => i.l.blEnt), blSai: b.some(i => i.l.blSai) }) : LAY_VAZIO; t = b.length ? b.length + ' bloqueado(s)' : 'livre';
+    } else if (V.cor === 'mat') {
+      const c = infos.filter(i => i.qMat > 1e-9).length; f = c ? '#e0a030' : LAY_VAZIO; t = c ? c + ' posição(ões)' : '';
+    } else {
+      const c = infos.filter(i => i.saldo).length; f = !c ? LAY_VAZIO : c === n ? '#0047bb' : '#7fa6e6'; t = c + '/' + n;
+    }
+    return { f, t, infos };
+  }
+  /** estrutura (estante, porta-palete, área de piso) sem endereços ligados */
+  const layNaoLigada = pc => !!(LAY_TIPOS[pc.tipo] && LAY_TIPOS[pc.tipo].liga) && !(pc.dep && ((layEstrutura(pc) || { locs: [] }).locs.length));
+  /** a peça some (fica clara) com os filtros de tipo de depósito e área de armazenamento */
+  function layApagada(pc, V) {
+    if (!LAY_TIPOS[pc.tipo].liga) return false;
+    if (V.dep && pc.dep !== V.dep) return true;
+    if (V.aArm) { const E = layEstrutura(pc); if (!E || !E.locs.some(l => l.aArm === V.aArm)) return true; }
+    if (V.cor === 'mat' && V.mat) { const E = layEstrutura(pc); if (!E || !E.locs.some(l => (C.mapa[V.mat].locs[l.cod] || 0) > 1e-9)) return true; }
+    return false;
+  }
+
+  /** planta em uso: o rascunho (Montar) ou a gravada (Ver) */
+  function layAtual() { const V = UI.lay; return V.modo === 'montar' && V.rasc ? V.rasc : layPlantas().find(p => p.planta === V.planta) || null; }
+  const layTr = pc => 'translate(' + pc.x + ' ' + pc.y + ') rotate(' + (pc.rot || 0) + ' ' + pc.w / 2 + ' ' + pc.p / 2 + ')';
+
+  function renderLayout() {
+    const el = $('#aba-wmsLayout');
+    const V = UI.lay = UI.lay || { planta: '', modo: 'ver', cor: 'saldo', dep: '', aArm: '', mat: '', zoom: 1, sel: '', selLoc: '', grade: 0.25, rasc: null, hist: [], vista: lerLS('layVista') === '3d' ? '3d' : '2d', cam: null };
+    const pls = layPlantas(), ed = pode('armazenagem');
+    if (!ed && V.modo === 'montar') { V.modo = 'ver'; V.rasc = null; }
+    if (!V.rasc && V.modo === 'montar') V.modo = 'ver';
+    if (!pls.some(p => p.planta === V.planta) && !(V.rasc && V.rasc.novo)) V.planta = pls.length ? pls[0].planta : '';
+    const P = layAtual();
+    const cab = '<h2 class="secao">WMS · Layout</h2>';
+    if (!P) {
+      el.innerHTML = cab + '<div class="painel lay-vazio"><p>Nenhuma planta desenhada ainda.</p>' +
+        (ed ? '<p class="nota">Comece pela planta de um local físico (sala ou galpão) com as medidas. Depois arraste estantes, áreas de piso, corredores, paredes e portas na folha quadriculada.</p><button class="btn prim" type="button" id="layNova">+ Nova planta</button>'
+          : '<p class="nota">Quem tem a permissão "Configurar armazenagem" monta as plantas em WMS → Layout.</p>') + '</div>';
+      if ($('#layNova')) $('#layNova').onclick = layNovaPlanta;
+      return;
+    }
+    const mont = V.modo === 'montar';
+    const deps = Array.from(new Set(P.pecas.filter(p => p.dep).map(p => p.dep))).sort();
+    const aArms = C.areasArm.filter(a => deps.includes(a.dep));
+    const optsPl = pls.map(p => '<option value="' + esc(p.planta) + '"' + (p.planta === V.planta ? ' selected' : '') + '>' + esc(p.planta + ' · ' + p.desc) + '</option>').join('') +
+      (V.rasc && V.rasc.novo ? '<option selected>' + esc(V.rasc.planta + ' · ' + V.rasc.desc + ' (nova)') + '</option>' : '');
+    const barra = '<div class="lay-barra">' +
+      '<div class="campo"><label for="layPl">Planta</label><select id="layPl"' + (mont ? ' disabled' : '') + '>' + optsPl + '</select></div>' +
+      (ed ? '<div class="lay-modo" role="group" aria-label="Modo"><button type="button" data-modo="ver" class="' + (mont ? '' : 'ativo') + '" aria-pressed="' + !mont + '">Ver</button><button type="button" data-modo="montar" class="' + (mont ? 'ativo' : '') + '" aria-pressed="' + mont + '">Montar</button></div>' : '') +
+      (mont ? '' : '<div class="lay-modo" role="group" aria-label="Vista"><button type="button" data-vista="2d" class="' + (V.vista === '3d' ? '' : 'ativo') + '" aria-pressed="' + (V.vista !== '3d') + '">2D</button><button type="button" data-vista="3d" class="' + (V.vista === '3d' ? 'ativo' : '') + '" aria-pressed="' + (V.vista === '3d') + '">3D</button></div>') +
+      (mont ? '<div class="campo"><label for="layGrade">Quadrícula</label><select id="layGrade">' + [0.1, 0.25, 0.5, 1].map(g => '<option value="' + g + '"' + (g === V.grade ? ' selected' : '') + '>' + fmtM(g) + '</option>').join('') + '</select></div>' +
+        '<button class="btn" type="button" id="layDesf"' + (V.hist.length ? '' : ' disabled') + ' title="Ctrl+Z">Desfazer</button>' +
+        '<button class="btn" type="button" id="layDesc">Descartar</button><button class="btn prim" type="button" id="laySalvar">Salvar</button>' +
+        (V.rasc.novo ? '' : '<button class="btn" type="button" id="layExp">Exportar</button>')
+        : '<div class="campo"><label for="layCor">Colorir por</label><select id="layCor">' + LAY_CORES.map(c => '<option value="' + c[0] + '"' + (c[0] === V.cor ? ' selected' : '') + '>' + c[1] + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label for="layDep">Tipo de depósito</label><select id="layDep"><option value="">Todos</option>' + deps.map(d => '<option' + (d === V.dep ? ' selected' : '') + '>' + esc(d) + '</option>').join('') + '</select></div>' +
+        '<div class="campo"><label for="layAA">Área de armazenamento</label><select id="layAA"><option value="">Todas</option>' + aArms.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === V.aArm ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('') + '</select></div>' +
+        (V.cor === 'mat' ? '<div class="campo" style="min-width:min(320px,100%)"><label for="layMat">Material</label><input type="text" id="layMat" list="dlLay" placeholder="Código ou descrição" value="' + esc(V.mat && C.mapa[V.mat] ? V.mat + ' — ' + C.mapa[V.mat].desc : '') + '">' +
+          '<datalist id="dlLay">' + C.mats.filter(m => temSaldoEnd(m)).map(m => '<option value="' + esc(m.cod + ' — ' + m.desc) + '"></option>').join('') + '</datalist></div>' : '') +
+        (ed ? '<span class="lay-esp"></span><button class="btn" type="button" id="layNova">+ Nova planta</button><button class="btn" type="button" id="layImp">Importar</button><button class="btn" type="button" id="layExp">Exportar</button><button class="btn perigo" type="button" id="layExc">Excluir planta</button>' : '')) +
+      '<span class="lay-esp"></span><div class="lay-zoom" role="group" aria-label="Zoom"><button class="btn peq" type="button" data-zoom="-1" aria-label="Diminuir">−</button><button class="btn peq" type="button" data-zoom="0">Ajustar</button><button class="btn peq" type="button" data-zoom="1" aria-label="Aumentar">+</button>' +
+        (!mont && V.vista === '3d' ? '<button class="btn peq" type="button" data-v3="topo">Topo</button><button class="btn peq" type="button" data-v3="frente">Frente</button><button class="btn peq" type="button" data-v3="canto">Canto</button>' : '') + '</div>' +
+      '</div>';
+    el.innerHTML = cab + barra + '<div class="lay-corpo' + (mont ? ' montar' : '') + '">' + (mont ? '<aside class="lay-pal" id="layPal"></aside>' : '') +
+      '<div class="lay-folha' + (mont ? ' lay-ed' : '') + '" id="layFolha"></div><aside class="lay-lado" id="layLado"></aside></div><div class="lay-legenda" id="layLeg"></div>' +
+      '<p class="nota">' + (mont ? 'Arraste as peças para a folha ou clique para incluir. Selecionada: arraste para mover, puxe o canto para mudar o tamanho; setas movem, R gira 90°, Delete tira do desenho, Ctrl+D duplica. O desenho não altera endereços nem saldos.'
+        : 'Planta ' + esc(P.planta) + ' · ' + fmtM(P.larg) + ' × ' + fmtM(P.comp) + (P.por ? ' · alterada por ' + esc(P.por) + (P.em ? ' em ' + esc(fmtD(P.em)) : '') : '') +
+          (V.vista === '3d' ? '. Arraste para girar; rolagem ou pinça aproxima; botão direito, Shift + arrastar ou dois dedos movem. Com o desenho selecionado, as setas giram e + / − aproximam.' : '. Clique numa estrutura para ver os níveis.')) + '</p>' +
+      '<input type="file" id="layArq" accept=".json,application/json" class="oculto">';
+    ligarLayout(el);
+    if (mont) layPaleta();
+    layDesenhar();
+  }
+
+  function ligarLayout(el) {
+    const V = UI.lay;
+    $('#layPl').onchange = e => { V.planta = e.target.value; V.sel = ''; V.selLoc = ''; renderLayout(); };
+    $$('[data-modo]', el).forEach(b => b.onclick = () => {
+      if (b.dataset.modo === V.modo) return;
+      if (b.dataset.modo === 'montar') { const P = layAtual(); V.rasc = Object.assign(JSON.parse(JSON.stringify(P)), { novo: false, sujo: false }); V.hist = []; V.modo = 'montar'; }
+      else { if (V.rasc && V.rasc.sujo && !confirmar('Descartar as alterações não salvas da planta?')) return; V.rasc = null; V.modo = 'ver'; }
+      V.sel = ''; V.selLoc = ''; renderLayout();
+    });
+    $$('[data-vista]', el).forEach(b => b.onclick = () => { if (b.dataset.vista === V.vista) return; V.vista = b.dataset.vista; gravarLS('layVista', V.vista); renderLayout(); });
+    $$('[data-v3]', el).forEach(b => b.onclick = () => { const P = layAtual(); if (P) { lay3Ajustar(V, P, b.dataset.v3); lay3Pedir(); } });
+    $$('[data-zoom]', el).forEach(b => b.onclick = () => { if (V.vista === '3d' && V.modo !== 'montar') { const z = +b.dataset.zoom, P = layAtual(); if (!z) lay3Ajustar(V, P, V.cam && V.cam.ult); else if (V.cam) V.cam.d = Math.max(0.8, Math.min(400, V.cam.d * (z > 0 ? 0.8 : 1.25))); lay3Pedir(); return; }
+      const z = +b.dataset.zoom; V.zoom = z ? Math.max(0.4, Math.min(6, V.zoom * (z > 0 ? 1.25 : 0.8))) : 1; layDesenhar(); });
+    const ch = (id, fn) => { if ($('#' + id)) $('#' + id).onchange = fn; };
+    ch('layCor', e => { V.cor = e.target.value; renderLayout(); });
+    ch('layDep', e => { V.dep = e.target.value; layDesenhar(); });
+    ch('layAA', e => { V.aArm = e.target.value; layDesenhar(); });
+    ch('layGrade', e => { V.grade = +e.target.value; layDesenhar(); });
+    if ($('#layMat')) $('#layMat').oninput = e => { const m = matDoTexto(e.target.value); if (m || !e.target.value) { V.mat = m ? m.cod : ''; layDesenhar(); } };
+    if ($('#layNova')) $('#layNova').onclick = layNovaPlanta;
+    if ($('#layDesf')) $('#layDesf').onclick = layDesfazer;
+    if ($('#layDesc')) $('#layDesc').onclick = () => {
+      if (V.rasc.sujo && !confirmar('Descartar as alterações não salvas?')) return;
+      const nova = V.rasc.novo; V.rasc = null; V.modo = 'ver'; V.sel = ''; if (nova) V.planta = ''; renderLayout();
+    };
+    if ($('#laySalvar')) $('#laySalvar').onclick = laySalvar;
+    if ($('#layExp')) $('#layExp').onclick = layExportar;
+    if ($('#layImp')) $('#layImp').onclick = () => $('#layArq').click();
+    $('#layArq').onchange = layImportar;
+    if ($('#layExc')) $('#layExc').onclick = async e => {
+      const P = layAtual(); if (!confirmar('Excluir a planta ' + P.planta + '? Só o desenho é apagado; endereços e saldos continuam.')) return;
+      e.target.disabled = true; const r = await enviar('excluirLayout', { planta: P.planta }); e.target.disabled = false;
+      if (!r.ok) { toast(r.erro, 'erro'); return; }
+      toast('Planta ' + P.planta + ' excluída.'); V.planta = ''; V.sel = ''; await recarregar();
+    };
+  }
+
+  /** desenha a folha, o painel do lado e a legenda */
+  function layDesenhar() { laySvg(); layLado(); layLegenda(); }
+
+  function laySvg() {
+    if (UI.lay && UI.lay.vista === '3d' && UI.lay.modo !== 'montar') return lay3d();
+    const V = UI.lay, P = layAtual(), F = $('#layFolha');
+    if (!P || !F) return;
+    const mont = V.modo === 'montar', M = 0.7;
+    const W = P.larg + 2 * M, H = P.comp + 2 * M;
+    const fit = Math.max(8, Math.min((F.clientWidth - 4) / W, Math.max(360, window.innerHeight - 260) / H));
+    const e = fit * V.zoom, fs = 12 / e, ctx = layCtx(V);
+    let g = mont ? V.grade : 1; while (g * e < 7) g *= 2;
+    const sel = V.sel;
+    const pecas = P.pecas.slice().sort((a, b) => (a.tipo === 'corredor' ? -1 : 0) - (b.tipo === 'corredor' ? -1 : 0));
+    const corpo = pecas.map(pc => layPecaSvg(pc, V, ctx, fs, pc.id === sel, mont)).join('');
+    F.innerHTML = '<svg id="laySvg" role="img" aria-label="Planta ' + esc(P.planta) + ' vista de cima, ' + P.pecas.length + ' peças" width="' + Math.round(W * e) + '" height="' + Math.round(H * e) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs><pattern id="layGr" width="' + g + '" height="' + g + '" patternUnits="userSpaceOnUse"><path d="M' + g + ' 0H0V' + g + '" fill="none" stroke="#dfe6f2" stroke-width="' + (1 / e) + '"/></pattern>' +
+      '<pattern id="layGr1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#c3cfe4" stroke-width="' + (1 / e) + '"/></pattern>' +
+      '<pattern id="layHach" width="0.2" height="0.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.2" height="0.2" fill="#eef2f8"/><rect width="0.07" height="0.2" fill="#9aa5b8"/></pattern></defs>' +
+      '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="#fff"/>' +
+      (mont ? '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="url(#layGr)"/>' : '') +
+      '<rect x="0" y="0" width="' + P.larg + '" height="' + P.comp + '" fill="url(#layGr1)" stroke="#1d1d1b" stroke-width="' + (3 / e) + '" data-fundo="1"/>' +
+      '<text x="' + P.larg / 2 + '" y="' + (-0.25) + '" font-size="' + fs + '" text-anchor="middle" fill="#626261">' + fmtM(P.larg) + '</text>' +
+      '<text x="' + (-0.25) + '" y="' + P.comp / 2 + '" font-size="' + fs + '" text-anchor="middle" fill="#626261" transform="rotate(-90 ' + (-0.25) + ' ' + P.comp / 2 + ')">' + fmtM(P.comp) + '</text>' +
+      corpo + '</svg>';
+    ligarSvg(e);
+  }
+
+  function layPecaSvg(pc, V, ctx, fs, sel, mont) {
+    const T = LAY_TIPOS[pc.tipo] || LAY_TIPOS.corredor, w = pc.w, p = pc.p;
+    const apag = !mont && layApagada(pc, V);
+    const lw = 1 / (12 / fs) ; // 1 px
+    let s = '';
+    if (pc.tipo === 'parede') s = '<rect width="' + w + '" height="' + p + '" fill="' + layCorRef(pc) + '"/>';
+    else if (pc.tipo === 'porta') s = '<rect y="' + (p - w) + '" width="' + w + '" height="' + w + '" fill="transparent"/><rect width="' + w + '" height="' + p + '" fill="#fff" stroke="' + layCorRef(pc) + '" stroke-width="' + 2 * lw + '"/><path d="M0 ' + p + 'V' + (p - w) + 'A' + w + ' ' + w + ' 0 0 1 ' + w + ' ' + p + '" fill="none" stroke="' + layCorRef(pc) + '" stroke-width="' + lw + '" stroke-dasharray="' + 4 * lw + ' ' + 3 * lw + '"/>';
+    else if (pc.tipo === 'corredor') s = '<rect width="' + w + '" height="' + p + '" fill="' + layCorRef(pc) + '" stroke="#9aa5b8" stroke-width="' + lw + '" stroke-dasharray="' + 6 * lw + ' ' + 4 * lw + '"/>' + layRot(pc.nome || 'corredor', w, p, fs, corClara(layCorRef(pc)) ? '#626261' : '#fff');
+    else if (pc.tipo === 'piso') {
+      const E = layEstrutura(pc), n = E ? E.locs.length : 0;
+      s = '<rect width="' + w + '" height="' + p + '" fill="#fbfcfe" stroke="#626261" stroke-width="' + lw + '" stroke-dasharray="' + 5 * lw + ' ' + 3 * lw + '"/>';
+      if (n) {
+        const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * w / p)))), rows = Math.ceil(n / cols), cw = w / cols, chh = p / rows, pd = Math.min(cw, chh) * 0.06;
+        s += E.locs.map((l, k) => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx), cx = (k % cols) * cw, cy = Math.floor(k / cols) * chh;
+          return '<g data-loc="' + esc(l.cod) + '"><rect x="' + (cx + pd) + '" y="' + (cy + pd) + '" width="' + (cw - 2 * pd) + '" height="' + (chh - 2 * pd) + '" fill="' + f + '" stroke="' + (V.selLoc === l.cod ? '#1d1d1b' : 'rgba(0,0,0,.12)') + '" stroke-width="' + (V.selLoc === l.cod ? 3 : 1) * lw + '"/>' +
+            (cw * 12 / fs > 34 && chh * 12 / fs > 14 ? '<text x="' + (cx + cw / 2) + '" y="' + (cy + chh / 2) + '" font-size="' + fs * 0.85 + '" text-anchor="middle" dominant-baseline="central" fill="' + corTexto(f) + '" pointer-events="none">' + esc(layPartes(l).join('-')) + '</text>' : '') + '</g>'; }).join('');
+      }
+      s += layRot((pc.nome || 'piso') + (n ? '' : pc.dep ? ' · sem endereços' : ' · não ligada'), w, n ? 0 : p, fs, '#626261', n ? -0.6 : 0);
+    } else {
+      const R = layResumo(pc, V, ctx);
+      s = '<rect width="' + w + '" height="' + p + '" fill="' + R.f + '" stroke="#0047bb" stroke-width="' + 1.5 * lw + '"/>';
+      if (pc.tipo === 'portapalete') s += '<path d="M0 0L' + w + ' ' + p + 'M' + w + ' 0L0 ' + p + '" stroke="rgba(0,0,0,.18)" stroke-width="' + lw + '"/>';
+      s += layRot((pc.nome || T.rot) + (R.t ? ' · ' + R.t : ''), w, p, fs, R.f === LAY_HACH ? '#1d1d1b' : corTexto(R.f));
+    }
+    if (layNaoLigada(pc)) s += '<rect width="' + w + '" height="' + p + '" fill="none" stroke="#e0a030" stroke-width="' + 3 * lw + '" stroke-dasharray="' + 6 * lw + ' ' + 3 * lw + '" pointer-events="none"><title>Não ligada a endereços</title></rect>';
+    if (sel) s += '<rect x="' + (-2 * lw) + '" y="' + (-2 * lw) + '" width="' + (w + 4 * lw) + '" height="' + (p + 4 * lw) + '" fill="none" stroke="#1d1d1b" stroke-width="' + 2 * lw + '" stroke-dasharray="' + 4 * lw + ' ' + 2 * lw + '" pointer-events="none"/>' +
+      (mont ? '<rect class="lay-alca" data-alca="1" x="' + (w - 5 * lw) + '" y="' + (p - 5 * lw) + '" width="' + 10 * lw + '" height="' + 10 * lw + '" fill="#fff" stroke="#1d1d1b" stroke-width="' + 1.5 * lw + '"/>' : '');
+    return '<g data-pc="' + esc(pc.id) + '" transform="' + layTr(pc) + '"' + (apag ? ' opacity="0.22"' : '') + ' tabindex="0" role="button" aria-label="' + esc((pc.nome || T.rot)) + '">' + s + '</g>';
+  }
+  /** rótulo centrado; some se não cabe */
+  function layRot(txt, w, p, fs, cor, dy) {
+    const px = 12 / fs, cab = Math.floor(w * px / 6.6);
+    if (cab < 3 || (p && p * px < 11)) return '';
+    if (txt.length > cab && txt.indexOf(' · ') > 0) txt = txt.split(' · ')[0]; // não cabe: fica só o nome
+    const t = txt.length > cab ? txt.slice(0, cab - 1) + '…' : txt;
+    return '<text x="' + w / 2 + '" y="' + (p ? p / 2 : (dy || 0) * fs) + '" font-size="' + fs + '" text-anchor="middle" dominant-baseline="central" fill="' + cor + '" pointer-events="none">' + esc(t) + '</text>';
+  }
+
+  function ligarSvg(e) {
+    const V = UI.lay, svg = $('#laySvg'), mont = V.modo === 'montar';
+    if (!svg) return;
+    const toM = (ev, alvo) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform((alvo || svg).getScreenCTM().inverse()); };
+    if (!mont) {
+      svg.onclick = ev => {
+        const lc = ev.target.closest('[data-loc]'), g = ev.target.closest('[data-pc]');
+        if (lc) { V.sel = g ? g.dataset.pc : ''; V.selLoc = lc.dataset.loc; } else if (g) { V.sel = g.dataset.pc; V.selLoc = ''; } else { V.sel = ''; V.selLoc = ''; }
+        laySvg(); layLado();
+      };
+      svg.onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.closest('[data-pc]')) { ev.preventDefault(); V.sel = ev.target.closest('[data-pc]').dataset.pc; V.selLoc = ''; laySvg(); layLado(); } };
+      return;
+    }
+    const snap = v => m3(Math.round(v / V.grade) * V.grade), ctx = layCtx(V), fs = 12 / e;
+    const gDe = id => svg.querySelector('[data-pc="' + CSS.escape(id) + '"]');
+    /** redesenha só a peça (o svg continua o mesmo e o arrasto não se perde) */
+    const trocaG = (pc, sel) => { const g = gDe(pc.id); if (!g) return null; g.insertAdjacentHTML('afterend', layPecaSvg(pc, V, ctx, fs, sel, true)); g.remove(); return gDe(pc.id); };
+    let arr = null;
+    svg.onpointerdown = ev => {
+      const g = ev.target.closest('[data-pc]');
+      if (!g) { if (V.sel) { V.sel = ''; laySvg(); layLado(); } return; }
+      const pc = V.rasc.pecas.find(x => x.id === g.dataset.pc); if (!pc) return;
+      let gg = g;
+      if (V.sel !== pc.id) { const ant = V.rasc.pecas.find(x => x.id === V.sel); V.sel = pc.id; if (ant) trocaG(ant, false); gg = trocaG(pc, true); layLado(); }
+      arr = { pc, g: gg, alca: !!ev.target.closest('[data-alca]'), p0: toM(ev), x0: pc.x, y0: pc.y, moveu: false };
+      try { svg.setPointerCapture(ev.pointerId); } catch (x) { /* sem captura: o arrasto segue enquanto o ponteiro estiver na folha */ }
+      ev.preventDefault();
+    };
+    svg.onpointermove = ev => {
+      if (!arr) return;
+      const pc = arr.pc;
+      if (!arr.moveu) { layHist(); arr.moveu = true; }
+      if (arr.alca) { const lp = toM(ev, arr.g); pc.w = Math.max(V.grade, snap(lp.x)); pc.p = Math.max(Math.min(V.grade, 0.1), snap(lp.y)); arr.g = trocaG(pc, true); return; }
+      const p = toM(ev); pc.x = snap(arr.x0 + p.x - arr.p0.x); pc.y = snap(arr.y0 + p.y - arr.p0.y);
+      arr.g.setAttribute('transform', layTr(pc));
+    };
+    const fim = () => { if (!arr) return; const m = arr.moveu; arr = null; if (m) { V.rasc.sujo = true; laySvg(); layLado(); } };
+    svg.onpointerup = fim; svg.onpointercancel = fim;
+    // soltar peça arrastada da paleta
+    svg.ondragover = ev => ev.preventDefault();
+    svg.ondrop = ev => { ev.preventDefault(); let d = null; try { d = JSON.parse(ev.dataTransfer.getData('text/plain')); } catch (x) { return; } const p = toM(ev); layIncluir(d, snap(p.x), snap(p.y)); };
+  }
+
+  /** paleta: peças e estruturas ainda não desenhadas ("Sem lugar") */
+  function layPaleta() {
+    const V = UI.lay, el = $('#layPal'); if (!el) return;
+    let ocultos = []; try { ocultos = JSON.parse(localStorage.getItem('layOcultos') || '[]'); } catch (e) { ocultos = []; }
+    const usados = {};
+    layPlantas().forEach(p => { if (p.planta !== V.rasc.planta) p.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = p.planta; }); });
+    V.rasc.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = V.rasc.planta; });
+    const grupos = [];
+    C.areas.filter(a => a.ativo).forEach(a => { const g = layGrupos(a.cod), iN = layINiv(a.cod);
+      Object.keys(g).sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true })).forEach(k => { if (!usados[a.cod + '|' + k]) grupos.push({ dep: a.cod, chave: k, n: g[k].length, piso: iN < 0, locs: g[k] }); }); });
+    const vis = grupos.filter(x => !ocultos.includes(x.dep)), nOc = new Set(grupos.filter(x => ocultos.includes(x.dep)).map(x => x.dep)).size;
+    const porDep = {}; vis.forEach(x => (porDep[x.dep] = porDep[x.dep] || []).push(x));
+    const btPeca = t => '<button type="button" class="lay-peca" draggable="true" data-novo="' + t + '">' + esc(LAY_TIPOS[t].rot) + '</button>';
+    const tiposL = Object.keys(LAY_TIPOS).filter(t => LAY_TIPOS[t].liga), tiposR = Object.keys(LAY_TIPOS).filter(t => !LAY_TIPOS[t].liga);
+    el.innerHTML = '<h4>Estruturas</h4><p class="nota lay-sub">Ligar aos endereços depois de incluir.</p>' + tiposL.map(btPeca).join('') +
+      '<h4 style="margin-top:14px">Referências</h4><p class="nota lay-sub">Só desenho.</p>' + tiposR.map(btPeca).join('') +
+      '<h4 style="margin-top:14px">Sem lugar</h4>' +
+      (Object.keys(porDep).length ? Object.keys(porDep).sort().map(d => '<div class="lay-grp"><div class="lay-grp-cab"><strong>' + esc(d) + '</strong><button type="button" class="lnk" data-ocultar="' + esc(d) + '" title="Esconder este tipo de depósito da lista">esconder</button></div>' +
+        porDep[d].map(x => '<button type="button" class="lay-peca" draggable="true" data-grupo="' + esc(x.dep + '|' + x.chave) + '" title="' + esc(x.locs[0].cod + (x.n > 1 ? ' a ' + x.locs[x.n - 1].cod : '')) + '">' + esc(layNomeGrupo(x.dep, x.chave)) + ' <span class="nota">(' + x.n + (x.piso ? ' no piso' : '') + ')</span></button>').join('') + '</div>').join('')
+        : '<p class="nota">Todas as estruturas já estão desenhadas.</p>') +
+      (nOc ? '<button type="button" class="lnk" id="layMostrar">mostrar escondidos (' + nOc + ')</button>' : '');
+    const dados = b => b.dataset.novo ? { tipo: b.dataset.novo } : (() => { const [dep, chave] = b.dataset.grupo.split('|'); return { grupo: 1, dep, chave }; })();
+    $$('.lay-peca', el).forEach(b => {
+      b.ondragstart = ev => ev.dataTransfer.setData('text/plain', JSON.stringify(dados(b)));
+      b.onclick = () => { const P = V.rasc, n = P.pecas.length; layIncluir(dados(b), m3(Math.min(P.larg - 1, 0.5 + (n % 8) * 0.5)), m3(Math.min(P.comp - 1, 0.5 + (n % 8) * 0.5))); };
+    });
+    $$('[data-ocultar]', el).forEach(b => b.onclick = () => { ocultos.push(b.dataset.ocultar); localStorage.setItem('layOcultos', JSON.stringify(ocultos)); layPaleta(); });
+    if ($('#layMostrar')) $('#layMostrar').onclick = () => { localStorage.removeItem('layOcultos'); layPaleta(); };
+  }
+  function layNovoId() { const ids = new Set(UI.lay.rasc.pecas.map(p => p.id)); let i = UI.lay.rasc.pecas.length + 1; while (ids.has('p' + i)) i++; return 'p' + i; }
+  /** inclui uma peça nova (tipo da paleta) ou uma estrutura ligada (grupo "Sem lugar") */
+  function layIncluir(d, x, y) {
+    const V = UI.lay; layHist();
+    let pc;
+    if (d.grupo) {
+      const ls = layGrupos(d.dep)[d.chave] || [], iN = layINiv(d.dep);
+      if (iN < 0) { const lado = Math.max(1, Math.ceil(Math.sqrt(ls.length))); pc = { tipo: 'piso', w: lado, p: lado }; }
+      else {
+        const E = layEstrutura({ dep: d.dep, chave: d.chave }), larg = Math.max(...E.niveis.map(n => n.locs.length), 1);
+        const tp = C.mapaTP[(ls.find(l => l.tipoPos) || {}).tipoPos];
+        pc = { tipo: 'estante', w: m3(Math.max(0.5, larg * (tp && tp.larg > 0 ? tp.larg : 1))), p: m3(tp && tp.prof > 0 ? tp.prof : 0.5), h: 2 };
+      }
+      Object.assign(pc, { dep: d.dep, chave: d.chave, nome: layNomeGrupo(d.dep, d.chave) });
+    } else { const T = LAY_TIPOS[d.tipo]; pc = { tipo: d.tipo, w: T.w, p: T.p, nome: '' }; if (T.h) pc.h = T.h; }
+    Object.assign(pc, { id: layNovoId(), x: Math.max(0, x), y: Math.max(0, y), rot: 0 });
+    V.rasc.pecas.push(pc); V.rasc.sujo = true; V.sel = pc.id;
+    layPaleta(); layDesenhar(); layAtivaBotoes();
+  }
+  function layHist() { const V = UI.lay; V.hist.push(JSON.stringify({ pecas: V.rasc.pecas, larg: V.rasc.larg, comp: V.rasc.comp, desc: V.rasc.desc })); if (V.hist.length > 60) V.hist.shift(); layAtivaBotoes(); }
+  function layDesfazer() { const V = UI.lay; if (!V.hist.length) return; Object.assign(V.rasc, JSON.parse(V.hist.pop()), { sujo: true }); if (!V.rasc.pecas.some(p => p.id === V.sel)) V.sel = ''; layPaleta(); layDesenhar(); layAtivaBotoes(); }
+  function layAtivaBotoes() { const b = $('#layDesf'); if (b) b.disabled = !UI.lay.hist.length; }
+
+  /** painel do lado: no Ver, vista frontal e detalhe do endereço; no Montar, propriedades da peça ou da sala */
+  function layLado() {
+    const V = UI.lay, el = $('#layLado'), P = layAtual(); if (!el || !P) return;
+    const pc = P.pecas.find(x => x.id === V.sel);
+    if (V.modo === 'montar') return layPropriedades(el, pc);
+    const ctx = layCtx(V);
+    let h = '';
+    if (!pc && !V.selLoc) {
+      const ligadas = P.pecas.filter(p => p.dep), locs = ligadas.reduce((a, p) => a.concat((layEstrutura(p) || { locs: [] }).locs), []);
+      const com = locs.filter(l => (ctx.itens[l.cod] || []).length).length;
+      h = '<h4>' + esc(P.desc || P.planta) + '</h4><div class="lay-kpis">' + [['Estruturas', ligadas.length], ['Endereços desenhados', locs.length], ['Com saldo', com], ['Vazios', locs.length - com]].map(k => '<div><span>' + k[0] + '</span><b>' + qtd(k[1]) + '</b></div>').join('') + '</div>';
+      if (V.cor === 'mat' && ctx.mat) {
+        const des = new Set(locs.map(l => l.cod)), onde = Object.keys(ctx.mat.locs).filter(k => ctx.mat.locs[k] > 1e-9);
+        h += '<p class="nota"><strong>' + esc(ctx.mat.cod) + '</strong> está em ' + onde.length + ' endereço(s)' + (onde.some(k => !des.has(k)) ? '; fora desta planta: ' + esc(onde.filter(k => !des.has(k)).join(', ')) : '') + '.</p>';
+      }
+      const nl = P.pecas.filter(layNaoLigada).length;
+      if (nl) h += '<p class="aviso-leitura">' + nl + (nl > 1 ? ' estruturas não ligadas' : ' estrutura não ligada') + ' a endereços (contorno laranja). Ligue em Montar.</p>';
+      h += '<p class="nota">' + (V.vista === '3d' ? 'Clique numa posição para ver o endereço, ou numa estante para ver os níveis.' : 'Clique numa estante para ver os níveis, ou numa casa da área de piso para ver o endereço.') + '</p>';
+    } else {
+      if (pc && pc.tipo !== 'piso') {
+        const E = layEstrutura(pc);
+        h += '<h4>' + esc(pc.nome || LAY_TIPOS[pc.tipo].rot) + ' <span class="nota">' + esc(LAY_TIPOS[pc.tipo].rot) + '</span></h4>';
+        if (!E || !E.locs.length) h += '<p class="nota">' + (pc.dep ? 'Nenhum endereço ativo em ' + esc(layNomeGrupo(pc.dep, pc.chave)) + '.' : 'Peça sem endereços ligados.') + '</p>';
+        else h += '<p class="nota">' + esc(E.locs[0].cod + (E.locs.length > 1 ? ' a ' + E.locs[E.locs.length - 1].cod : '')) + ' · ' + E.niveis.length + (E.temNivel ? ' nível(is)' : ' posição(ões)') + '</p><div class="lay-frente" aria-label="Vista frontal">' +
+          E.niveis.slice().reverse().map(n => '<div class="lay-niv">' + n.locs.map(l => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx);
+            const fundo = f === LAY_HACH ? 'repeating-linear-gradient(45deg,#eef2f8 0 6px,#c6cfdd 6px 9px)' : f;
+            return '<button type="button" class="lay-pos' + (V.selLoc === l.cod ? ' sel' : '') + '" data-ploc="' + esc(l.cod) + '" style="background:' + fundo + ';color:' + (f === LAY_HACH ? '#1d1d1b' : corTexto(f)) + '"><b>' + esc(E.temNivel ? n.n : layPartes(l).slice(-1)[0]) + '</b> · ' + esc(layTxtLoc(i, V)) + '</button>'; }).join('') + '</div>').join('') + '</div>';
+      } else if (pc) h += '<h4>' + esc(pc.nome || 'Área de piso') + '</h4>';
+      if (V.selLoc) h += layDetalheEnd(V.selLoc, ctx);
+      else if (pc) h += '<p class="nota">Clique num nível para ver itens, lotes e ocupação.</p>';
+    }
+    el.innerHTML = h;
+    $$('[data-ploc]', el).forEach(b => b.onclick = () => { V.selLoc = b.dataset.ploc; laySvg(); layLado(); });
+    $$('[data-kdx]', el).forEach(b => b.onclick = () => abrirKardex(C.mapa[b.dataset.kdx]));
+    $$('[data-trf]', el).forEach(b => b.onclick = () => layTransferir(b.dataset.trf, V.selLoc));
+  }
+  /** detalhe do endereço: tipo, ocupação, bloqueios, itens e lotes, com atalhos */
+  function layDetalheEnd(cod, ctx) {
+    const l = C.mapaLoc[cod]; if (!l) return '';
+    const i = layInfo(l, ctx), x = i.x, tp = C.mapaTP[l.tipoPos], aa = C.mapaAA ? C.mapaAA[l.aArm] : null, trf = VISIVEL.transferencia() && pode('transferir');
+    const lin = (r, v) => '<div class="lay-lin"><span>' + r + '</span><b>' + v + '</b></div>';
+    return '<div class="lay-end"><h4>' + esc(l.cod) + (l.desc ? ' <span class="nota">' + esc(l.desc) + '</span>' : '') + '</h4>' +
+      lin('Área de armazenamento', esc(l.aArm ? l.aArm + (aa && aa.desc ? ' · ' + aa.desc : '') : '—')) +
+      lin('Tipo de posição', esc(tp ? tp.cod + ' · ' + tp.desc : '—')) +
+      lin('Peso', tp ? fmtMed(x ? x.peso : 0, 'kg') + ' de ' + fmtMed(tp.pesoMax, 'kg') + (x && x.pPeso != null ? ' · ' + Math.round(x.pPeso) + '%' : '') : '—') +
+      lin('Volume', tp ? fmtMed(x ? x.vol : 0, 'm³') + ' de ' + fmtMed(tp.vol, 'm³') + (x && x.pVol != null ? ' · ' + Math.round(x.pVol) + '%' : '') : '—') +
+      (x && x.sem ? lin('Itens sem medida', x.sem) : '') +
+      lin('Bloqueio', l.blEnt || l.blSai ? '<span class="selo zerado">' + (l.blEnt && l.blSai ? 'entrada e saída' : l.blEnt ? 'entrada' : 'saída') + '</span>' + (l.motBloq ? ' ' + esc(l.motBloq) : '') : 'livre') +
+      (i.itens.length ? '<table class="lay-itens"><thead><tr><th>Material</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' + i.itens.sort((a, b) => a.m.cod.localeCompare(b.m.cod)).map(it => {
+        const ls = ((it.m.lotesLoc || {})[cod] || []).filter(z => z.q > 1e-9 && (z.lote || z.val));
+        return '<tr><td><strong>' + esc(it.m.cod) + '</strong><br><span class="nota">' + esc(it.m.desc) + '</span>' + (ls.length ? '<br><span class="nota">' + ls.map(z => esc((z.lote || 's/ lote') + (z.val ? ' · val. ' + fmtD(z.val) : '') + ': ' + qtd(z.q))).join('<br>') + '</span>' : '') + '</td>' +
+          '<td class="num">' + qtd(it.q) + ' ' + esc(it.m.un) + '</td><td class="lay-acoes"><button type="button" class="btn peq" data-kdx="' + esc(it.m.cod) + '">Kardex</button>' + (trf ? '<button type="button" class="btn peq" data-trf="' + esc(it.m.cod) + '">Transferir</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table>'
+        : '<p class="nota">Endereço vazio.</p>') + '</div>';
+  }
+  /** abre a transferência com o material e o endereço de origem já escolhidos */
+  function layTransferir(cod, loc) {
+    const m = C.mapa[cod]; if (!m) return;
+    irPara('transferencia');
+    const i = $('#iMat'); if (!i) { toast('Sem acesso para lançar transferência.', 'erro'); return; }
+    i.value = m.cod + ' — ' + m.desc; i.dispatchEvent(new Event('input'));
+    const s = $('#iLoc'); if (s && [...s.options].some(o => o.value === loc)) { s.value = loc; s.dispatchEvent(new Event('change')); }
+    const q = $('#iQ'); if (q) q.focus();
+  }
+
+  /** Montar: propriedades da peça selecionada ou da sala */
+  function layPropriedades(el, pc) {
+    const V = UI.lay, R = V.rasc;
+    const campo = (id, rot, val, tipo, ext) => '<div class="campo"><label for="' + id + '">' + rot + '</label><input type="' + (tipo || 'number') + '" id="' + id + '" value="' + esc(val) + '"' + (ext || '') + '></div>';
+    if (!pc) {
+      el.innerHTML = '<h4>Sala ' + esc(R.planta) + (R.novo ? ' <span class="nota">(nova, ainda não salva)</span>' : '') + '</h4>' +
+        campo('lpDesc', 'Descrição', R.desc, 'text', ' style="text-transform:uppercase"') + campo('lpLarg', 'Largura da sala (m)', R.larg, 'number', ' step="0.1" min="1"') + campo('lpComp', 'Comprimento da sala (m)', R.comp, 'number', ' step="0.1" min="1"') +
+        '<p class="nota">Clique numa peça para editar. ' + R.pecas.length + ' peça(s) no desenho.</p>';
+      const at = (id, fn) => { $('#' + id).onchange = e => { layHist(); fn(e.target.value); R.sujo = true; laySvg(); }; };
+      at('lpDesc', v => { R.desc = v.trim().toUpperCase(); }); at('lpLarg', v => { R.larg = Math.max(1, Math.min(500, num(v) || R.larg)); }); at('lpComp', v => { R.comp = Math.max(1, Math.min(500, num(v) || R.comp)); });
+      return;
+    }
+    const T = LAY_TIPOS[pc.tipo], E = layEstrutura(pc);
+    let lig = '';
+    if (T.liga) {
+      const deps = C.areas.filter(a => a.ativo && Object.keys(layGrupos(a.cod)).length);
+      const grupos = pc.dep ? Object.keys(layGrupos(pc.dep)).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })) : [];
+      const usados = {}; layPlantas().forEach(p => { if (p.planta !== R.planta) p.pecas.forEach(q => { if (q.dep) usados[q.dep + '|' + (q.chave || '')] = p.planta; }); });
+      R.pecas.forEach(q => { if (q.dep && q.id !== pc.id) usados[q.dep + '|' + (q.chave || '')] = 'esta planta'; });
+      lig = (layNaoLigada(pc) ? '<p class="aviso-leitura">' + (pc.dep ? 'Nenhum endereço ativo nesta ligação.' : 'Peça não ligada: escolha o tipo de depósito' + (pc.tipo === 'piso' ? '' : ' e a estante') + ' para mostrar os endereços.') + '</p>' : '') + '<div class="campo-titulo">Endereços ligados</div><div class="campo"><label for="lpDep">Tipo de depósito</label><select id="lpDep"><option value="">— nenhum —</option>' + deps.map(a => '<option value="' + esc(a.cod) + '"' + (a.cod === pc.dep ? ' selected' : '') + '>' + esc(a.cod + ' · ' + a.desc) + '</option>').join('') + '</select></div>' +
+        (pc.dep && layINiv(pc.dep) > 0 ? '<div class="campo"><label for="lpCh">Estante</label><select id="lpCh"><option value="">Escolha…</option>' + grupos.map(k => { const u = usados[pc.dep + '|' + k];
+          return '<option value="' + esc(k) + '"' + (k === pc.chave ? ' selected' : '') + (u ? ' disabled' : '') + '>' + esc(layNomeGrupo(pc.dep, k) + (u ? ' (em ' + u + ')' : '')) + '</option>'; }).join('') + '</select></div>' : '') +
+        (E && E.locs.length ? '<p class="nota">' + esc(E.locs[0].cod + (E.locs.length > 1 ? ' a ' + E.locs[E.locs.length - 1].cod : '')) + ' · ' + E.niveis.length + (E.temNivel ? ' nível(is), 01 embaixo' : ' endereço(s)') + '</p>' : pc.dep ? '<p class="nota">Nenhum endereço ativo ligado.</p>' : '');
+    }
+    el.innerHTML = '<h4>' + esc(T.rot) + '</h4>' +
+      campo('lpNome', 'Nome', pc.nome || '', 'text', ' maxlength="30" style="text-transform:uppercase"') +
+      '<div class="lay-2">' + campo('lpW', 'Largura (m)', pc.w, 'number', ' step="0.05" min="0.05"') + campo('lpP', 'Profundidade (m)', pc.p, 'number', ' step="0.05" min="0.05"') + '</div>' +
+      '<div class="lay-2">' + campo('lpX', 'Posição X (m)', pc.x, 'number', ' step="0.05"') + campo('lpY', 'Posição Y (m)', pc.y, 'number', ' step="0.05"') + '</div>' +
+      '<div class="lay-2">' + campo('lpRot', 'Giro (°)', pc.rot || 0, 'number', ' step="15"') + (T.h ? campo('lpH', 'Altura (m)', pc.h || T.h, 'number', ' step="0.1" min="0.1"') : '') + '</div>' + lig +
+      (T.liga ? '' : '<div class="campo"><label for="lpCor">Cor</label><span class="lay-cor"><input type="color" id="lpCor" value="' + esc(layCorRef(pc)) + '">' + (pc.cor ? '<button type="button" class="lnk" id="lpCorPad">voltar à cor padrão</button>' : '<span class="nota">cor padrão</span>') + '</span></div>') +
+      '<div class="lay-bts"><button type="button" class="btn peq" id="lpGira">Girar 90°</button><button type="button" class="btn peq" id="lpDup">Duplicar</button><button type="button" class="btn peq perigo" id="lpExc">Tirar do desenho</button></div>';
+    const at = (id, fn, todo) => { const x = $('#' + id); if (x) x.onchange = e => { layHist(); fn(e.target.value); R.sujo = true; if (todo) { layPaleta(); layDesenhar(); } else laySvg(); }; };
+    at('lpNome', v => { pc.nome = v.trim().toUpperCase().slice(0, 30); });
+    at('lpW', v => { pc.w = Math.max(0.05, m3(num(v)) || pc.w); }); at('lpP', v => { pc.p = Math.max(0.05, m3(num(v)) || pc.p); });
+    at('lpX', v => { pc.x = m3(num(v)); }); at('lpY', v => { pc.y = m3(num(v)); });
+    at('lpRot', v => { pc.rot = ((Math.round(num(v)) % 360) + 360) % 360; }); at('lpH', v => { pc.h = Math.max(0.1, m3(num(v)) || pc.h); });
+    at('lpDep', v => { pc.dep = v; pc.chave = ''; if (v && layINiv(v) <= 0) { pc.chave = ''; if (!pc.nome) pc.nome = v; } }, 1);
+    at('lpCh', v => { pc.chave = v; if (v && (!pc.nome || /^[A-Z0-9_]+-/.test(pc.nome))) pc.nome = layNomeGrupo(pc.dep, v); }, 1);
+    if ($('#lpCor')) $('#lpCor').onchange = e => { layHist(); pc.cor = e.target.value.toLowerCase(); if (pc.cor === LAY_COR_PAD[pc.tipo]) delete pc.cor; R.sujo = true; laySvg(); layLado(); };
+    if ($('#lpCorPad')) $('#lpCorPad').onclick = () => { layHist(); delete pc.cor; R.sujo = true; laySvg(); layLado(); };
+    $('#lpGira').onclick = () => layGirar(pc);
+    $('#lpDup').onclick = () => layDuplicar(pc);
+    $('#lpExc').onclick = () => layTirar(pc);
+  }
+  function layGirar(pc) { layHist(); pc.rot = ((pc.rot || 0) + 90) % 360; UI.lay.rasc.sujo = true; laySvg(); layLado(); }
+  function layDuplicar(pc) {
+    const V = UI.lay; layHist();
+    const n = Object.assign({}, pc, { id: layNovoId(), x: m3(pc.x + 0.5), y: m3(pc.y + 0.5) }); delete n.dep; delete n.chave;
+    if (LAY_TIPOS[pc.tipo].liga) n.nome = '';
+    V.rasc.pecas.push(n); V.rasc.sujo = true; V.sel = n.id; layPaleta(); layDesenhar();
+  }
+  function layTirar(pc) { const V = UI.lay; layHist(); V.rasc.pecas = V.rasc.pecas.filter(x => x !== pc); V.rasc.sujo = true; V.sel = ''; layPaleta(); layDesenhar(); }
+  document.addEventListener('keydown', ev => {
+    const V = UI.lay;
+    if (!V || UI.aba !== 'wmsLayout' || V.modo !== 'montar' || !V.rasc || $('#modal .modal')) return;
+    if (ev.target.closest && ev.target.closest('input, select, textarea')) return;
+    const k = ev.key.toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); layDesfazer(); return; }
+    const pc = V.rasc.pecas.find(x => x.id === V.sel); if (!pc) return;
+    const passo = V.grade * (ev.shiftKey ? 4 : 1), mv = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+    if (mv) { ev.preventDefault(); layHist(); pc.x = m3(pc.x + mv[0] * passo); pc.y = m3(pc.y + mv[1] * passo); V.rasc.sujo = true; laySvg(); layLado(); }
+    else if (k === 'delete' || k === 'backspace') { ev.preventDefault(); layTirar(pc); }
+    else if (k === 'r' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); layGirar(pc); }
+    else if ((ev.ctrlKey || ev.metaKey) && k === 'd') { ev.preventDefault(); layDuplicar(pc); }
+  });
+
+  function layLegenda() {
+    const V = UI.lay, el = $('#layLeg'); if (!el) return;
+    if (V.modo === 'montar') { el.innerHTML = ''; return; }
+    const c = (cor, t) => '<span><i style="background:' + cor + '"></i>' + esc(t) + '</span>', ctx = layCtx(V);
+    const hach = 'repeating-linear-gradient(45deg,#eef2f8 0 4px,#9aa5b8 4px 6px)';
+    const L = {
+      saldo: [c('#0047bb', 'Todas com saldo'), c('#7fa6e6', 'Parte com saldo'), c(LAY_VAZIO, 'Vazia')],
+      ocup: [c(LAY_VAZIO, 'Vazio'), c('#b9d3f5', 'Até 50%'), c('#5b8ee0', '50 a 85%'), c('#e0a030', '85 a 100%'), c('#c00000', 'Acima de 100%'), c(hach, 'Com saldo, sem medida ou sem tipo de posição')],
+      aArm: C.areasArm.filter(a => a.ativo).map(a => c(ctx.palA[a.cod], a.cod + ' · ' + a.desc)).concat([c('#9aa5b8', 'Várias'), c(LAY_VAZIO, 'Sem área')]),
+      tipoPos: C.tiposPos.filter(t => t.ativo).map(t => c(ctx.palT[t.cod], t.cod + ' · ' + t.desc)).concat([c('#9aa5b8', 'Vários'), c(LAY_VAZIO, 'Sem tipo')]),
+      bloq: [c('#e0a030', 'Entrada'), c('#c00000', 'Saída'), c('#7a0000', 'Entrada e saída'), c(LAY_VAZIO, 'Livre')],
+      mat: [c('#e0a030', 'Tem o material'), c(LAY_VAZIO, 'Não tem')]
+    }[V.cor] || [];
+    el.innerHTML = L.join('') + (V.cor === 'ocup' ? '<span class="nota">Ocupação = o maior entre peso e volume. Na estante, vale o nível mais cheio.</span>' : '');
+  }
+
+  // ------ LAYOUT 3D: o mesmo desenho em canvas, sem biblioteca. Câmera em órbita; as faces são ordenadas da mais
+  // longe para a mais perto (pintor). Mesmas cores, filtros e detalhe do 2D. Paredes e portas na altura da estrutura mais alta.
+  function lerLS(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function gravarLS(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sem armazenamento: vale só nesta tela */ } }
+  const LAY3_VISTAS = { topo: [0, 1.53], frente: [0, 0.3], canto: [-0.62, 0.62] };
+  const LAY3_FOV = 0.39; // metade do ângulo de visão (rad)
+  /** altura das paredes e portas: a da estrutura mais alta da planta */
+  function lay3Alt(P) { const hs = P.pecas.filter(p => LAY_TIPOS[p.tipo] && LAY_TIPOS[p.tipo].h).map(p => num(p.h) || LAY_TIPOS[p.tipo].h); return hs.length ? Math.max(...hs) : 2.5; }
+  function lay3Ajustar(V, P, vista) {
+    const H = lay3Alt(P), R = Math.sqrt(P.larg * P.larg + P.comp * P.comp + H * H) / 2, v = LAY3_VISTAS[vista] || LAY3_VISTAS.canto;
+    V.cam = { az: v[0], el: v[1], tx: P.larg / 2, ty: P.comp / 2, tz: H / 3, d: R / Math.sin(LAY3_FOV) * 1.02, planta: P.planta, ult: vista || 'canto' };
+  }
+  /** câmera: mundo com x = leste, y = norte (o y da planta cresce para o sul) e z = alto */
+  function lay3Cam(c, W, H) {
+    const ce = Math.cos(c.el), se = Math.sin(c.el), off = [c.d * ce * Math.sin(c.az), -c.d * ce * Math.cos(c.az), c.d * se];
+    const C = [c.tx + off[0], -c.ty + off[1], c.tz + off[2]], f = [-off[0] / c.d, -off[1] / c.d, -off[2] / c.d];
+    const rl = Math.hypot(f[0], f[1]) || 1, r = [f[1] / rl, -f[0] / rl, 0];
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    return { C, f, r, u, foc: Math.min(W, H) / 2 / Math.tan(LAY3_FOV), cx: W / 2, cy: H / 2 };
+  }
+  /** ponto da planta (x, y em metros, z altura) → tela [x, y, profundidade]; null atrás da câmera */
+  function lay3Proj(K, x, y, z) {
+    const v0 = x - K.C[0], v1 = -y - K.C[1], v2 = z - K.C[2], zc = v0 * K.f[0] + v1 * K.f[1] + v2 * K.f[2];
+    if (zc < 0.05) return null;
+    return [K.cx + K.foc * (v0 * K.r[0] + v1 * K.r[1]) / zc, K.cy - K.foc * (v0 * K.u[0] + v1 * K.u[1] + v2 * K.u[2]) / zc, zc];
+  }
+  /** coordenadas locais da peça (u ao longo da largura, v da profundidade) → planta, com o mesmo giro do 2D */
+  function lay3Tr(pc) {
+    const a = (pc.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = pc.w / 2, cy = pc.p / 2;
+    return (u, v) => [pc.x + cx + (u - cx) * c - (v - cy) * s, pc.y + cy + (u - cx) * s + (v - cy) * c];
+  }
+  function lay3Sombra(hex, k) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
+    const v = parseInt(m[1], 16), f = x => Math.max(0, Math.min(255, Math.round(x * k)));
+    return 'rgb(' + f(v >> 16) + ',' + f((v >> 8) & 255) + ',' + f(v & 255) + ')';
+  }
+  /** monta as peças em caixas e planos (só muda quando muda o desenho, a cor ou o filtro) */
+  function lay3Cena(P, V) {
+    const ctx = layCtx(V), H = lay3Alt(P), prims = [], rot = [], IN = '#1d1d1b', APG = '#c3cbd8';
+    const caixa = (m, u0, v0, u1, v1, z0, z1, o) => prims.push(Object.assign({ t: 'cx', q: [m(u0, v0), m(u1, v0), m(u1, v1), m(u0, v1)], z0, z1 }, o));
+    const plano = (m, u0, v0, u1, v1, z, o) => prims.push(Object.assign({ t: 'pl', q: [m(u0, v0), m(u1, v0), m(u1, v1), m(u0, v1)], z0: z, z1: z, chao: 1 }, o));
+    plano((u, v) => [u, v], 0, 0, P.larg, P.comp, 0, { f: '#f4f6fa', st: IN, sw: 2, grade: 1 });
+    P.pecas.forEach(pc => {
+      const T = LAY_TIPOS[pc.tipo]; if (!T) return;
+      const m = lay3Tr(pc), w = pc.w, p = pc.p, apg = layApagada(pc, V), selPc = V.sel === pc.id && !V.selLoc;
+      const cor = f => apg ? APG : f, alf = a => apg ? Math.min(a, 0.18) : a, pick = { pc: pc.id };
+      if (pc.tipo === 'corredor') { plano(m, 0, 0, w, p, 0.004, { f: layCorRef(pc), a: 0.95, st: '#9aa5b8', sw: 1, dash: 1 }); return; }
+      if (pc.tipo === 'parede' || pc.tipo === 'porta') { caixa(m, 0, 0, w, p, 0, H, { f: layCorRef(pc), a: pc.tipo === 'parede' ? 0.32 : 0.5, sw: 0.6 }); return; }
+      if (pc.tipo === 'piso') {
+        const E = layEstrutura(pc), n = E ? E.locs.length : 0;
+        plano(m, 0, 0, w, p, 0.006, { f: '#fbfcfe', st: layNaoLigada(pc) ? '#e0a030' : '#626261', sw: layNaoLigada(pc) ? 2.5 : 1, dash: 1, pick });
+        if (n) {
+          const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * w / p)))), rows = Math.ceil(n / cols), cw = w / cols, ch = p / rows, pd = Math.min(cw, ch) * 0.06;
+          E.locs.forEach((l, k) => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx), vaz = f === LAY_VAZIO, cx = (k % cols) * cw, cy = Math.floor(k / cols) * ch;
+            caixa(m, cx + pd, cy + pd, cx + cw - pd, cy + ch - pd, 0.006, vaz ? 0.04 : 0.28, { f: cor(f), a: alf(vaz ? 0.5 : 1), pick: { pc: pc.id, loc: l.cod }, sel: V.selLoc === l.cod }); });
+        }
+        if (!apg) rot.push({ p: m(w / 2, p / 2), z: n ? 0.45 : 0.1, t: (pc.nome || 'Área de piso') + (layNaoLigada(pc) ? ' · não ligada' : ''), av: layNaoLigada(pc) });
+        return;
+      }
+      // estante e porta-palete: postes nos cantos, tábua (ou viga) em cada nível e as posições em cima
+      const Hs = num(pc.h) || T.h, E = layEstrutura(pc), corE = pc.tipo === 'portapalete' ? '#e0a030' : '#3a5dae';
+      const po = Math.max(0.02, Math.min(0.07, w / 12, p / 5)), estr = { f: cor(corE), a: alf(1), pick, sel: selPc };
+      [[0, 0], [w - po, 0], [0, p - po], [w - po, p - po]].forEach(([u, v]) => caixa(m, u, v, u + po, v + po, 0, Hs, estr));
+      if (!E || !E.locs.length) {
+        caixa(m, po, po, w - po, p - po, 0, Hs, { f: '#9aa5b8', a: alf(0.22), st: '#e0a030', sw: 2, pick, sel: selPc });
+        if (!apg) rot.push({ p: m(w / 2, p / 2), z: Hs + 0.15, t: (pc.nome || T.rot) + ' · não ligada', av: 1 });
+        return;
+      }
+      const N = E.niveis.length, nh = Hs / N, tb = Math.min(0.045, nh * 0.12);
+      E.niveis.forEach((nv, k) => {
+        const z0 = k * nh, n = nv.locs.length, cw = (w - 2 * po) / n, g = Math.min(0.03, cw * 0.08);
+        caixa(m, 0, 0, w, p, z0, z0 + tb, estr);
+        nv.locs.forEach((l, j) => { const i = layInfo(l, ctx), f = layCorLoc(i, V, ctx), vaz = f === LAY_VAZIO;
+          caixa(m, po + j * cw + g, g, po + (j + 1) * cw - g, p - g, z0 + tb, z0 + tb + (nh - tb) * 0.78, { f: cor(f), a: alf(vaz ? 0.3 : 1), pick: { pc: pc.id, loc: l.cod }, sel: V.selLoc === l.cod }); });
+      });
+      caixa(m, 0, 0, w, p, Hs - tb, Hs, estr);
+      if (!apg) rot.push({ p: m(w / 2, p / 2), z: Hs + 0.15, t: pc.nome || T.rot });
+    });
+    return { prims, rot, H, ctx };
+  }
+  let lay3Quadro = 0;
+  function lay3Pedir() { if (!lay3Quadro) lay3Quadro = requestAnimationFrame(() => { lay3Quadro = 0; lay3Render(); }); }
+  /** projeta, corta as faces de costas, ordena e pinta */
+  function lay3Render() {
+    const V = UI.lay, cv = $('#layCv'); if (!V || !cv || !V.g3 || !V.cam) return;
+    const W = cv.clientWidth, Hh = cv.clientHeight, dpr = window.devicePixelRatio || 1, g = cv.getContext('2d');
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, Hh);
+    const K = lay3Cam(V.cam, W, Hh), chao = [], faces = [];
+    if (!cv._h) { const t = document.createElement('canvas'); t.width = t.height = 8; const x = t.getContext('2d'); x.fillStyle = '#eef2f8'; x.fillRect(0, 0, 8, 8); x.strokeStyle = '#9aa5b8'; x.lineWidth = 2; x.beginPath(); x.moveTo(-2, 10); x.lineTo(10, -2); x.moveTo(6, 10); x.lineTo(10, 6); x.moveTo(-2, 2); x.lineTo(2, -2); x.stroke(); cv._h = g.createPattern(t, 'repeat'); }
+    const face = (pr, pts3, k, lista) => {
+      const ps = []; let zs = 0;
+      for (const q of pts3) { const s = lay3Proj(K, q[0], q[1], q[2]); if (!s) return; ps.push(s); zs += s[2]; }
+      lista.push({ ps, z: zs / ps.length, pr, k });
+    };
+    V.g3.prims.forEach(pr => {
+      const q = pr.q;
+      if (pr.t === 'pl') { face(pr, q.map(a => [a[0], a[1], pr.z0]), 1, pr.chao ? chao : faces); return; }
+      const cx = (q[0][0] + q[2][0]) / 2, cy = (q[0][1] + q[2][1]) / 2;
+      if (K.C[2] > pr.z1) face(pr, q.map(a => [a[0], a[1], pr.z1]), 1, faces);
+      for (let i = 0; i < 4; i++) {
+        const a = q[i], b = q[(i + 1) % 4], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        let nx = b[1] - a[1], ny = -(b[0] - a[0]); if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
+        const nl = Math.hypot(nx, ny) || 1, wx = nx / nl, wy = -ny / nl; // normal no mundo (y para o norte)
+        if (wx * (K.C[0] - mx) + wy * (K.C[1] + my) + 0 <= 0) continue;
+        face(pr, [[a[0], a[1], pr.z0], [b[0], b[1], pr.z0], [b[0], b[1], pr.z1], [a[0], a[1], pr.z1]], 0.74 + 0.16 * (wx * 0.55 + wy * 0.83), faces);
+      }
+    });
+    faces.sort((a, b) => b.z - a.z);
+    const caminho = ps => { g.beginPath(); g.moveTo(ps[0][0], ps[0][1]); for (let i = 1; i < ps.length; i++) g.lineTo(ps[i][0], ps[i][1]); g.closePath(); };
+    const pinta = F => {
+      const pr = F.pr; caminho(F.ps);
+      g.globalAlpha = pr.a == null ? 1 : pr.a;
+      g.fillStyle = pr.f === LAY_HACH ? cv._h : lay3Sombra(pr.f, F.k); g.fill();
+      g.globalAlpha = Math.max(0.35, g.globalAlpha);
+      g.setLineDash(pr.dash ? [6, 4] : []); g.lineWidth = pr.sw || 0.6; g.strokeStyle = pr.st || 'rgba(0,0,0,.28)'; g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+    };
+    chao.forEach(F => {
+      pinta(F);
+      if (F.pr.grade) { // quadrícula de 1 m no piso da sala
+        const P = layAtual(); g.strokeStyle = '#d9e1ee'; g.lineWidth = 0.7; g.beginPath();
+        const ln = (x1, y1, x2, y2) => { const a = lay3Proj(K, x1, y1, 0), b = lay3Proj(K, x2, y2, 0); if (a && b) { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } };
+        for (let x = 1; x < P.larg; x++) ln(x, 0, x, P.comp);
+        for (let y = 1; y < P.comp; y++) ln(0, y, P.larg, y);
+        g.stroke();
+      }
+    });
+    faces.forEach(pinta);
+    // contorno da seleção por cima de tudo
+    faces.concat(chao).filter(F => F.pr.sel).forEach(F => { caminho(F.ps); g.lineWidth = 2.5; g.strokeStyle = '#1d1d1b'; g.stroke(); });
+    // rótulos das estruturas
+    g.font = '600 11px ' + getComputedStyle(document.body).fontFamily; g.textAlign = 'center'; g.textBaseline = 'middle';
+    V.g3.rot.forEach(r => {
+      const s = lay3Proj(K, r.p[0], r.p[1], r.z); if (!s || s[0] < -50 || s[0] > W + 50 || s[1] < -20 || s[1] > Hh + 20) return;
+      const tw = g.measureText(r.t).width + 10;
+      g.fillStyle = '#fff'; g.fillRect(s[0] - tw / 2, s[1] - 8, tw, 16); g.lineWidth = 1; g.strokeStyle = r.av ? '#e0a030' : '#0047bb'; g.strokeRect(s[0] - tw / 2 + 0.5, s[1] - 7.5, tw - 1, 15);
+      g.fillStyle = r.av ? '#7a4b00' : '#0047bb'; g.fillText(r.t, s[0], s[1] + 0.5);
+    });
+    V.f3 = chao.concat(faces); // ordem de pintura: a última é a da frente
+  }
+  /** o que está debaixo do ponteiro (a face da frente que tem posição ou estrutura) */
+  function lay3Pick(x, y) {
+    const F = UI.lay.f3 || [];
+    for (let i = F.length - 1; i >= 0; i--) {
+      const pr = F[i].pr; if (!pr.pick) continue;
+      const ps = F[i].ps; let d = false;
+      for (let a = 0, b = ps.length - 1; a < ps.length; b = a++) if ((ps[a][1] > y) !== (ps[b][1] > y) && x < (ps[b][0] - ps[a][0]) * (y - ps[a][1]) / (ps[b][1] - ps[a][1]) + ps[a][0]) d = !d;
+      if (d) return pr.pick;
+    }
+    return null;
+  }
+  /** desenha a vista 3D na folha (refaz a cena e mantém a câmera se a planta é a mesma) */
+  function lay3d() {
+    const V = UI.lay, P = layAtual(), F = $('#layFolha'); if (!P || !F) return;
+    if (!V.cam || V.cam.planta !== P.planta) lay3Ajustar(V, P, 'canto');
+    let cv = $('#layCv');
+    if (!cv) {
+      F.innerHTML = '<canvas id="layCv" class="lay-cv" tabindex="0"></canvas>';
+      cv = $('#layCv'); ligar3d(cv);
+    }
+    cv.style.height = Math.max(360, window.innerHeight - 260) + 'px';
+    V.g3 = lay3Cena(P, V);
+    const ligadas = P.pecas.filter(p => p.dep).length;
+    cv.setAttribute('role', 'img');
+    cv.setAttribute('aria-label', 'Planta ' + P.planta + ' em 3D, ' + P.pecas.length + ' peças, ' + ligadas + ' estruturas ligadas. Setas giram, + e − aproximam; o detalhe fica no painel ao lado.');
+    lay3Render();
+  }
+  function ligar3d(cv) {
+    const V = UI.lay, pts = new Map(); let ini = null, moveu = false;
+    const xy = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+    const mover = (dx, dy) => { // arrasta a cena junto com o ponteiro, sobre o piso
+      const c = V.cam, K = lay3Cam(c, cv.clientWidth, cv.clientHeight), s = c.d / K.foc, fl = Math.hypot(K.f[0], K.f[1]) || 1;
+      const wx = -K.r[0] * dx + (K.f[0] / fl) * dy, wy = -K.r[1] * dx + (K.f[1] / fl) * dy;
+      c.tx += wx * s; c.ty -= wy * s; lay3Pedir();
+    };
+    cv.onpointerdown = ev => {
+      try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* segue sem captura */ }
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pts.size === 1) { ini = { x: ev.clientX, y: ev.clientY, b: ev.button, sh: ev.shiftKey }; moveu = false; }
+      cv.classList.add('arrasto'); try { cv.focus({ preventScroll: true, focusVisible: false }); } catch (e) { /* sem foco */ } ev.preventDefault();
+    };
+    cv.onpointermove = ev => {
+      if (!pts.has(ev.pointerId)) { const k = lay3Pick(...xy(ev)); cv.style.cursor = k ? 'pointer' : ''; cv.title = k ? (k.loc || ((layAtual().pecas.find(p => p.id === k.pc) || {}).nome || '')) : ''; return; }
+      const a = pts.get(ev.pointerId), dx = ev.clientX - a.x, dy = ev.clientY - a.y, c = V.cam;
+      if (Math.abs(ev.clientX - ini.x) + Math.abs(ev.clientY - ini.y) > 4) moveu = true;
+      if (pts.size >= 2) {
+        const o = [...pts.entries()].find(e => e[0] !== ev.pointerId)[1];
+        const d0 = Math.hypot(a.x - o.x, a.y - o.y), d1 = Math.hypot(ev.clientX - o.x, ev.clientY - o.y);
+        if (d0 > 10 && d1 > 10) c.d = Math.max(0.8, Math.min(400, c.d * d0 / d1));
+        mover(dx / 2, dy / 2);
+      } else if (ini.b === 2 || ini.b === 1 || ini.sh) mover(dx, dy);
+      else { c.az -= dx * 0.008; c.el = Math.max(0.08, Math.min(1.53, c.el + dy * 0.008)); lay3Pedir(); }
+      a.x = ev.clientX; a.y = ev.clientY;
+    };
+    const fim = ev => {
+      if (!pts.has(ev.pointerId)) return;
+      pts.delete(ev.pointerId);
+      if (pts.size) return;
+      cv.classList.remove('arrasto');
+      if (!moveu && ini && ini.b === 0 && ev.type === 'pointerup') {
+        const k = lay3Pick(...xy(ev));
+        if (k) { V.sel = k.pc; V.selLoc = k.loc || ''; } else { V.sel = ''; V.selLoc = ''; }
+        lay3d(); layLado();
+      }
+    };
+    cv.onpointerup = fim; cv.onpointercancel = fim;
+    cv.oncontextmenu = ev => ev.preventDefault();
+    cv.onwheel = ev => { ev.preventDefault(); V.cam.d = Math.max(0.8, Math.min(400, V.cam.d * Math.pow(1.0015, ev.deltaY))); lay3Pedir(); };
+    cv.onkeydown = ev => {
+      const c = V.cam, k = ev.key;
+      if (k === 'ArrowLeft' || k === 'ArrowRight') c.az += (k === 'ArrowLeft' ? 0.12 : -0.12);
+      else if (k === 'ArrowUp' || k === 'ArrowDown') c.el = Math.max(0.08, Math.min(1.53, c.el + (k === 'ArrowUp' ? 0.08 : -0.08)));
+      else if (k === '+' || k === '=') c.d = Math.max(0.8, c.d * 0.85);
+      else if (k === '-') c.d = Math.min(400, c.d / 0.85);
+      else return;
+      ev.preventDefault(); lay3Pedir();
+    };
+  }
+  window.addEventListener('resize', () => { if (UI.aba === 'wmsLayout' && $('#layCv')) lay3Pedir(); });
+
+  function layNovaPlanta() {
+    abrirModal('Nova planta', '<div class="form-grade">' +
+      '<div class="campo"><label for="npCod">Código <span class="obr">*</span></label><input type="text" id="npCod" maxlength="12" style="text-transform:uppercase" placeholder="ALMOX"></div>' +
+      '<div class="campo largo"><label for="npDesc">Descrição <span class="obr">*</span></label><input type="text" id="npDesc" style="text-transform:uppercase" placeholder="ALMOXARIFADO PRINCIPAL"></div>' +
+      '<div class="campo"><label for="npL">Largura da sala (m) <span class="obr">*</span></label><input type="number" id="npL" step="0.1" min="1"></div>' +
+      '<div class="campo"><label for="npC">Comprimento da sala (m) <span class="obr">*</span></label><input type="number" id="npC" step="0.1" min="1"></div></div>' +
+      '<p class="nota">Uma planta por local físico; pode juntar vários tipos de depósito. Só é gravada quando você clicar em Salvar.</p><p class="msg erro oculto" id="npErr" aria-live="polite"></p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="npCanc">Cancelar</button><button class="btn prim" type="button" id="npOk">Começar o desenho</button></div>', 'peq');
+    $('#npCanc').onclick = fecharModal;
+    $('#npOk').onclick = () => {
+      const cod = $('#npCod').value.trim().toUpperCase(), desc = $('#npDesc').value.trim().toUpperCase(), l = num($('#npL').value), c = num($('#npC').value);
+      const err = !/^[A-Z0-9_]{2,12}$/.test(cod) ? 'Código: de 2 a 12 letras, números ou _.' : layPlantas().some(p => p.planta === cod) ? 'Já existe a planta ' + cod + '.' : !desc ? 'Informe a descrição.' : !(l >= 1 && l <= 500 && c >= 1 && c <= 500) ? 'Largura e comprimento entre 1 e 500 m.' : '';
+      if (err) { $('#npErr').textContent = err; $('#npErr').classList.remove('oculto'); return; }
+      fecharModal();
+      const V = UI.lay; V.rasc = { planta: cod, desc, larg: l, comp: c, pecas: [], versao: 0, novo: true, sujo: true }; V.hist = []; V.modo = 'montar'; V.planta = cod; V.sel = ''; V.zoom = 1;
+      renderLayout();
+    };
+  }
+  async function laySalvar(e) {
+    const V = UI.lay, R = V.rasc, b = e.target;
+    b.disabled = true;
+    const r = await enviar('salvarLayout', { planta: R.planta, descricao: R.desc, largura: R.larg, comprimento: R.comp, versao: R.versao, novo: !!R.novo,
+      pecas: R.pecas.map(p => { const o = { id: p.id, tipo: p.tipo, x: p.x, y: p.y, w: p.w, p: p.p, rot: p.rot || 0, nome: p.nome || '' }; if (p.h) o.h = p.h; if (p.cor) o.cor = p.cor; if (p.dep) { o.dep = p.dep; o.chave = p.chave || ''; } return o; }) });
+    b.disabled = false;
+    if (!r.ok) { toast(r.erro, 'erro'); return; }
+    const nl = R.pecas.filter(layNaoLigada).length;
+    toast('Planta ' + R.planta + ' salva.' + (nl ? ' ' + nl + (nl > 1 ? ' estruturas sem' : ' estrutura sem') + ' endereços ligados.' : ''), nl ? 'aviso' : 'ok');
+    V.planta = R.planta; V.rasc = null; V.modo = 'ver'; V.hist = [];
+    await recarregar();
+  }
+  function layExportar() {
+    const P = layAtual(); if (!P) return;
+    const txt = JSON.stringify({ formato: 'wms-tpc-layout', versao: 1, planta: P.planta, descricao: P.desc, largura: P.larg, comprimento: P.comp, pecas: P.pecas }, null, 1);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' })); a.download = 'layout-' + P.planta + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function layImportar(e) {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    let d; try { d = JSON.parse(await f.text()); } catch (x) { toast('Arquivo inválido: não é um layout exportado pelo WMS.', 'erro'); return; }
+    if (!d || d.formato !== 'wms-tpc-layout' || !Array.isArray(d.pecas)) { toast('Arquivo inválido: não é um layout exportado pelo WMS.', 'erro'); return; }
+    const ex = layPlantas().find(p => p.planta === String(d.planta || '').toUpperCase());
+    if (!confirmar(ex ? 'Substituir o desenho da planta ' + ex.planta + ' pelo do arquivo (' + d.pecas.length + ' peças)?' : 'Criar a planta ' + d.planta + ' com ' + d.pecas.length + ' peças?')) return;
+    const r = await enviar('salvarLayout', { planta: d.planta, descricao: d.descricao, largura: d.largura, comprimento: d.comprimento, pecas: d.pecas, versao: ex ? ex.versao : 0, novo: !ex });
+    if (!r.ok) { toast(r.erro, 'erro'); return; }
+    toast('Planta ' + r.planta + ' importada.'); UI.lay.planta = r.planta; await recarregar();
+  }
 
   // ------------------------------------------------------------------ ADMINISTRAÇÃO
 
@@ -4591,7 +7188,7 @@
       corpo = '<div class="painel"><div class="form-grade">' + campos.map((c, k) =>
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
         (c[1].startsWith('opcoes:') ? '<select data-cfg="' + esc(c[0]) + '">' + c[1].slice(7).split('|').map(o => '<option' + (String(C.cfg[c[0]] || c[1].slice(7).split('|')[0]) === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>' :
-          c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? 0 : C.cfg[c[0]]) + '">' :
+          c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? (/^Inspeção/.test(c[0]) ? 30 : 0) : C.cfg[c[0]]) + '">' :
         c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
           : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null ? '' : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
         '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
@@ -4601,6 +7198,7 @@
     let XT = null;
     if (UI.adm === 'etiquetas') { XT = htmlAdmTamanhos(); corpo = XT.html; t = XT.t; }
 
+
     if (UI.adm === 'importar') {
       corpo = '<div class="painel"><p>Lance de uma vez as fichas preenchidas à mão na planilha <strong>TPC_Solicitacao_Material.xlsx</strong> (aba Lançamentos). ' +
         'Na coluna <em>Tipo</em> use o código do movimento (E01, E02, E03, E04, S01, S02, D01, D02 ou T01). Nada é gravado antes de você conferir a prévia.</p>' +
@@ -4608,8 +7206,7 @@
         '<div class="rodape-form" style="justify-content:flex-start"><button class="btn" type="button" id="admBaixar">Baixar lista de materiais</button>' +
         '<button class="btn prim" type="button" id="admImportar">Importar planilha de lançamentos manuais</button></div></div>';
     }
-    el.innerHTML = '<h2 class="secao">Administração</h2>' +
-      '<div class="sub-abas">' + subs.map(x => '<button type="button" data-adm="' + x[0] + '" class="' + (x[0] === UI.adm ? 'ativa' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+    el.innerHTML = '<h2 class="secao">' + esc((subs.find(x => x[0] === UI.adm) || subs[0])[1]) + '</h2>' +
       corpo + (t ? '<div style="margin-top:16px" id="tAdm">' + t.html + '</div><p class="nota">Clique numa linha para editar.</p>' : '');
 
     $$('[data-adm]', el).forEach(b => b.onclick = () => { UI.adm = b.dataset.adm; UI.edit = null; renderAdmin(); });
@@ -4656,9 +7253,10 @@
       if (r) { UI.edit = null; renderAdmin(); }
     };
     if (XT) ligarAdmTamanhos(el, XT);
+
     if (UI.adm === 'perfis') ligarPerfis(el);
     else if (!gravaMod(subs.find(x => x[0] === UI.adm)[2])) somenteLeitura(el);
-    edicaoEmJanela(el, renderAdmin);
+    listaFicha(el, renderAdmin);
   }
   // ---- Admin. → Tamanhos de etiqueta
   function amostrasEtq(tipo) {
@@ -4761,6 +7359,456 @@
     return Object.keys(achados).sort().map(k => achados[k]);
   }
 
+  // ------------------------------------------------------------------ MENU EM ÁRVORE E NAVEGAÇÃO
+  // Cada tela é uma rota "aba" ou "aba/sub" (sub = cadastro, vista de endereços ou parte da administração).
+  const ICO = {
+    inicio: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+    painel: '<path d="M4 20V11M10 20V5M16 20v-6M2 20h20"/>',
+    consultar: '<circle cx="11" cy="11" r="6.5"/><path d="M20.5 20.5l-4.8-4.8"/>',
+    lancar: '<rect x="5" y="4" width="14" height="17" rx="1"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
+    wms: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8M7 17h10"/>',
+    seguranca: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+    cadastros: '<path d="M3 6.5h6.5l2 2H21V19H3z"/><path d="M3 10.5h18"/>',
+    gestao: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h12M20 18h0"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    seta: '<path d="M9 6l6 6-6 6"/>',
+    pino: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
+    busca: '<circle cx="11" cy="11" r="6.5"/><path d="M20.5 20.5l-4.8-4.8"/>',
+    atualizar: '<path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5M20 3.5v5h-5"/>',
+    relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    sair: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
+    chave: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>'
+  };
+  const svg = (n, t) => '<svg class="ico" viewBox="0 0 24 24" width="' + (t || 20) + '" height="' + (t || 20) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICO[n] + '</svg>';
+  /** sub-rotas: [ler, gravar] o estado da tela */
+  const SUBROTA = {
+    painel: [() => UI.pAss || 'geral', v => { UI.pAss = BI_ASSUNTOS.some(a => a[0] === v) ? v : 'geral'; }],
+    cadastros: [() => UI.cad, v => { UI.cad = v; }],
+    administracao: [() => UI.adm, v => { UI.adm = v; }],
+    ferramentas: [() => UI.ferrs.ferramentas.vista || 'abertos', v => { UI.ferrs.ferramentas.vista = v; }],
+    equipamentos: [() => UI.ferrs.equipamentos.vista || 'abertos', v => { UI.ferrs.equipamentos.vista = v; }],
+    epc: [() => UI.ferrs.epc.vista || 'abertos', v => { UI.ferrs.epc.vista = v; }],
+    wmsEnderecos: [() => (UI.locV || {}).vista || 'enderecos', v => { UI.locV = UI.locV || { vista: 'enderecos', area: '' }; UI.locV.vista = v; }]
+  };
+  const CAD_ROT = { cas: 'CAs (EPI)', pessoas: 'Pessoas', frentes: 'Equipes / frentes', checklists: 'Checklists', destinos: 'Centros de custo', familias: 'Famílias' };
+  const ADM_ROT = [['usuarios', 'Usuários', 'usuarios'], ['perfis', 'Perfis de acesso', 'usuarios'], ['alertas', 'Alertas por e-mail', 'alertas'], ['config', 'Configurações', 'config'], ['etiquetas', 'Tamanhos de etiqueta', 'config'], ['importar', 'Importação de lançamentos', 'importacao']];
+  const EMP_ROT = [['abertos', 'Empréstimos em aberto'], ['unidades', 'Unidades / patrimônio'], ['inspecoes', 'Inspeções'], ['faltas', 'Conjuntos incompletos']];
+  const empFilhos = (a, it) => EMP_ROT.map(x => it(a + '/' + x[0], x[1])).concat([Object.assign(it(a + '/novo', 'Novo empréstimo'), { oculto: 1 })]);
+  const LOC_ROT = [['enderecos', 'Endereços'], ['areas', 'Tipos de depósito'], ['areasArm', 'Áreas de armazenamento'], ['tiposPos', 'Tipos de posição'], ['pend', 'Pendências e importação']];
+  /** estrutura do menu: grupo { id, rot, ico, itens } ou item solto { r (rota), rot, ico }; item pode ter filhos */
+  function estruturaMenu() {
+    const it = (r, rot, filhos) => ({ r, rot, filhos });
+    return [
+      { r: 'inicio', rot: 'Início', ico: 'inicio' },
+      { id: 'p', rot: 'Painel', ico: 'painel', itens: biAssuntos().map(a => it('painel/' + a[0], a[1])) },
+      { id: 'c', rot: 'Consultar', ico: 'consultar', itens: [it('estoque', 'Estoque'), it('movimentacoes', 'Movimentações')] },
+      { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
+      { id: 'w', rot: 'WMS', ico: 'wms', itens: [it('wmsTarefas', 'Tarefas'), it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsLayout', 'Layout'), it('wmsMateriais', 'Materiais'),
+        it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
+      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
+      { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
+      { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
+    ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
+      .filter(g => g.itens ? g.itens.length : VISIVEL[g.r]());
+  }
+  function rotaAtual() { const s = SUBROTA[UI.aba]; return UI.aba + (s ? '/' + s[0]() : ''); }
+  /** caminho (grupo › item › filho) da rota; aceita a rota sem sub */
+  function caminhoRota(r) {
+    for (const g of estruturaMenu()) {
+      if (!g.itens) { if (g.r === r) return [g.rot]; continue; }
+      for (const i of g.itens) {
+        if (i.filhos) { const f = i.filhos.find(x => x.r === r); if (f) return [g.rot, i.rot, f.rot]; }
+        if (i.r === r) return [g.rot, i.rot];
+      }
+    }
+    for (const g of estruturaMenu()) for (const i of (g.itens || [])) if (i.r === r.split('/')[0]) return [g.rot, i.rot];
+    return [];
+  }
+  function folhas() {
+    const L = [];
+    estruturaMenu().forEach(g => {
+      if (!g.itens) { L.push({ r: g.r, rot: g.rot, cam: '', ico: g.ico }); return; }
+      g.itens.forEach(i => (i.filhos && i.filhos.length ? i.filhos.map(f => ({ r: f.r, rot: f.rot, cam: g.rot + ' › ' + i.rot, ico: g.ico })) : [{ r: i.r, rot: i.rot, cam: g.rot, ico: g.ico }]).forEach(x => L.push(x)));
+    });
+    return L;
+  }
+  const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
+  const chaveUs = () => (C && C.eu && (C.eu.usuario || C.eu.login || C.eu.nome)) || '';
+  function guardarRecente(r) {
+    if (r === 'inicio' || !C) return;
+    const k = 'almoxRecentes:' + chaveUs(), L = ls.get(k, []).filter(x => x !== r);
+    L.unshift(r); ls.set(k, L.slice(0, 8));
+  }
+  const MENU = { aberto: ls.get('almoxMenuFixo', false), grupos: new Set(), fechados: new Set(), itens: new Set(), itensFech: new Set() };
+  function desenharMenu() {
+    const atual = rotaAtual(), base = UI.aba;
+    const ativoGrupo = g => g.itens && g.itens.some(i => i.r === base || i.r.split('/')[0] === base);
+    const ativo = r => r === atual;
+    const html = '<div class="menu-topo"><button type="button" class="menu-pino" id="menuPino" title="' + (MENU.aberto ? 'Recolher o menu' : 'Manter o menu aberto') + '" aria-pressed="' + MENU.aberto + '">' + svg(MENU.aberto ? 'seta' : 'pino', 18) + '<span class="rot">' + (MENU.aberto ? 'Recolher menu' : 'Fixar menu aberto') + '</span></button></div>' +
+      '<button type="button" class="menu-busca" id="menuBusca">' + svg('busca', 18) + '<span class="rot">Ir para… <kbd>Ctrl K</kbd></span></button>' +
+      '<nav class="arvore">' + estruturaMenu().map(g => {
+        if (!g.itens) return '<button type="button" class="m-item m-raiz' + (ativo(g.r) ? ' ativo' : '') + '" data-r="' + g.r + '" title="' + esc(g.rot) + '">' + svg(g.ico) + '<span class="rot">' + esc(g.rot) + '</span></button>';
+        const ab = ativoGrupo(g) ? !MENU.fechados.has(g.id) : MENU.grupos.has(g.id);
+        return '<div class="m-grupo' + (ab ? ' aberto' : '') + (ativoGrupo(g) ? ' tem-ativo' : '') + '"><button type="button" class="m-item m-cab" data-g="' + g.id + '" title="' + esc(g.rot) + '" aria-expanded="' + ab + '">' + svg(g.ico) + '<span class="rot">' + esc(g.rot) + '</span><span class="chev">' + svg('seta', 14) + '</span></button>' +
+          '<div class="m-filhos">' + g.itens.map(i => {
+            const fs = i.filhos && i.filhos.length > 1 ? i.filhos : null;
+            const ati = fs ? i.r === base : i.r === atual || i.r === base;
+            // item com subitens: tocar só abre ou fecha a lista (a tela abre pelo subitem)
+            if (fs) {
+              const abI = ati ? !MENU.itensFech.has(i.r) : MENU.itens.has(i.r);
+              return '<div class="m-pai' + (abI ? ' aberto' : '') + '"><button type="button" class="m-item m-sub' + (ati ? ' tem-ativo' : '') + '" data-pai="' + i.r + '" aria-expanded="' + abI + '"><span class="rot">' + esc(i.rot) + '</span><span class="chev">' + svg('seta', 14) + '</span></button><div class="m-netos">' +
+                fs.filter(f => !f.oculto).map(f => '<button type="button" class="m-item m-neto' + (f.r === atual ? ' ativo' : '') + '" data-r="' + f.r + '"><span class="rot">' + esc(f.rot) + '</span></button>').join('') + '</div></div>';
+            }
+            return '<button type="button" class="m-item m-sub' + (ati ? ' ativo' : '') + '" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '"><span class="rot">' + esc(i.rot) + '</span></button>';
+          }).join('') + '</div></div>';
+      }).join('') + '</nav>';
+    const rolagem = $('#menuIn').scrollTop;
+    $('#menuIn').innerHTML = html;
+    $('#menuIn').scrollTop = rolagem;
+    const m = $('#menu');
+    m.classList.toggle('fixo', MENU.aberto);
+    $$('[data-r]', m).forEach(b => b.onclick = () => { irRota(b.dataset.r); if (!MENU.aberto || window.innerWidth <= 900) fecharMenuSobre(); });
+    $$('[data-pai]', m).forEach(b => b.onclick = () => {
+      const k = b.dataset.pai, box = b.closest('.m-pai'), abrir = !box.classList.contains('aberto');
+      if (abrir) { MENU.itens.add(k); MENU.itensFech.delete(k); } else { MENU.itens.delete(k); MENU.itensFech.add(k); }
+      box.classList.toggle('aberto', abrir); b.setAttribute('aria-expanded', abrir);
+      if (abrir) mostrarNoMenu(box);
+    });
+    $$('[data-g]', m).forEach(b => b.onclick = () => {
+      const g = b.dataset.g, gr = b.closest('.m-grupo'), set = gr.classList.contains('tem-ativo') ? MENU.fechados : MENU.grupos;
+      if (!MENU.aberto && !m.classList.contains('sobre')) { MENU.grupos.add(g); MENU.fechados.delete(g); abrirMenuSobre(); desenharMenu(); return; }
+      const abrir = !gr.classList.contains('aberto');
+      if (set === MENU.fechados) abrir ? set.delete(g) : set.add(g); else abrir ? set.add(g) : set.delete(g);
+      gr.classList.toggle('aberto', abrir); b.setAttribute('aria-expanded', abrir);
+      if (abrir) mostrarNoMenu(gr);
+    });
+    $('#menuPino').onclick = () => { MENU.aberto = !MENU.aberto; ls.set('almoxMenuFixo', MENU.aberto); fecharMenuSobre(); desenharMenu(); };
+    $('#menuBusca').onclick = () => { fecharMenuSobre(); abrirIrPara(); };
+  }
+  /** rola o menu para a lista que abriu caber na tela (sem esconder o título dela) */
+  function mostrarNoMenu(box) {
+    const m = $('#menuIn'), a = m.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (b.bottom > a.bottom) m.scrollTop += Math.min(b.bottom - a.bottom + 8, b.top - a.top);
+  }
+  function abrirMenuSobre() { $('#menu').classList.add('sobre'); $('#menuFundo').classList.add('ativo'); const at = $('#menuIn .m-neto.ativo, #menuIn .m-sub.ativo'); if (at) mostrarNoMenu(at.closest('.m-pai') || at); }
+  function fecharMenuSobre() { $('#menu').classList.remove('sobre'); $('#menuFundo').classList.remove('ativo'); }
+  $('#menuFundo').onclick = fecharMenuSobre;
+  const ajustarCab = () => document.documentElement.style.setProperty('--cab-h', $('#cabeca').offsetHeight + 'px');
+  try { new ResizeObserver(ajustarCab).observe($('#cabeca')); } catch (e) { window.addEventListener('resize', ajustarCab); }
+  ajustarCab();
+  $('#menu').addEventListener('mouseleave', () => { if (window.innerWidth > 900 && $('#menu').classList.contains('sobre')) fecharMenuSobre(); });
+  $('#btnMenu').innerHTML = svg('menu', 22);
+  $('#btnMenu').onclick = () => $('#menu').classList.contains('sobre') ? fecharMenuSobre() : abrirMenuSobre();
+  $('#btnIrPara').innerHTML = svg('busca', 18) + '<span>Ir para…</span><kbd>Ctrl K</kbd>';
+  $('#btnIrPara').onclick = () => abrirIrPara();
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && C) { e.preventDefault(); abrirIrPara(); } });
+  function abrirIrPara() {
+    const L = folhas();
+    abrirModal('Ir para', '<input type="search" id="irBusca" class="ir-busca" placeholder="Digite o nome da tela (ex.: pessoas, entrada, ficha)" autocomplete="off"><div class="ir-lista" id="irLista"></div>', 'peq ir-para');
+    let sel = 0, vis = L;
+    const desenha = () => {
+      const ps = norm($('#irBusca').value).split(/\s+/).filter(Boolean);
+      vis = L.filter(x => ps.every(p => norm(x.rot + ' ' + x.cam).includes(p)));
+      sel = Math.min(sel, Math.max(0, vis.length - 1));
+      $('#irLista').innerHTML = vis.length ? vis.map((x, i) => '<button type="button" class="ir-item' + (i === sel ? ' sel' : '') + '" data-i="' + i + '">' + svg(x.ico, 18) + '<span><b>' + esc(x.rot) + '</b>' + (x.cam ? '<small>' + esc(x.cam) + '</small>' : '') + '</span></button>').join('') : '<p class="nota">Nenhuma tela encontrada.</p>';
+      $$('#irLista [data-i]').forEach(b => b.onclick = () => { fecharModal(); irRota(vis[+b.dataset.i].r); });
+    };
+    $('#irBusca').oninput = () => { sel = 0; desenha(); };
+    $('#irBusca').onkeydown = e => {
+      if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, vis.length - 1); desenha(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); desenha(); e.preventDefault(); }
+      else if (e.key === 'Enter' && vis[sel]) { fecharModal(); irRota(vis[sel].r); }
+    };
+    desenha(); $('#irBusca').focus();
+  }
+  function atualizarMigalhas() {
+    const cam = caminhoRota(rotaAtual());
+    $('#migalhas').innerHTML = cam.length ? cam.map((x, i) => i === cam.length - 1 ? '<b>' + esc(x) + '</b>' : '<span class="mp">' + esc(x) + '<span class="sep">›</span></span>').join('') : 'Controle de estoque · Almoxarifado';
+    document.title = (TESTE ? '[TESTE] ' : '') + (cam.length ? cam[cam.length - 1] + ' · ' : '') + 'Almox TPC';
+  }
+  /** abre "aba" ou "aba/sub" */
+  function irRota(r) {
+    const [a, s] = String(r || '').split('/');
+    if (!RENDER[a]) return;
+    if (s && SUBROTA[a]) { if (UI.aba !== a || SUBROTA[a][0]() !== s) UI.edit = null; SUBROTA[a][1](s); if (UI.aba === a) { renderAba(a); posNavegar(); return; } }
+    irPara(a);
+  }
+  function posNavegar() {
+    guardarRecente(rotaAtual()); sincronizarNav();
+    if (UI.aba === 'inicio') renderInicio();
+    window.scrollTo(0, 0);
+  }
+
+  /** Cadastro em duas telas: LISTA (consulta + barra de ações) e FICHA (o registro em tela cheia, com Voltar e Salvar).
+   *  Funciona sobre o HTML que cada cadastro já monta: o 1º painel "Novo…/Editar…" é a ficha; a tabela (#tCad/#tAdm) é a lista;
+   *  outros painéis viram botões na barra da lista. */
+  function listaFicha(el, redesenhar) {
+    const chave = rotaAtual();
+    const filhos = [...el.children];
+    const formP = filhos.find(x => x.classList.contains('painel') && /^(Novo|Nova|Editar)\b/.test(((x.querySelector('h3') || {}).textContent || '').trim()));
+    const tab = filhos.find(x => /^t(Cad|Adm)$/.test(x.id));
+    if (!formP || !tab) return;
+    const extras = filhos.filter(x => x.classList.contains('painel') && x !== formP);
+    const h2 = filhos.find(x => x.matches('h2.secao'));
+    const nLin = $$('tbody tr[data-i]', tab).length;
+    const F = UI.fichaNova;
+    if (F && F.chave === chave && !UI.edit && nLin > F.n) UI.fichaNova = null; // salvou um novo: volta para a lista
+    const ficha = !!UI.edit || (UI.fichaNova && UI.fichaNova.chave === chave);
+    const h3 = formP.querySelector('h3'), titulo = h3 ? h3.textContent.trim() : '';
+    const voltar = () => { UI.edit = null; UI.fichaNova = null; fecharModal(); redesenhar(); window.scrollTo(0, 0); };
+    if (!ficha) {
+      UI.fichaNova = null;
+      formP.remove();
+      const podeGravar = !el.querySelector('.aviso-leitura') && !formP.querySelector('[disabled].btn.prim');
+      barraLista(tab, 'prepend', podeGravar ? [['+ ' + titulo, () => { UI.edit = null; UI.fichaNova = { chave, n: nLin }; redesenhar(); window.scrollTo(0, 0); }, 1]] : [], extras);
+      return;
+    }
+    // ficha
+    tab.remove(); extras.forEach(x => x.remove());
+    filhos.filter(x => x.matches('p.nota') && /Clique numa linha/.test(x.textContent)).forEach(x => x.remove());
+    if (h2) h2.classList.add('oculto');
+    formP.classList.add('ficha');
+    if (h3) h3.remove();
+    const cab = document.createElement('div'); cab.className = 'ficha-cab';
+    cab.innerHTML = '<button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(h2 ? h2.textContent : '') + '</small><b>' + esc(titulo) + '</b></div>';
+    formP.prepend(cab);
+    $('[data-lf="voltar"]', cab).onclick = voltar;
+    const quadro = formP.querySelector('.cod-quadro');
+    if (quadro) { const tm = quadro.closest('.topo-mat'); cab.appendChild(quadro); if (tm && !tm.textContent.trim()) tm.remove(); }
+    const rod = [...formP.children].filter(x => x.classList.contains('rodape-form')).pop();
+    if (rod) {
+      rod.classList.add('ficha-rodape');
+      // "Cancelar edição" / "Novo …" (limpar) passam a fechar a ficha
+      $$('button', rod).forEach(b => { if (/^(Cancelar|Novo|Nova|Limpar)/.test(b.textContent.trim()) && !b.classList.contains('prim')) { b.textContent = 'Cancelar'; b.onclick = voltar; } });
+      if (!$$('button', rod).some(b => b.textContent.trim() === 'Cancelar')) { const c = document.createElement('button'); c.type = 'button'; c.className = 'btn'; c.textContent = 'Cancelar'; c.onclick = voltar; rod.prepend(c); }
+    }
+    secoesFicha(formP, cab);
+  }
+  /** barra de ações de uma lista: botões [rótulo, ação, principal?] + painéis auxiliares que abrem em janela */
+  function barraLista(ref, onde, botoes, paineis) {
+    paineis = (paineis || []).filter(Boolean);
+    const barra = document.createElement('div'); barra.className = 'barra-lista';
+    barra.innerHTML = botoes.map((b, i) => '<button type="button" class="btn' + (b[2] ? ' prim' : '') + '" data-lb="' + i + '">' + esc(b[0]) + '</button>').join('') +
+      paineis.map((x, i) => '<button type="button" class="btn" data-lf="x' + i + '">' + esc(((x.querySelector('h3, summary') || {}).textContent || 'Mais opções').trim()) + '</button>').join('');
+    if (!barra.children.length) return null;
+    if (onde === 'prepend') ref.prepend(barra); else if (onde === 'after') ref.after(barra); else ref.before(barra);
+    $$('[data-lb]', barra).forEach(x => x.onclick = botoes[+x.dataset.lb][1]);
+    const chave = rotaAtual();
+    paineis.forEach(x => x.classList.add('oculto'));
+    const colocar = (x, caixa) => { const hx = x.querySelector('h3, summary'); if (x.tagName === 'DETAILS') x.open = true; if (hx) hx.style.display = 'none'; x.classList.remove('oculto'); caixa.replaceChildren(x); };
+    $$('[data-lf^="x"]', barra).forEach(b => b.onclick = () => {
+      const i = +b.dataset.lf.slice(1), x = paineis[i], hx = x.querySelector('h3, summary');
+      abrirModal(hx ? hx.textContent.trim() : '', '<div data-lfx="1"></div>');
+      colocar(x, $('#modal [data-lfx]'));
+      UI.lfExtra = { chave, i }; UI.aoFecharModal = () => { UI.lfExtra = null; };
+    });
+    // a tela foi redesenhada com a janela aberta: põe o painel novo na janela
+    const caixa = $('#modal [data-lfx]');
+    if (UI.lfExtra && UI.lfExtra.chave === chave && caixa && paineis[UI.lfExtra.i]) colocar(paineis[UI.lfExtra.i], caixa);
+    return barra;
+  }
+  /** mostra só o painel do documento (ex.: nova solicitação, novo empréstimo), com Voltar em cima e o rodapé fixo embaixo */
+  function modoDocumento(el, formP, sub, titulo, voltar) {
+    [...el.children].forEach(x => { if (x !== formP && x.tagName !== 'DATALIST') x.classList.add('oculto'); });
+    formP.classList.add('ficha');
+    const h3 = formP.querySelector(':scope > h3'); if (h3) h3.remove();
+    const cab = document.createElement('div'); cab.className = 'ficha-cab';
+    cab.innerHTML = '<button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(sub) + '</small><b>' + esc(titulo) + '</b></div>';
+    formP.prepend(cab);
+    $('[data-lf="voltar"]', cab).onclick = () => { voltar(); window.scrollTo(0, 0); };
+    const rod = [...formP.querySelectorAll('.rodape-form')].pop(); if (rod) rod.classList.add('ficha-rodape');
+  }
+  /** telas de lançamento: cabeçalho do documento, itens e rodapé fixo com Gravar */
+  function estiloDocumento(el) {
+    const rod = [...el.children].find(x => x.classList.contains('rodape-form'));
+    const pain = [...el.children].filter(x => x.classList.contains('painel'));
+    if (!rod || !pain.length) return;
+    el.classList.add('tela-doc');
+    rod.classList.add('doc-rodape');
+    if (!pain[0].querySelector(':scope > .doc-tit')) pain[0].insertAdjacentHTML('afterbegin', '<h4 class="doc-tit">Dados do documento</h4>');
+    const hi = [...el.children].find(x => x.tagName === 'H3' && /^Itens/.test(x.textContent.trim())); if (hi) hi.classList.add('doc-tit-itens');
+  }
+  // as telas de operação se redesenham sozinhas: o ajuste visual vai junto de cada desenho
+  const ajustarApos = (f, aj) => function () { const r = f.apply(this, arguments); try { aj.apply(this, arguments); } catch (e) { console.error(e); } return r; };
+  renderLancar = ajustarApos(renderLancar, (tela, alvo) => { const el = alvo || $('#aba-' + tela); if (el) estiloDocumento(el); });
+  renderRequisicao = ajustarApos(renderRequisicao, () => {
+    const el = $('#aba-requisicao'); if (!exigeAprovacao()) return;
+    const formP = [...el.children].find(x => x.classList.contains('painel') && /Nova solicitação/.test((x.querySelector('h3') || {}).textContent || ''));
+    const n = C.solicitacoes.length;
+    if (UI.reqNova && n > UI.reqNova.n) UI.reqNova = null; // enviou: volta para a lista
+    if (!formP) return;
+    if (UI.reqNova) return modoDocumento(el, formP, 'Requisição de material', 'Nova solicitação', () => { UI.reqNova = null; renderRequisicao(); });
+    formP.remove();
+    barraLista([...el.children].find(x => x.matches('p.nota')) || el.firstElementChild, 'after', [['+ Nova solicitação', () => { UI.reqNova = { n }; renderRequisicao(); window.scrollTo(0, 0); }, 1]]);
+  });
+  renderFerramentas = ajustarApos(renderFerramentas, () => {
+    const el = $('#aba-' + UI.aba); if (!el || !ABA_EMP[UI.aba]) return;
+    const F = UI.ferr, sub = el.querySelector(':scope > .sub-abas'), temNovo = sub && sub.querySelector('[data-fv="novo"]');
+    if (sub) sub.remove();
+    if (F.vista === 'abertos' && temNovo) barraLista(el.querySelector(':scope > .filtros') || el.querySelector(':scope > .kpis'), 'before', [['+ Novo empréstimo', () => { F.vista = 'novo'; renderFerramentas(); sincronizarNav(); window.scrollTo(0, 0); }, 1]]);
+    if (F.vista === 'novo') {
+      const kp = el.querySelector(':scope > .kpis'); if (kp) kp.classList.add('oculto');
+      const h2 = el.querySelector(':scope > h2.secao');
+      const cab = document.createElement('div'); cab.className = 'ficha-cab doc-voltar';
+      cab.innerHTML = '<button type="button" class="btn">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(h2 ? h2.textContent : '') + '</small><b>Novo empréstimo</b></div>';
+      if (h2) { h2.classList.add('oculto'); h2.after(cab); } else el.prepend(cab);
+      cab.querySelector('button').onclick = () => { F.vista = 'abertos'; renderFerramentas(); sincronizarNav(); window.scrollTo(0, 0); };
+      el.classList.add('tela-doc');
+      const rod = [...el.querySelectorAll('.rodape-form')].pop(); if (rod) rod.classList.add('doc-rodape');
+    }
+  });
+  renderFechamento = ajustarApos(renderFechamento, () => {
+    const el = $('#aba-fechamento'); const ps = [...el.children].filter(x => x.classList.contains('painel'));
+    const t = el.querySelector(':scope > #tFech');
+    if (ps.length && t) barraLista(t, 'before', [], ps);
+  });
+  renderInventario = ajustarApos(renderInventario, () => {
+    const el = $('#aba-inventario'), ks = [...el.children];
+    const hAbrir = ks.find(x => x.matches('h2.secao') && /Abrir inventário/.test(x.textContent));
+    if (!hAbrir) return;
+    const pAbrir = hAbrir.nextElementSibling; if (!pAbrir || !pAbrir.classList.contains('painel')) return;
+    const andamento = ks.find(x => x.classList.contains('painel')), sinal = andamento && andamento !== pAbrir ? andamento.textContent : '';
+    if (UI.invNovo && UI.invNovo.sinal !== sinal) UI.invNovo = null; // abriu: volta para a lista
+    if (UI.invNovo) { hAbrir.remove(); pAbrir.insertAdjacentHTML('afterbegin', '<h3>Abrir inventário</h3>'); return modoDocumento(el, pAbrir, 'Inventário', 'Abrir inventário', () => { UI.invNovo = null; renderInventario(); }); }
+    hAbrir.remove(); pAbrir.remove();
+    barraLista(el.querySelector(':scope > h2.secao') || el.firstElementChild, 'after', [['+ Abrir inventário', () => { UI.invNovo = { sinal }; renderInventario(); window.scrollTo(0, 0); }, 1]]);
+  });
+  /** seções com atalhos na ficha do material (move os campos que já existem, sem mudar ids nem eventos) */
+  function secoesFicha(formP, cab) {
+    if (!formP.querySelector('#cDesc') || !formP.querySelector('#cUn')) return;
+    const grade = formP.querySelector('.form-grade'); if (!grade) return;
+    const campo = id => { const x = formP.querySelector('#' + id); return x && (x.closest('.campo') || x.closest('.marcas') || x); };
+    const SEC = [
+      ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
+      ['EPI / CA', ['cCA', 'caRes']],
+      ['Estoque e reposição', ['cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
+      ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
+    ];
+    const frag = document.createDocumentFragment(), chips = [];
+    SEC.forEach(([nome, ids], i) => {
+      const els = [...new Set(ids.map(campo).filter(Boolean))];
+      if (!els.length) return;
+      const sec = document.createElement('section'); sec.className = 'ficha-sec'; sec.id = 'fs' + i;
+      sec.innerHTML = '<h4>' + esc(nome) + '</h4><div class="form-grade ' + esc(grade.className.replace('form-grade', '')) + '"></div>';
+      els.forEach(x => sec.lastChild.appendChild(x));
+      frag.appendChild(sec); chips.push([sec.id, nome, sec]);
+    });
+    const resto = [...grade.children], cls = grade.className;
+    grade.replaceWith(frag);
+    // o que sobrou: antes do 1º título vai para "Dados gerais"; cada .campo-titulo (Armazenagem, Estratégia…) abre uma seção
+    let alvo = chips[0] && chips[0][2].lastChild;
+    resto.forEach(x => {
+      if (x.classList.contains('campo-titulo')) {
+        const sec = document.createElement('section'); sec.className = 'ficha-sec'; sec.id = 'fs' + chips.length;
+        sec.innerHTML = '<div class="' + esc(cls) + '"></div>';
+        sec.prepend(x); x.classList.add('ficha-sec-tit');
+        const ult = chips.length ? chips[chips.length - 1][2] : null;
+        (ult || formP.querySelector('.ficha-cab')).after(sec);
+        chips.push([sec.id, (x.firstChild && x.firstChild.textContent || 'Mais').trim(), sec]); alvo = sec.lastChild; return;
+      }
+      if (alvo) alvo.appendChild(x);
+    });
+    const nav = document.createElement('div'); nav.className = 'ficha-atalhos';
+    nav.innerHTML = chips.map(c => '<button type="button" data-fs="' + c[0] + '">' + esc(c[1]) + '</button>').join('');
+    cab.after(nav);
+    $$('[data-fs]', nav).forEach(b => b.onclick = () => { const s = document.getElementById(b.dataset.fs); if (s) window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY - (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cab-h')) || 60) - 60, behavior: 'smooth' }); });
+    // seção só com campos ocultos some; volta quando a família escolhida mostra os campos (ex.: empréstimo e controle periódico)
+    const verSecoes = () => $$('.ficha-sec', formP).forEach(s => {
+      const g = s.querySelector('.form-grade'); if (!g || !g.children.length) return;
+      const vazia = [...g.children].every(x => x.classList.contains('oculto')), b = $('[data-fs="' + s.id + '"]', nav);
+      s.classList.toggle('oculto', vazia); if (b) b.classList.toggle('oculto', vazia);
+    });
+    verSecoes();
+    formP.addEventListener('change', () => setTimeout(verSecoes, 0));
+  }
+  /** listas com cabeçalho congelado: a 1ª tabela da tela ocupa a altura que sobra até o fim da janela e rola por dentro,
+   *  assim a página quase não rola e o cabeçalho da tabela fica sempre à vista. As de baixo ficam com a altura da janela (CSS). */
+  function ajustarListas() {
+    $$('.aba.ativa .tab-wrap').forEach(w => {
+      if (w.closest('.modal, .ficha')) return;
+      w.style.maxHeight = '';
+      if (w.classList.contains('com-cartao')) return; // cartões: a página rola inteira
+      const topo = w.getBoundingClientRect().top + window.scrollY, livre = Math.floor(window.innerHeight - topo - 24);
+      if (livre >= 320 && w.scrollHeight > livre) w.style.maxHeight = livre + 'px';
+    });
+  }
+  /** Celular: tabela que não cabe na largura vira cartões (um por linha, com o título da coluna em cada campo), sem rolagem lateral.
+   *  O CSS da classe .cartao faz o desenho; aqui só se decide quais tabelas e se marcam os campos. */
+  const CELULAR = window.matchMedia('(max-width: 760px)');
+  function cartoes() {
+    const cel = CELULAR.matches;
+    // prévia de etiqueta maior que a tela: reduz para caber (só na tela; a impressão não muda)
+    $$('#app main .ev, #modal .ev').forEach(ev => {
+      const e = /scale/.test(ev.parentElement.style.transform) ? ev.parentElement.parentElement : ev; // a caixa que já traz a escala da prévia
+      e.style.zoom = ''; if (!cel) return;
+      const livre = e.parentElement.clientWidth - 4, w = e.getBoundingClientRect().width;
+      if (w > livre && livre > 60) e.style.zoom = (livre / w).toFixed(3);
+    });
+    $$('#app main table, #modal table').forEach(t => {
+      if (t.closest('.sem-cartao, .previa, .cx-previa')) return;
+      const ths = t.tHead && t.tHead.rows.length === 1 ? [...t.tHead.rows[0].cells] : null;
+      if (!ths) { if (cel) t.classList.add('tab-cel'); return; }
+      const caixa = t.closest('.tab-wrap') || t.parentElement;
+      if (!cel) { if (t.classList.contains('cartao')) { t.classList.remove('cartao'); caixa.classList.remove('com-cartao'); } return; }
+      if (t.classList.contains('cartao')) return;
+      // até 4 colunas, sem texto longo e cabendo na caixa: continua tabela
+      const larg = document.documentElement.clientWidth, longo = ths.length > 2 && [...t.rows].some(l => [...l.cells].some(c => c.textContent.length > 70));
+      if (ths.length <= 4 && !longo && t.scrollWidth <= caixa.clientWidth + 1 && t.getBoundingClientRect().right <= larg) return;
+      const tit = ths.map(th => th.classList.contains('th-sel') ? '' : ((th.firstChild && th.firstChild.nodeType === 3 ? th.firstChild.nodeValue : th.textContent) || '').replace(/[▲▼\u200b]/g, '').trim());
+      const linhas = [...t.tBodies].concat(t.tFoot ? [t.tFoot] : []).reduce((a, b) => a.concat([...b.rows]), []);
+      const cheias = linhas.filter(l => l.cells.length === ths.length);
+      // largura de cada campo no cartão pelo conteúdo da coluna: curto (1/3), médio (1/2) ou linha inteira
+      const texto = td => td.textContent.replace(/\s+/g, ' ').trim();
+      const tam = ths.map((th, i) => {
+        if (cheias.some(l => l.cells[i].querySelector('button, select, textarea, input:not([type=checkbox]):not([type=number])'))) return 'ct-g';
+        const cp = cheias.slice(0, 120).map(l => texto(l.cells[i]).length).sort((x, y) => x - y), mx = cp[Math.floor((cp.length - 1) * .9)] || 0; // 90% das linhas: um texto fora do comum não alarga a coluna
+        return mx <= 12 && tit[i].length <= 16 ? 'ct-p' : mx <= 22 ? 'ct-m' : 'ct-g';
+      });
+      const prim = ths.findIndex((th, i) => tit[i] && !/^(foto|#|linha)$/i.test(tit[i]));
+      cheias.forEach(l => [...l.cells].forEach((td, i) => {
+        if (tit[i] && !(i === prim + 1 && /^(material|descrição|nome|centro de custo)$/i.test(tit[i]))) td.dataset.rot = tit[i]; // a descrição logo abaixo do código dispensa o título
+        const v = texto(td), vivo = td.querySelector('button, input, select, img, svg, textarea');
+        td.classList.add(i === prim ? 'ct-tit' : tam[i]);
+        if (!vivo && (v === '' || v === '—' || v === '-')) td.classList.add('ct-vz');
+      }));
+      t.classList.add('cartao'); caixa.classList.add('com-cartao');
+      // o cabeçalho some: a ordem e o "selecionar todos" vão para uma barra em cima dos cartões
+      const ord = ths.filter(th => th.dataset.t && !th.classList.contains('sem-ordem')), sel = t.tHead.querySelector('[data-selall]');
+      if ((ord.length && linhas.length > 1 || sel) && !(caixa.previousElementSibling && caixa.previousElementSibling.classList.contains('ord-cel'))) {
+        const at = ths.find(th => /[▲▼]/.test(th.textContent)), b = document.createElement('div'); b.className = 'ord-cel';
+        b.innerHTML = (sel ? '<label class="ord-sel"><input type="checkbox"' + (sel.checked ? ' checked' : '') + '> Todos</label>' : '') +
+          (ord.length ? '<label>Ordenar por <select>' + (at ? '' : '<option value="">—</option>') + ord.map(th => '<option value="' + th.dataset.c + '"' + (th === at ? ' selected' : '') + '>' + esc(tit[ths.indexOf(th)]) + '</option>').join('') + '</select></label>' +
+            (at ? '<button type="button" class="btn peq" aria-label="Inverter a ordem">' + (/▲/.test(at.textContent) ? '▲' : '▼') + '</button>' : '') : '');
+        caixa.before(b);
+        const s = b.querySelector('select'), inv = b.querySelector('button'), ck = b.querySelector('input');
+        if (s) { s.dataset.semBusca = '1'; s.onchange = () => { const th = ord.find(x => x.dataset.c === s.value); if (th) th.click(); }; }
+        if (inv) inv.onclick = () => at.click();
+        if (ck) ck.onchange = () => sel.click();
+      }
+    });
+  }
+  let _ajL = 0;
+  const pedirAjusteListas = () => { cancelAnimationFrame(_ajL); _ajL = requestAnimationFrame(() => { cartoes(); ajustarListas(); }); };
+  try { const ob = new MutationObserver(pedirAjusteListas); [document.querySelector('#app main'), $('#modal')].forEach(x => ob.observe(x, { childList: true, subtree: true })); } catch (e) { }
+  window.addEventListener('resize', pedirAjusteListas);
+  // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
+  function renderInicio() {
+    const el = $('#aba-inicio'), L = folhas(), porR = {}; L.forEach(x => { porR[x.r] = x; });
+    const rec = ls.get('almoxRecentes:' + chaveUs(), []).map(r => porR[r] || (porR[r.split('/')[0]] && Object.assign({}, porR[r.split('/')[0]], { r }))).filter(Boolean).slice(0, 8);
+    const h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+    const nAv = avisos().length;
+    const card = x => '<button type="button" class="card-atalho" data-r="' + x.r + '"><span class="ic">' + svg(x.ico, 22) + '</span><span class="tx"><b>' + esc(x.rot) + '</b>' + (x.cam ? '<small>' + esc(x.cam) + '</small>' : '') + '</span></button>';
+    el.innerHTML = '<div class="inicio-cab"><div><h2 class="inicio-ola">' + saud + ', ' + esc(String(C.eu.nome || '').split(' ')[0]) + '</h2><p class="nota">' + esc(C.cfg['Nome da operação'] || 'Almoxarifado') + ' · ' + fmtD(C.hoje) + '</p></div>' +
+      '<button type="button" class="card-aviso' + (nAv ? ' tem' : '') + '" id="iniAvisos"><b>' + nAv + '</b><span>' + (nAv === 1 ? 'aviso precisa' : 'avisos precisam') + ' da sua ação</span></button></div>' +
+      '<h3 class="inicio-tit">' + svg('relogio', 18) + ' Recentes</h3>' +
+      (rec.length ? '<div class="cards-atalho">' + rec.map(card).join('') + '</div>' : '<p class="nota">As telas que você abrir aparecem aqui.</p>') +
+      '<h3 class="inicio-tit">Todas as telas</h3><div class="cards-grupo">' + estruturaMenu().filter(g => g.itens).map(g =>
+        '<div class="card-grupo"><div class="cg-cab">' + svg(g.ico, 20) + '<b>' + esc(g.rot) + '</b></div>' +
+        g.itens.map(i => i.filhos && i.filhos.length > 1 ? '<details class="cg-pai"><summary class="cg-item">' + esc(i.rot) + svg('seta', 13) + '</summary>' + i.filhos.filter(f => !f.oculto).map(f => '<button type="button" class="cg-item cg-neto" data-r="' + f.r + '">' + esc(f.rot) + '</button>').join('') + '</details>'
+          : '<button type="button" class="cg-item" data-r="' + (i.filhos && i.filhos.length ? i.filhos[0].r : i.r) + '">' + esc(i.rot) + '</button>').join('') + '</div>').join('') + '</div>';
+    $$('[data-r]', el).forEach(b => b.onclick = () => irRota(b.dataset.r));
+    $('#iniAvisos').onclick = e => { e.stopPropagation(); const s = $('#btnSino'); if (s) s.click(); };
+  }
   // ------------------------------------------------------------------ estrutura geral
   function abrirModal(titulo, html, cls, travado) {
     $('#modal').innerHTML = '<div class="modal-fundo"' + (travado ? ' data-travado="1"' : '') + '><div class="modal ' + (cls || '') + '" role="dialog" aria-modal="true"><header><h3>' + esc(titulo) + '</h3>' + (travado ? '' : '<button class="fechar" type="button" aria-label="Fechar">×</button>') + '</header><div class="corpo">' + html + '</div></div></div>';
@@ -4788,37 +7836,44 @@
   document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#fotoZoom')) { $('#fotoZoom').remove(); return; } if (!$('#modal [data-travado]')) fecharModal(); });
 
   const RENDER = {
-    painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
+    inicio: renderInicio, painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
-    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos,
-    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento
+    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
+    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
+    wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout, wmsTarefas: renderTarefas
   };
   const CAD_MOD = { materiais: 'cad_materiais', cas: 'cad_materiais', locais: 'cad_locais', pessoas: 'cad_pessoas', frentes: 'cad_pessoas', checklists: 'cad_materiais', destinos: 'cad_cc', familias: 'cad_familias' };
   const VISIVEL = {
-    painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
+    inicio: () => true, painel: () => verMod('painel'), estoque: () => verMod('estoque'), movimentacoes: () => verMod('movimentacoes'),
     entradas: () => verMod('entradas'), epi: () => verMod('epi'), descarte: () => verMod('descarte'), transferencia: () => verMod('transferencia'),
-    requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : verMod('requisicao'),
+    requisicao: () => exigeAprovacao() ? verMod('requisicao') || verMod('solicitacoes') || pode('aprovar') : tarefasLig() ? verMod('requisicao') || pode('solicitar') : verMod('requisicao'),
+    wmsTarefas: () => verMod('tarefas') && (algumaTarefaLig() || C.tarefas.length > 0),
     ferramentas: () => verMod('ferramentas'), equipamentos: () => verMod('equipamentos'), epc: () => verMod('epc'), higienizacao: () => verMod('higienizacao'), quimicos: () => verMod('quimicos'),
+    fichaEpi: () => (verMod('epi') || verMod('painel')) && C.mats.some(m => m.epi),
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
-    cadastros: () => Object.values(CAD_MOD).some(verMod),
+    cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
+    wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'), wmsHistorico: () => verMod('movimentacoes') || verMod('estoque'), wmsLayout: () => verMod('estoque'),
     fechamento: () => verMod('fechamento') || pode('fechar'),
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };
   function montarNav() {
-    $$('nav.abas button').forEach(b => b.classList.toggle('oculto', !VISIVEL[b.dataset.aba]()));
-    if (!VISIVEL[UI.aba]()) UI.aba = Object.keys(VISIVEL).find(a => VISIVEL[a]()) || 'painel';
-    $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === UI.aba));
+    if (!VISIVEL[UI.aba]()) UI.aba = 'inicio';
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + UI.aba));
-    $$('nav.abas .grupo-nav').forEach(g => { const bs = $$('nav.abas button[data-grupo="' + g.dataset.grupo + '"]'); g.classList.toggle('oculto', !bs.some(b => !b.classList.contains('oculto'))); });
-    $('#usuarioTopo').innerHTML = htmlSino() + '<span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span>' +
-      '<button class="btn peq" type="button" id="btnSenha">Trocar senha</button><button class="btn peq" type="button" id="btnSair">Sair</button>';
-    $('#btnAtualizar').classList.remove('oculto');
+    $('#usuarioTopo').innerHTML = htmlSino() + '<span class="us-wrap"><button type="button" class="us-btn" id="btnUs" aria-haspopup="true"><span class="us-ini">' + esc(String(C.eu.nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase()) + '</span><span class="quem"><strong>' + esc(C.eu.nome) + '</strong><br>' + esc(C.eu.perfil) + '</span></button>' +
+      '<div class="us-pop oculto" id="usPop"><button type="button" id="btnAtualizar">' + svg('atualizar', 18) + 'Atualizar dados</button><button type="button" id="btnSenha">' + svg('chave', 18) + 'Trocar senha</button><button type="button" id="btnSair">' + svg('sair', 18) + 'Sair</button></div></span>';
+    $('#btnInicio').classList.remove('oculto');
+    $('#btnMenu').classList.remove('oculto'); $('#btnIrPara').classList.remove('oculto');
     ligarSino();
-    $('#btnSenha').onclick = () => trocarSenha(false);
+    $('#btnUs').onclick = e => { e.stopPropagation(); $('#usPop').classList.toggle('oculto'); };
+    $('#btnSenha').onclick = () => { $('#usPop').classList.add('oculto'); trocarSenha(false); };
     $('#btnSair').onclick = sair;
+    $('#btnAtualizar').onclick = async () => { $('#usPop').classList.add('oculto'); await recarregar(); toast('Dados atualizados.'); };
+    desenharMenu(); atualizarMigalhas();
   }
-  function renderAba(a) { if (C) RENDER[a](); }
+  document.addEventListener('click', e => { const p = $('#usPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.us-wrap')) p.classList.add('oculto'); });
+  function renderAba(a) { if (!C) return; RENDER[a](); if (a === UI.aba) sincronizarNav(); }
+  function sincronizarNav() { history.replaceState(null, '', '#' + rotaAtual()); desenharMenu(); atualizarMigalhas(); }
   function renderTudo() {
     $('#nomeOperacao').textContent = (TESTE || C.cfg['Ambiente'] === 'Testes' ? '[TESTE] ' : '') + (C.cfg['Nome da operação'] || 'Almoxarifado');
     const av = $('#avisoTeste');
@@ -4832,15 +7887,13 @@
     if ($('#lData')) guardaLanc();
     if (UI.aba !== a && $('#aba-' + UI.aba)) $('#aba-' + UI.aba).innerHTML = ''; // evita ids repetidos entre telas
     UI.aba = a; UI.edit = null;
-    $$('nav.abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === a));
     $$('.aba').forEach(s => s.classList.toggle('ativa', s.id === 'aba-' + a));
     renderAba(a);
-    history.replaceState(null, '', '#' + a);
-    window.scrollTo(0, 0);
+    posNavegar();
   }
-  $$('nav.abas button').forEach(b => b.onclick = () => irPara(b.dataset.aba));
   if (location.hash === '#lancar') history.replaceState(null, '', '#entradas');
-  $('#btnAtualizar').onclick = async () => { if (!C) return; const b = $('#btnAtualizar'); b.disabled = true; await recarregar(); toast('Dados atualizados.'); b.disabled = false; };
+  $('#btnInicio').innerHTML = svg('inicio', 22);
+  $('#btnInicio').onclick = () => { fecharMenuSobre(); irPara('inicio'); };
 
   // dicas (tooltip)
   const dica = $('#dica');
@@ -4855,7 +7908,7 @@
 
   if (DEMO) $('#avisoDemo').classList.remove('oculto');
   if (TESTE) { $('#avisoTeste').classList.remove('oculto'); document.title = '[TESTE] ' + document.title; }
-  const ini = (location.hash || '').slice(1);
-  if (RENDER[ini]) UI.aba = ini;
+  const ini = decodeURIComponent((location.hash || '').slice(1)).split('/');
+  if (RENDER[ini[0]]) { UI.aba = ini[0]; if (ini[1] && SUBROTA[ini[0]]) SUBROTA[ini[0]][1](ini[1]); }
   carregar();
 })();

@@ -162,27 +162,7 @@
   function varrer(raiz) { (raiz && raiz.querySelectorAll ? raiz : document).querySelectorAll('table').forEach(preparar); if (raiz && raiz.tagName === 'TABLE') preparar(raiz); }
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) varrer(n); }))).observe(document.body, { childList: true, subtree: true });
   varrer(document);
-  // cabeçalho das tabelas sempre visível ao rolar a página (fica logo abaixo do menu, que também é fixo)
-  let agendado = false;
-  function fixarCabecalhos() {
-    agendado = false;
-    let topo = 0;
-    document.querySelectorAll('nav.abas, .aviso-teste').forEach(el => { const r = el.getBoundingClientRect(); if (r.height && getComputedStyle(el).position === 'sticky' && r.top <= 1) topo = Math.max(topo, r.bottom); });
-    document.querySelectorAll('.tab-wrap > table').forEach(tab => {
-      if (tab.closest('.modal')) return;
-      const ths = tab.querySelectorAll('thead tr:first-child th');
-      if (!ths.length) return;
-      const r = tab.getBoundingClientRect();
-      const alt = ths[0].offsetHeight || 0;
-      const desloca = Math.max(0, Math.min(topo - r.top, r.height - alt * 2));
-      const v = desloca > 0 ? 'translateY(' + Math.round(desloca) + 'px)' : '';
-      ths.forEach(th => { if (th.style.transform !== v) th.style.transform = v; th.classList.toggle('th-fixo', desloca > 0); });
-    });
-  }
-  const agendar = () => { if (!agendado) { agendado = true; requestAnimationFrame(fixarCabecalhos); } };
-  window.addEventListener('scroll', agendar, { passive: true });
-  window.addEventListener('resize', agendar);
-  new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true });
+  // o cabeçalho congelado das tabelas agora é só CSS (th sticky dentro de .tab-wrap, que rola por dentro)
 
   window.almoxColunasRecarregar = () => { prefs = null; carregar().then(() => document.querySelectorAll('table[data-col-chave]').forEach(t => aplicar(t, t.dataset.colChave))); };
 })();

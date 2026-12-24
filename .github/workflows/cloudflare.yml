@@ -45,6 +45,9 @@ jobs:
           else
             cp cloudflare/migrar.html cloudflare/dist/
             echo "window.ALMOX_CONFIG = { nuvem: true, teste: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+            # ícone vermelho "TESTE" no app instalado e no navegador, para não confundir com a produção
+            sed -i 's/tpc-icone-\([0-9]*\)\.png/tpc-icone-\1-teste.png/g; s/"short_name": "Almox TPC"/"short_name": "Almox TESTE"/; s/"name": "Almoxarifado · TPC"/"name": "Almoxarifado · TPC [TESTE]"/; s/#0047bb/#c00000/' cloudflare/dist/manifest.webmanifest
+            sed -i 's/tpc-icone-180\.png/tpc-icone-180-teste.png/; s/tpc-favicon\.png/tpc-favicon-teste.png/; s/content="#0047bb"/content="#c00000"/' cloudflare/dist/index.html
           fi
       - name: Gerar o servidor a partir do Code.gs
         run: node cloudflare/tools/gerar.mjs
@@ -88,6 +91,9 @@ jobs:
           else
             cp cloudflare/migrar.html cloudflare/dist/
             echo "window.ALMOX_CONFIG = { nuvem: true, teste: true, apiUrl: '/api' };" > cloudflare/dist/config.js
+            # ícone vermelho "TESTE" no app instalado e no navegador, para não confundir com a produção
+            sed -i 's/tpc-icone-\([0-9]*\)\.png/tpc-icone-\1-teste.png/g; s/"short_name": "Almox TPC"/"short_name": "Almox TESTE"/; s/"name": "Almoxarifado · TPC"/"name": "Almoxarifado · TPC [TESTE]"/; s/#0047bb/#c00000/' cloudflare/dist/manifest.webmanifest
+            sed -i 's/tpc-icone-180\.png/tpc-icone-180-teste.png/; s/tpc-favicon\.png/tpc-favicon-teste.png/; s/content="#0047bb"/content="#c00000"/' cloudflare/dist/index.html
           fi
       - name: Gerar o servidor a partir do Code.gs
         run: node cloudflare/tools/gerar.mjs

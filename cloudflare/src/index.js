@@ -164,6 +164,13 @@ export default {
             });
             prefs.etiquetas = { modelo: et.modelo === 'pers' ? 'pers' : 'a4354', modelos, patFormato: et.patFormato === 'compacta' ? 'compacta' : 'inteira' };
           }
+          const pn = pedido.dados && pedido.dados.paineis;
+          if (Array.isArray(pn)) {
+            const curto = (v, n) => String(v == null ? '' : v).slice(0, n);
+            const mapa = (o, n) => { const r = {}; if (o && typeof o === 'object') Object.keys(o).slice(0, 20).forEach(k => { if (o[k] != null && o[k] !== '') r[curto(k, 30)] = curto(o[k], n); }); return r; };
+            prefs.paineis = pn.slice(0, 30).filter(v => v && curto(v.nome, 60).trim()).map(v => ({ id: curto(v.id, 20), nome: curto(v.nome, 60).trim(), ass: curto(v.ass, 20), preset: curto(v.preset, 10),
+              de: curto(v.de, 10), ate: curto(v.ate, 10), comparar: v.comparar !== false, f: mapa(v.f, 120), frot: mapa(v.frot, 160), grp: mapa(v.grp, 20) }));
+          }
           const novas = (pedido.dados && pedido.dados.colunas) || {};
           prefs.colunas = prefs.colunas || {};
           Object.keys(novas).slice(0, 50).forEach(k => {
