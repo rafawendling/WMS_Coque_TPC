@@ -1405,6 +1405,7 @@ function validarGrupos_(grupos, eu, ctx) {
       if (eu && eu.permissoes && eu.permissoes.indexOf('higienizar') < 0 && eu.permissoes.indexOf('devolucao') < 0) err('Seu perfil não lança E04 (' + MOV[c][0] + ').');
     } else if (eu && eu.permissoes && eu.permissoes.indexOf(MOV[c][2]) < 0) err('Seu perfil não lança ' + c + ' (' + MOV[c][0] + ').');
     if (c === 'X01') { err('O estorno é feito pela consulta de movimentações.'); return; }
+    if ((c === 'A01' || c === 'A02') && !g.inventario) { err('Ajuste de estoque só pelo inventário, com aprovação (WMS → Inventário).'); return; }
     const dt = parseData_(g.data);
     const mats = function () { return (g.itens || []).map(function (it) { return ctx.mats[it.codigo]; }).filter(Boolean); };
     if (c === 'E01' && (!String(g.nf || '').trim() || !String(g.fornecedor || '').trim())) err('Entrada por NF (E01) exige o número da nota fiscal e o fornecedor.');
@@ -1887,6 +1888,7 @@ function validarChecklists_(g, c, ctx, err) {
  * O responsável é sempre o usuário logado.
  */
 function movimentar_(d, eu, token, interno, opc) {
+  if (!interno) delete d.inventario; // só o próprio inventário lança ajuste (A01/A02)
   const ctx = contexto_({ ignorar: (opc || {}).ignorar });
   const c = resolverMov_(d, ctx);
   // tarefas de estoque: a entrega de EPI vira tarefa (assina na confirmação); a entrada vai para o RECEBIMENTO e gera a armazenagem
@@ -2008,6 +2010,7 @@ function importarLancamentos_(d, eu) {
   const grupos = d.grupos || [];
   if (!grupos.length) erro_('Nenhum lançamento para importar.');
   if (grupos.length > 300) erro_('Importe no máximo 300 fichas por vez.');
+  grupos.forEach(function (g) { delete g.inventario; });
   const ctx = contexto_();
   const ja = {};
   ctx.movs.forEach(function (m) {

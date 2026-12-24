@@ -146,6 +146,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - Gravação sempre pelo nome da coluna (`anexar_`), nunca pela ordem do `CAB`: a ordem no D1 pode ser outra.
 - `avisosLancamento_` (em `validarGrupos_`): NF repetida (E01, mesmo número e fornecedor) e devolução de EPI maior que o pendente da pessoa (exige justificativa) viram aviso em
   `ctx.avisosLote`, que o usuário confirma (`confirmarArmz`). `fracaoInvalida_`: UN, PAR, CJ… só aceitam quantidade inteira. S02 só para pessoa cadastrada e ativa.
+- A01/A02 só pelo inventário: `validarGrupos_` recusa sem `g.inventario`, e `movimentar_` (não interno) e a importação apagam esse campo do pedido.
 - Estorno recusa tirar saldo ou lote reservado em tarefa aberta. Cadastro de patrimônio com entrada lança direto no endereço (`opc.direto`, sem RECEBIMENTO) e só cria as unidades se a entrada for gravada.
 
 ## Convenções

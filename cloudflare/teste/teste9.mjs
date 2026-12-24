@@ -86,6 +86,17 @@ const rq = await p('solicitar', { pessoa: 'CARLOS', destino: 'MANUTENÇÃO', ite
 ok('estorno do reservado bloqueado', await p('estornar', { documento: t1.documento, justificativa: 'x' }), false, 'reservado em tarefas');
 await p('cancelarSolicitacao', { numero: rq.numero }); ok('sem tarefa, estorna', await p('estornar', { documento: t1.documento, justificativa: 'x' }));
 
+// ajuste de estoque só pelo inventário
+const aj = { codigo: G, quantidade: 1, local: A };
+ok('ajuste direto', await mov('A01', aj, { justificativa: 'x' }), false, 'só pelo inventário');
+ok('ajuste direto fingindo inventário', await mov('A02', aj, { justificativa: 'x', inventario: 'I000001' }), false, 'só pelo inventário');
+ok('ajuste pelo tipo', await p('movimentar', { tipo: 'Ajuste +', data: hoje, justificativa: 'x', itens: [aj] }), false, 'só pelo inventário');
+ok('ajuste pela importação', await p('importarLancamentos', { grupos: [{ mov: 'A01', tipo: 'Ajuste +', data: hoje, justificativa: 'x', inventario: 'I000001', itens: [aj] }] }), false, 'só pelo inventário');
+{ const i = await p('abrirInventario', { data: hoje, tipo: 'Item', materiais: [L], locais: [A] }); const it = x => ({ id: i.id, itens: [Object.assign({ codigo: L, local: A }, x)] });
+  await p('contarInventario', it({ contado: 1 })); await p('contarInventario', it({ contado: 1 })); await p('justificarInventario', it({ justificativa: 'perda' }));
+  await p('decidirInventario', { id: i.id, aprovar: true });
+  ok('inventário aprovado gera o ajuste', v((await dados()).movimentacoes.some(x => x['Cód. mov.'] === 'A02' && x['Código'] === L && +x['Quantidade'] === 0.5))); }
+
 // configurações
 ok('aviso de inspeção aceita zero', await p('salvarConfig', { parametros: { 'Inspeção / calibração: avisar com antecedência (dias)': 0 } }));
 ok('janela de consumo não aceita zero', await p('salvarConfig', { parametros: { 'Janela do consumo médio (dias)': 0 } }), false);
