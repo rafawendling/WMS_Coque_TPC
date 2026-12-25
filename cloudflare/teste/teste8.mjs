@@ -33,7 +33,8 @@ const COD = (await p('salvarMaterial', { descricao: 'PARAFUSO', familia: 'GERAL'
 const A = 'DEP-001-A', B = 'DEP-001-B', C = 'DEP-001-C';
 const ent = (data, q, loc, cod, extra) => p('movimentar', { mov: 'E02', data, itens: [Object.assign({ codigo: cod || COD, quantidade: q, local: loc, valorUnitario: 1 }, extra || {})] });
 await ent('2026-12-01', 10, A); await ent('2026-12-10', 5, B);
-const req = (q, extra) => p('solicitar', Object.assign({ pessoa: 'joao', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: q }] }, extra || {}));
+await p('salvarPessoa', { nome: 'Joao', matricula: '1', funcao: 'operador' });
+const req = (q, extra) => p('solicitar', Object.assign({ pessoa: 'joao', prazo: hoje + 'T23:00', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: q }] }, extra || {}));
 
 ok('solicitar sem tarefas e sem aprovação', await req(1), false, 'desligada');
 ok('liga tarefas na requisição', await cfg('tarefas na requisição (S01)', 'Sim'));
@@ -43,24 +44,30 @@ const RQ = r.numero;
 let ts = await tarefas(RQ);
 ok('duas tarefas: 10 em A (entrou antes) e 2 em B', v(ts.length === 2 && ts[0]['Local'] === A && +ts[0]['Quantidade'] === 10 && ts[1]['Local'] === B && +ts[1]['Quantidade'] === 2 && ts.every(t => t['Status'] === 'Aberta'), ts));
 ok('requisição aprovada sem aprovação', v((await sol(RQ))['Status'] === 'Aprovada'));
-ok('sem saldo disponível para outra de 4', await req(4), false, 'disponível 3');
+r = await req(4); ok('outra de 4: reserva 3 e deixa 1 pendente', v(r.ok && r.pendentes === 1 && (await tarefas(r.numero)).reduce((a, t) => a + +t['Quantidade'], 0) === 3, r));
+ok('cancela essa', await p('cancelarSolicitacao', { numero: r.numero }));
 ok('transferência não usa o reservado', await p('movimentar', { mov: 'T01', data: hoje, itens: [{ codigo: COD, quantidade: 4, local: B, localDestino: C }] }), false, 'Saldo insuficiente');
 ok('transferência do disponível', await p('movimentar', { mov: 'T01', data: hoje, itens: [{ codigo: COD, quantidade: 3, local: B, localDestino: C }] }));
 ok('pegar tarefa', await p('pegarTarefas', { numeros: [ts[0]['Nº']] }));
 ok('confirmar a menos sem motivo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8 }] }), false, 'motivo');
 ok('confirmar mais que a tarefa', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 11 }] }), false, 'de 0 a 10');
-r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Pedido menor' }] }); ok('confirma 8 (pedido menor)', r);
+r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Não precisa mais' }] }); ok('confirma 8 (não precisa mais)', r);
 let d = await dados();
-let s01 = d.movimentacoes.filter(m => m['Cód. mov.'] === 'S01' && m['Documento'] === RQ);
-ok('S01 com o nº da requisição, de A', v(s01.length === 1 && +s01[0]['Quantidade'] === 8 && s01[0]['Local'] === A && s01[0]['Requisição / Pedido'] === RQ, s01));
+let t0 = d.movimentacoes.filter(m => m['Requisição / Pedido'] === RQ);
+ok('separação é T01 de A para PRONTOS, sem baixa', v(t0.length === 1 && t0[0]['Cód. mov.'] === 'T01' && +t0[0]['Quantidade'] === 8 && t0[0]['Local'] === A && t0[0]['Local destino'] === 'PRONTOS', t0));
 ok('requisição continua aprovada (tarefa aberta)', v(d.solicitacoes.find(s => s['Nº'] === RQ)['Status'] === 'Aprovada'));
-ok('confirmar de novo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Pedido menor' }] }), false, 'concluída');
+ok('confirmar de novo', await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 8, motivo: 'Não precisa mais' }] }), false, 'concluída');
 r = await p('confirmarTarefas', { itens: [{ numero: ts[1]['Nº'], quantidade: 0, motivo: 'Falta no endereço' }] }); ok('falta no endereço', r);
 d = await dados();
 const locB = d.locais.find(l => l['Código'] === B);
 ok('endereço B bloqueado para saída', v(locB['Bloqueio de saída'] === 'Sim' && /TA-/.test(locB['Motivo do bloqueio']), locB));
 const sR = d.solicitacoes.find(s => s['Nº'] === RQ);
-ok('requisição atendida (parcial)', v(sR['Status'] === 'Atendida' && /parcial/.test(sR['Documento']), sR));
+ok('o que faltou foi reservado em outro endereço', v(sR['Status'] === 'Aprovada' && JSON.parse(sR['Itens'])[0].res === 2, sR));
+ok('cancela a requisição (material volta à prateleira)', v((r = await p('cancelarSolicitacao', { numero: RQ })).ok && r.devolver === 1, r));
+ts = (await tarefas(RQ)).filter(t => t['Status'] === 'Aberta');
+ok('guarda de volta em A', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }));
+ok('fica cancelada', v((await sol(RQ))['Status'] === 'Cancelada', await sol(RQ)));
+await p('movimentar', { mov: 'D01', data: hoje, justificativa: 'teste', itens: [{ codigo: COD, quantidade: 8, local: A }] });
 ok('libera B', await p('salvarLocal', { codigo: B, descricao: '', ativo: true, bloqEnt: false, bloqSai: false }));
 
 // cancelamento de tarefa (saldo agora: A 2, B 2, C 3)
@@ -81,7 +88,8 @@ ok('não confirma antes de aprovar', await p('confirmarTarefas', { itens: ts.map
 ok('aprova reduzindo para 1', await p('decidirSolicitacao', { numero: RQ4, aprovar: true, itens: [{ codigo: COD, aprovada: 1 }] }));
 ts = (await tarefas(RQ4)).filter(t => t['Status'] === 'Aberta');
 ok('tarefas reduzidas a 1', v(ts.reduce((a, t) => a + +t['Quantidade'], 0) === 1, ts));
-ok('confirma a aprovada', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }));
+ok('confirma a aprovada', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })), posicao: 'P-01' }));
+ok('entrega', await p('entregarRequisicao', { numero: RQ4, pessoa: 'JOAO', assinatura: 'data:image/png;base64,AAAA' }));
 ok('requisição atendida', v((await sol(RQ4))['Status'] === 'Atendida'));
 ok('atender pelo modo antigo recusado', await p('atenderSolicitacao', { numero: RQ4, itens: [] }), false, 'tarefas');
 r = await req(1); const RQ5 = r.numero;
@@ -92,12 +100,12 @@ await p('salvarConfig', { parametros: { 'Requisição exige aprovação': 'Não'
 // inventário e desligar
 r = await req(1); const RQ6 = r.numero;
 ok('inventário com tarefa aberta', await p('abrirInventario', { data: hoje, tipo: 'Geral', locais: [], familia: 'Todas' }), false, 'tarefas de estoque abertas');
-ok('desligar com tarefa aberta', await cfg('tarefas na requisição (S01)', 'Não'), false, 'abertas');
+ok('desligar com tarefa aberta', await cfg('tarefas na requisição (S01)', 'Não'), false, 'em aberto');
 
 // permissões: solicitante cria, mas não confirma
 await p('salvarUsuario', { usuario: 'sol', nome: 'Sol', perfil: 'Solicitante', senha: 'segredo2', trocarSenha: false });
 const T2 = (await post('login', { usuario: 'sol', senha: 'segredo2' })).token;
-ok('solicitante cria requisição', await post('solicitar', { pessoa: 'SOL', destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: 1 }] }, T2));
+ok('solicitante cria requisição', await post('solicitar', { pessoa: 'JOAO', prazo: hoje, destino: 'MANUTENÇÃO', itens: [{ codigo: COD, quantidade: 1 }] }, T2));
 ok('solicitante não confirma', await post('confirmarTarefas', { itens: (await tarefas(RQ6)).map(t => ({ numero: t['Nº'] })) }, T2), false, 'permissão');
 ok('solicitante não cancela tarefa', await post('cancelarTarefas', { numeros: (await tarefas(RQ6)).map(t => t['Nº']), motivo: 'x' }, T2), false, 'permissão');
 ok('cancela as abertas', await p('cancelarTarefas', { numeros: (await tarefas()).filter(t => ['Aberta', 'Em execução'].includes(t['Status'])).map(t => t['Nº']), motivo: 'limpeza' }));
@@ -108,10 +116,11 @@ const COD3 = (await p('salvarMaterial', { descricao: 'COLA', familia: 'GERAL', u
 await cfg('saldo por lote e validade', 'Sim'); await cfg('tarefas na requisição (S01)', 'Sim');
 await ent('2026-12-05', 4, A, COD3, { lote: 'L1', validade: '2027-09-01' });
 await ent('2026-12-06', 4, A, COD3, { lote: 'L2', validade: '2027-03-01' });
-r = await p('solicitar', { pessoa: 'JOAO', destino: 'MANUTENÇÃO', itens: [{ codigo: COD3, quantidade: 5 }] }); ok('requisição com lote', r);
+r = await p('solicitar', { pessoa: 'JOAO', prazo: hoje, destino: 'MANUTENÇÃO', itens: [{ codigo: COD3, quantidade: 5 }] }); ok('requisição com lote', r);
 ts = await tarefas(r.numero);
 ok('tarefas por lote (vence primeiro: L2 4 + L1 1)', v(ts.length === 2 && ts[0]['Lote'] === 'L2' && +ts[0]['Quantidade'] === 4 && ts[1]['Lote'] === 'L1', ts));
 ok('confirma as duas', await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })) }));
+ok('entrega com lote', await p('entregarRequisicao', { numero: r.numero, pessoa: 'JOAO', assinatura: 'data:image/png;base64,AAAA' }));
 d = await dados();
 const sl = d.movimentacoes.filter(m => m['Documento'] === r.numero).map(m => m['Lote'] + ':' + m['Quantidade']).join(' ');
 ok('S01 por lote: ' + sl, v(sl === 'L2:4 L1:1'));
