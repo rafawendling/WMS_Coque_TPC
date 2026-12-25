@@ -128,7 +128,8 @@ ok('encerra com falta em prontos: endereço bloqueado', v(r.ok && r.etapa === 'C
 await p('salvarLocal', { codigo: D, descricao: '', ativo: true, bloqEnt: false, bloqSai: false });
 
 // ===== cancelar depois de separar
-r = await req({ [GRAXA]: 2 }); const R4 = r.numero; ts = await tar(R4, 'Aberta'); await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })), posicao: 'P-02' });
+let tot = 0; for (const l of [A, B, C, D]) tot += await saldo(GRAXA, l);
+r = await req({ [GRAXA]: tot }); const R4 = r.numero; ts = await tar(R4, 'Aberta'); await p('confirmarTarefas', { itens: ts.map(t => ({ numero: t['Nº'] })), posicao: 'P-02' });
 r = await p('cancelarSolicitacao', { numero: R4, motivo: 'x' }); ok('cancelada separada vira devolução', v(r.ok && r.devolver >= 1 && r.etapa === 'Devolução', r));
 ok('saldo só livra quando guardar', v((r = await req({ [GRAXA]: 1 })).pendentes === 1, r)); const R5 = r.numero;
 ts = await tar(R4, 'Aberta'); ok('devolução não se cancela', await p('cancelarTarefas', { numeros: ts.map(t => t['Nº']), motivo: 'x' }), false, 'não se cancela');
@@ -138,13 +139,13 @@ await p('cancelarSolicitacao', { numero: R5 });
 
 // ===== aprovação com pendência
 await p('salvarConfig', { parametros: { 'Requisição exige aprovação': 'Sim' } });
-r = await req({ [GRAXA]: 6 }); const R6 = r.numero; s = await sol(R6); ok('pendente: reserva 2, faltam 4', v(s['Status'] === 'Pendente' && n(s, GRAXA) === '2/0/0/0/0/4', s));
-await p('decidirSolicitacao', { numero: R6, aprovar: true, itens: [{ codigo: GRAXA, aprovada: 3 }] }); s = await sol(R6);
-ok('reduzida para 3: corta a pendência primeiro', v(s['Etapa'] === 'Pedida' && n(s, GRAXA) === '2/0/0/0/0/1', s));
+r = await req({ [GRAXA]: tot + 4 }); const R6 = r.numero; s = await sol(R6); ok('pendente: reserva o que há, faltam 4', v(s['Status'] === 'Pendente' && n(s, GRAXA) === tot + '/0/0/0/0/4', s));
+await p('decidirSolicitacao', { numero: R6, aprovar: true, itens: [{ codigo: GRAXA, aprovada: tot + 1 }] }); s = await sol(R6);
+ok('reduzida: corta a pendência primeiro', v(s['Etapa'] === 'Pedida' && n(s, GRAXA) === tot + '/0/0/0/0/1', s));
 r = await req({ [GRAXA]: 1 }); await p('decidirSolicitacao', { numero: r.numero, aprovar: false, motivo: 'não' }); ok('rejeitada', v((await sol(r.numero))['Status'] === 'Rejeitada'));
 await p('salvarConfig', { parametros: { 'Requisição exige aprovação': 'Não' } });
 ts = await tar(R6, 'Aberta'); r = await p('confirmarTarefas', { itens: [{ numero: ts[0]['Nº'], quantidade: 0, motivo: 'Falta no endereço' }] });
-s = await sol(R6); ok('falta no endereço vira pendência', v(r.ok && n(s, GRAXA).endsWith('/3') || n(s, GRAXA).endsWith('/2'), s));
+s = await sol(R6); ok('falta no endereço vira pendência', v(r.ok && n(s, GRAXA).endsWith('/' + (1 + +ts[0]['Quantidade'])), s));
 await p('cancelarSolicitacao', { numero: R6 });
 
 // ===== permissões

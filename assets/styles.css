@@ -727,6 +727,46 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .tar-conf { border: 1px solid #d7dfee; padding: 10px 12px; margin-top: 10px; }
 .tar-conf .form-grade { margin-top: 8px; }
 .tar-err { color: var(--red); margin: 4px 0 0; min-height: 0; }
+.req-tela { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
+.req-lista { flex: 1 1 560px; min-width: 0; }
+.req-ficha { flex: 0 1 430px; min-width: 0; box-sizing: border-box; border-top: 4px solid var(--blue-2728); padding-top: 0; }
+.req-ficha [data-lf="voltar"] { display: none; }
+.req-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.req-topo input { flex: 1 1 200px; min-width: 0; }
+.req-etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 12px 0; }
+.req-etapas button { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid #b9c6da; background: var(--white); color: var(--ink-900); text-align: left; cursor: pointer; font-family: inherit; }
+.req-etapas button.ativo { border-color: var(--blue-2728); box-shadow: inset 0 0 0 1px var(--blue-2728); }
+.req-etapas b { font-size: 12.5px; } .req-etapas strong { font-size: 22px; line-height: 1.1; } .req-etapas span { font-size: 12px; color: var(--ink-700); }
+.req-selos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.req-passos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.req-passos div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+.req-passos i { height: 7px; background: #c6d3e6; } .req-passos .feito i { background: var(--green-ink); }
+.req-passos span { color: var(--ink-700); }
+.req-item { background: var(--white); border: 1px solid #b9c6da; padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.req-item > div:first-child { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.req-item > div:first-child > b { white-space: nowrap; }
+.req-item .req-selos { margin: 2px 0 0; } .req-item .req-selos .btn { margin-left: auto; }
+.req-item.falta { border-color: #c98a00; }
+.req-item .campo input[type=number] { max-width: 140px; }
+.req-acoes { flex-wrap: wrap; justify-content: flex-start; }
+.op-botoes.req-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; max-width: 420px; }
+.op-botoes.req-2 .btn { min-height: 44px; margin: 0; }
+.req-nova input[type=time] { height: 38px; padding: 0 10px; border: 1px solid #b9c6da; border-radius: 0; background: #fff; font: inherit; }
+.req-pos { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.req-pos .btn { min-height: 52px; padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; }
+.req-pos small { font-size: 10.5px; font-weight: 500; }
+.req-entrega { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; }
+.req-posicao { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .req-posicao > b { font-size: 26px; color: var(--blue-2728); }
+.req-op { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #b9c6da; padding: 10px 12px; margin-top: 8px; }
+@media (max-width: 900px) {
+  .req-tela { display: block; } .req-tela.com-ficha .req-lista { display: none; }
+  .req-ficha [data-lf="voltar"] { display: inline-flex; }
+  .req-etapas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .req-entrega { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .op-botoes.req-2 { max-width: none; }
+  .req-ficha .req-acoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .req-ficha .req-acoes .btn { width: 100%; min-height: 48px; white-space: normal; padding: 6px 8px; }
+}
 @media (max-width: 600px) { .tar-grade { grid-template-columns: 1fr; padding: 8px; } .tar-cab { padding: 8px; } }
 
 /* ---------- Início: itens com subitens ---------- */

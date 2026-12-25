@@ -20,6 +20,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   MOVIMENTAÇÕES, LANÇAR, REQUISIÇÃO, CONJUNTOS, FERRAMENTAS, CHECKLIST, QUÍMICOS E FDS, ETIQUETAS, GERADOR ÚNICO DE
   ETIQUETAS, ASSINATURA, IMPORTAÇÃO, INVENTÁRIO, FECHAMENTO, CADASTROS, ADMINISTRAÇÃO, PERFIS DE ACESSO).
 - Tarefas de estoque (WMS → Tarefas): Code.gs seção "Tarefas de estoque" (aba `Tarefas`; a reserva entra em `contexto_` por `reservarTarefas_`); app.js seção TAREFAS DE ESTOQUE.
+- Requisição por etapas: Code.gs seção "Saída por etapas"; app.js seção REQUISIÇÃO POR ETAPAS (ver abaixo).
 - Seções do Code.gs: `grep -n "^// [A-ZÁ-Ú]" apps-script/Code.gs`. Ações da API: objeto `ACOES` (cada ação tem `perm` e `fn`).
 
 ## Mapa dos arquivos
@@ -39,7 +40,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (saída por etapas), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -153,6 +154,18 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - A01/A02 só pelo inventário: `validarGrupos_` recusa sem `g.inventario`, e `movimentar_` (não interno) e a importação apagam esse campo do pedido.
 - Estorno recusa tirar saldo ou lote reservado em tarefa aberta. Cadastro de patrimônio com entrada lança direto no endereço (`opc.direto`, sem RECEBIMENTO) e só cria as unidades se a entrada for gravada.
 
+## Saída de material por etapas (só em testes, ramo `interface`)
+Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada, a S01 direta continua como antes.
+- **Etapas** (`Solicitacoes.Etapa`): Pedida → Em separação → Separada → Pronta → Entregue; também Espera material, Devolução, Aguardando aprovação e Cancelada.
+  `recalcularReq_` refaz tudo a partir das tarefas e grava por item, no JSON de `Itens`: `res, pronto, dev, ent, canc, pend`. O site só lê. `Status` continua Pendente/Aprovada/Rejeitada/Atendida/Cancelada.
+- **PRONTOS** (local de sistema): a confirmação da separação grava T01 endereço → PRONTOS (`_prontos` libera; a API apaga esse campo). Ninguém mais movimenta PRONTOS, que também fica fora do inventário.
+  O que está lá é da requisição: `prontoDe_(tarefa)` = confirmada − entregue − devolvida (igual a `t.pronto` no app.js) e conta como reservado.
+- **Entrega** (`entregarRequisicao`, permissão `saida`): S01 saindo de PRONTOS, documento RQ-n e depois RQ-n-2, RQ-n-3…; `Entregas` guarda cada retirada. Estornar a entrega devolve a PRONTOS (`desfazerEntrega_`); a separação não se estorna.
+- **Pendência**: item sem saldo entra com `pend`. `reservarPendencias_` roda no fim das ações de `PEND_ACOES`, na ordem de `ordemFila_` (urgente, prazo, criação; a mesma no app.js).
+- **Devolução**: `devolverProntos` (volta para a fila ou sai do pedido); cancelar requisição já separada cria tarefa T01 com `Dados.devolve`.
+- Configurações `Requisição: …` (assinatura, outra pessoa pode retirar, dias em prontos, posições), lidas por `cfgReq_` / `cfgReq`.
+- **Erro depois de gravar não desfaz**: o Worker grava a planilha em memória mesmo quando a ação termina em erro. Validar tudo antes da primeira gravação.
+
 ## Convenções
 - Português em tudo; padrão visual TPC (azul `#0047BB`; vermelho `#C00000` e faixa verde marca-texto no ambiente de testes).
 - Sem bibliotecas novas. Já existem só duas: `assets/qr.js` (MIT, embutido) e ZXing (baixado na publicação).
@@ -166,7 +179,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs && node cloudflare/teste/teste10.mjs` (Node 22+; rode com `TZ=UTC`, como no Worker).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.

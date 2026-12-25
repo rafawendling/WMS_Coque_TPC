@@ -81,8 +81,8 @@ ok('confirmada', await mov('E04', { codigo: LUV, quantidade: 5 }, { pessoa: 'CAR
 // estorno de saldo reservado (saldo de G: A 10, B 2)
 await cfg('tarefas na requisição (S01)', 'Sim');
 const t1 = await mov('T01', { codigo: G, quantidade: 4, local: A, localDestino: 'DEP-001-C' }); ok('transfere 4 para C', t1);
-ok('fração na requisição', await p('solicitar', { pessoa: 'CARLOS', destino: 'MANUTENÇÃO', itens: [{ codigo: G, quantidade: 0.5 }] }), false, 'inteira');
-const rq = await p('solicitar', { pessoa: 'CARLOS', destino: 'MANUTENÇÃO', itens: [{ codigo: G, quantidade: 12 }] }); ok('requisição reserva tudo', rq);
+ok('fração na requisição', await p('solicitar', { prazo: '2099-01-01', pessoa: 'CARLOS', destino: 'MANUTENÇÃO', itens: [{ codigo: G, quantidade: 0.5 }] }), false, 'inteira');
+const rq = await p('solicitar', { prazo: '2099-01-01', pessoa: 'CARLOS', destino: 'MANUTENÇÃO', itens: [{ codigo: G, quantidade: 12 }] }); ok('requisição reserva tudo', rq);
 ok('estorno do reservado bloqueado', await p('estornar', { documento: t1.documento, justificativa: 'x' }), false, 'reservado em tarefas');
 await p('cancelarSolicitacao', { numero: rq.numero }); ok('sem tarefa, estorna', await p('estornar', { documento: t1.documento, justificativa: 'x' }));
 
