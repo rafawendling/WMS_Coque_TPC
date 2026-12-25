@@ -63,7 +63,7 @@
     if (el._acSelect) {
       const s = el._acSelect, out = [];
       Array.from(s.children).forEach(ch => {
-        const add = (o, g) => { if (o.value === '' || o.disabled) return; out.push({ valor: o.value, texto: o.textContent.trim(), detalhe: '', grupo: g || '' }); };
+        const add = (o, g) => { if (o.value === '' || o.disabled) return; out.push({ valor: o.value, texto: o.textContent.trim(), detalhe: o.dataset.detalhe || '', cod: o.dataset.cod || '', grupo: g || '' }); };
         if (ch.tagName === 'OPTGROUP') Array.from(ch.children).forEach(o => add(o, ch.label)); else add(ch);
       });
       return out;
@@ -150,7 +150,7 @@
     el.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); if (!aberta || aberta.el !== el) abrir(el); marcar(e.key === 'ArrowDown' ? 1 : -1); }
       else if (e.key === 'Enter' && aberta && aberta.el === el) {
-        const o = aberta.ativo >= 0 ? aberta.itens[aberta.ativo] : (aberta.itens.length === 1 ? aberta.itens[0] : null);
+        const o = aberta.ativo >= 0 ? aberta.itens[aberta.ativo] : (aberta.itens.length === 1 ? aberta.itens[0] : aberta.itens.find(x => x.cod && norm(x.cod) === norm(el.value)) || null); // código exato (matrícula) escolhe direto
         if (o) { e.preventDefault(); e.stopImmediatePropagation(); escolher(el, o); }
       } else if (e.key === 'Escape' && aberta && aberta.el === el) { e.preventDefault(); fechar(); if (el._acSelect) el.value = el._acTexto; }
       else if (e.key === 'Tab' && aberta && aberta.el === el && aberta.ativo >= 0) escolher(el, aberta.itens[aberta.ativo]);
@@ -187,7 +187,7 @@
   function prepararSelect(s) {
     if (s._acCombo || s.multiple || s.size > 1 || s.dataset.semBusca !== undefined) return;
     const n = Array.from(s.options).filter(o => o.value !== '').length;
-    if (n < MIN_OPCOES) return;
+    if (n < MIN_OPCOES && s.dataset.busca === undefined) return; // data-busca: sempre com campo de busca (pessoas)
     const el = document.createElement('input');
     el.type = 'text'; el.className = 'ac-combo ' + s.className; el.style.cssText = s.style.cssText;
     const vazia = Array.from(s.options).find(o => o.value === '');

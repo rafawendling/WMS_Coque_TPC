@@ -14,7 +14,7 @@ roda o mesmo código sobre o D1, com uma "planilha" em memória (`planilha.js`) 
 Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, conjuntos de ferramentas, FDS).
 
 ## Arquivos grandes: nunca ler inteiros
-- `assets/app.js` (~480 KB, ~4.800 linhas, linhas longas), `apps-script/Code.gs` (~210 KB), `assets/demo.js` (~90 KB, só dados fictícios).
+- `assets/app.js` (~800 KB, ~8.000 linhas, linhas longas), `apps-script/Code.gs` (~210 KB), `assets/demo.js` (~90 KB, só dados fictícios).
 - Ache o trecho com `grep -n` e leia com `sed -n 'a,bp' arquivo | cut -c1-250`.
 - Seções do app.js: `grep -n "^  // ------" assets/app.js` (PAINEL, PAINEL · EPI, FICHA DE EPI, SINO, ESTOQUE,
   MOVIMENTAÇÕES, LANÇAR, REQUISIÇÃO, CONJUNTOS, FERRAMENTAS, CHECKLIST, QUÍMICOS E FDS, ETIQUETAS, GERADOR ÚNICO DE
@@ -140,6 +140,10 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 
 ## Ajustes gerais e celular (em produção)
 - Menu: item com subitens (`data-pai`) só abre/fecha a lista (`MENU.itens`/`itensFech`); a tela abre pelo subitem. No Início, os cards também abrem os subitens (`details.cg-pai`).
+- **Entrega de EPI enxuta** (`epiEnxuta`, junto de `estiloDocumento`): só reordena os campos que `renderLancar` montou (mesmos ids); motivo em botões sobre o `lMotivo` escondido;
+  data, responsável, centro de custo, justificativa e observação em "Mais dados". Em S02/S03, `gravarLanc` inclui sozinho o material que ainda está na linha.
+- **Pessoas:** `opPessoa` põe `data-detalhe` (matrícula · função, usado na busca) e `data-cod` (matrícula, usada pela câmera e pelo Enter); `data-busca` liga a busca em lista curta.
+- **Voltar do navegador:** `sincronizarNav` empilha cada tela no histórico; o `popstate` fecha antes câmera, foto, janela, menu ou ficha. Janela `data-travado` não fecha.
 - **Celular (até 760 px): nenhuma tela rola para o lado.** `cartoes()` (app.js, antes de `ajustarListas`) transforma em cartões a tabela com cabeçalho que tem mais de
   4 colunas, texto longo ou não cabe: põe `data-rot` em cada campo, classe de largura (`ct-p` 1/3, `ct-m` 1/2, `ct-g` inteira), esconde campo vazio e cria a barra "Ordenar por" / "Todos".
   Tabela sem cabeçalho ganha `tab-cel`. CSS no fim do `styles.css` (`@media screen and (max-width: 760px)`; não vale na impressão). Para deixar uma tabela de fora: classe `sem-cartao` num pai.

@@ -9,7 +9,8 @@
   // campos de texto que recebem leitura (id) · selects de endereço também (id ou data-scan)
   const CAMPOS = new Set(['iMat', 'sMat', 'xMat', 'nUn', 'cCA', 'caNum', 'iLote', 'lNf', 'lReq', 'lcCod', 'pMat', 'uSer', 'edSer',
     'eBusca', 'fBusca', 'llBusca', 'mBusca', 'uBusca']);
-  const SELECTS = new Set(['iLoc', 'iDest', 'eOrig', 'eLocal', 'mLocal', 'vLocal']);
+  const PESSOAS = new Set(['lPessoa', 'sPessoa', 'nPessoa', 'rfPes']); // crachá: acha pela matrícula (data-cod)
+  const SELECTS = new Set([...PESSOAS, 'iLoc', 'iDest', 'eOrig', 'eLocal', 'mLocal', 'vLocal']);
   const ZXING = ['assets/vendor/zxing.min.js', 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
     'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'];
   const FORMATOS = ['qr_code', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix', 'pdf417'];
@@ -89,8 +90,9 @@
     if (!v) return;
     const V = v.toUpperCase();
     if (el.tagName === 'SELECT') {
-      const op = Array.from(el.options).find(o => o.value && (o.value.toUpperCase() === V || o.textContent.trim().toUpperCase().split(' ')[0] === V));
-      if (!op) { aviso('Endereço não encontrado nesta lista: ' + v); return; }
+      const pes = PESSOAS.has(el.id), mat = x => String(x || '').trim().toUpperCase().replace(/^0+(?=\d)/, ''); // crachá pode trazer zeros à esquerda
+      const op = Array.from(el.options).find(o => o.value && (o.value.toUpperCase() === V || (pes ? o.dataset.cod && mat(o.dataset.cod) === mat(V) : o.textContent.trim().toUpperCase().split(' ')[0] === V)));
+      if (!op) { aviso(pes ? 'Nenhuma pessoa ativa com a matrícula do crachá: ' + v : 'Endereço não encontrado nesta lista: ' + v); return; }
       el.value = op.value;
     } else {
       // DANFE: o código de barras traz a chave de acesso (44 dígitos); o número da NF está nas posições 26 a 34
@@ -103,7 +105,7 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el._acInterno = false;
-    el.focus();
+    if (el.tagName !== 'SELECT') el.focus();
     setTimeout(() => { if (window.acFechar) window.acFechar(); }, 0);
     if (navigator.vibrate) navigator.vibrate(80);
   }
@@ -125,6 +127,7 @@
   }
 
   let aberto = null;
+  window.camFechar = () => { if (!aberto) return false; aberto(); return true; }; // Voltar do navegador fecha a câmera
   async function ler(el) {
     if (aberto) return;
     const fundo = document.createElement('div'); fundo.className = 'cam-fundo';

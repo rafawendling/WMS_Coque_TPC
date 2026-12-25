@@ -790,3 +790,28 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
   .bi-q-acoes { flex-wrap: wrap; }
   .bi-q-acoes select { flex: 1 1 110px; min-width: 0; }
 }
+
+/* ---------- Entrega de EPI enxuta: pessoa → material → motivo ---------- */
+.epi-enxuta #tItens .vazio { display: none; }
+.epi-enxuta .painel { margin-top: 12px; }
+.op-botoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.op-botoes .btn { flex: 1 1 130px; min-height: 48px; }
+.q-passo { flex: 0 0 48px; min-width: 48px; min-height: 44px; padding: 0; font-size: 22px; line-height: 1; }
+.epi-enxuta #iTudo, .epi-enxuta #iLimpa { display: none; } /* o × do campo já limpa a linha */
+.epi-enxuta .itens-add2 .epi-q { flex: 0 1 210px; }
+.epi-enxuta #iQ { min-width: 60px; text-align: center; font-weight: 700; }
+.mais-dados summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; list-style: none; }
+.mais-dados summary::-webkit-details-marker { display: none; }
+.mais-dados summary .ico { transition: transform .15s; }
+.mais-dados[open] summary .ico { transform: rotate(90deg); }
+.mais-dados[open] summary { margin-bottom: 14px; }
+@media screen and (max-width: 760px) {
+  .epi-enxuta .campo input, .epi-enxuta .campo select { min-height: 52px; font-size: 16px; }
+  .epi-enxuta .btn { min-height: 52px; }
+  .epi-enxuta .btn-cam, .epi-enxuta .cam-wrap.sel > .btn-cam { width: 48px; height: 44px; } .epi-enxuta .cam-wrap.sel > .btn-cam { flex-basis: 52px; height: 52px; }
+  .epi-enxuta .itens-add2 .campo.mat { order: -2; } .epi-enxuta .itens-add2 .epi-q { order: -1; flex: 1 1 100%; } .epi-enxuta #iAdd { flex: 1 1 100%; }
+  .epi-enxuta .cam-wrap > input { padding-right: 58px; } .epi-enxuta .cam-wrap > input.com-limpa { padding-right: 92px; } .epi-enxuta .btn-limpa { right: 56px; }
+  .epi-enxuta .q-passo { flex-basis: 60px; min-width: 60px; }
+  .epi-enxuta .doc-rodape .btn.prim { min-height: 58px; font-size: 17px; }
+  .epi-enxuta .op-botoes .btn { flex: 1 1 calc(50% - 8px); }
+}

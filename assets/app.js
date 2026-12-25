@@ -1977,14 +1977,17 @@
   /** "Devolvido por": funcionários + convidados com EPI pendente (valor "EV:documento") */
   function selDevolvidoPor(id, valor) {
     const conv = convidadosAbertos();
-    return '<select id="' + id + '"><option value="">Selecione…</option><optgroup label="Funcionários">' +
-      C.pessoas.filter(p => p.ativo).map(p => '<option' + (p.nome === valor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</optgroup>' +
+    return '<select id="' + id + '" data-busca><option value="">Selecione…</option><optgroup label="Funcionários">' +
+      C.pessoas.filter(p => p.ativo).map(p => opPessoa(p, valor)).join('') + '</optgroup>' +
       (conv.length ? '<optgroup label="Convidados (EPI entregue em S03)">' + conv.map(d => '<option value="EV:' + esc(d.doc) + '"' + ('EV:' + d.doc === valor ? ' selected' : '') + '>' +
         esc(d.pessoa + (d.empresa ? ' · ' + d.empresa.trim() : '') + ' · ' + d.doc + ' · ' + Object.keys(d.pend).filter(k => d.pend[k] > 1e-9).map(k => k + ' (' + qtd(d.pend[k]) + ')').join(', ')) + '</option>').join('') + '</optgroup>' : '') + '</select>';
   }
+  /** matrícula e função da pessoa: aparecem na lista de busca e servem para achar pela matrícula ou pelo crachá */
+  const detPessoa = p => [p.matricula ? 'Matrícula ' + p.matricula : '', p.funcao].filter(Boolean).join(' · ');
+  const opPessoa = (p, valor) => '<option' + (p.nome === valor ? ' selected' : '') + ' data-detalhe="' + esc(detPessoa(p)) + '" data-cod="' + esc(p.matricula || '') + '">' + esc(p.nome) + '</option>';
   function selPessoas(id, valor) {
     const lista = C.pessoas.filter(p => p.ativo);
-    return '<select id="' + id + '"><option value="">Selecione…</option>' + lista.map(p => '<option' + (p.nome === valor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select>';
+    return '<select id="' + id + '" data-busca><option value="">Selecione…</option>' + lista.map(p => opPessoa(p, valor)).join('') + '</select>';
   }
   function selDestinos(id, valor) {
     const grupos = {};
@@ -2241,6 +2244,7 @@
       { t: 'Unidade', csv: r => r.un }, { t: 'Saldo', csv: r => r.saldo }, { t: 'Locais com saldo', csv: r => r.locsTxt }, { t: 'Endereço fixo (estratégia)', csv: r => (r.fixos || []).join(' ') }
     ], C.mats.filter(m => m.ativo).sort((a, b) => a.cod.localeCompare(b.cod)));
   }
+  const assinaEpi = () => sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI']);
   /** quais materiais cada código aceita */
   function filtroMat(c) {
     if (c === 'S02' || c === 'S03') return m => m.ent;
@@ -2499,6 +2503,8 @@
 
   async function gravarLanc(botao, tela, alvo) {
     guardaLanc();
+    // entrega de EPI: o material que ainda está na linha entra na lista sozinho
+    if (['S02', 'S03'].includes(UI.lanc.mov) && $('#iMat') && $('#iMat').value.trim()) { const n = UI.lanc.itens.length; adicionarItem(); if (UI.lanc.itens.length === n) return; if (document.activeElement) document.activeElement.blur(); }
     const L = UI.lanc, t = L.tipo, c = L.mov;
     const falta = [];
     if (!L.data) falta.push('data');
@@ -2519,7 +2525,7 @@
       const conv = convidadosAbertos().find(d => 'EV:' + d.doc === dados.pessoa);
       dados.docOrigem = dados.pessoa.slice(3); dados.pessoa = conv ? conv.pessoa : '';
     }
-    if (((c === 'S02' || c === 'S03') && !tarefasEpiLig() && sim(C.cfg['Assinatura na entrega de EPI'] == null || C.cfg['Assinatura na entrega de EPI'] === '' ? 'Sim' : C.cfg['Assinatura na entrega de EPI'])) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
+    if (((c === 'S02' || c === 'S03') && !tarefasEpiLig() && assinaEpi()) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
       const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
@@ -4126,7 +4132,7 @@
   // ------------------------------------------------------------------ ASSINATURA NA TELA (aceite da entrega de EPI)
   function textoDeclaracao(pessoa, itens, data, motivo) {
     return 'Eu, ' + pessoa + ', declaro que recebi em ' + fmtD(data) + ' da Pronto Express Logística S.A. (TPC), gratuitamente, os EPIs abaixo' +
-      (motivo ? ' (motivo: ' + motivo.toLowerCase() + ')' : '') + ': ' + itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.desc + ' (CA ' + i.ca + ')'; }).join('; ') +
+      (motivo ? ' (motivo: ' + motivo.toLowerCase() + ')' : '') + ': ' + itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.desc + (i.ca ? ' (CA ' + i.ca + ')' : ''); }).join('; ') +
       '. Comprometo-me a usá-los apenas para a finalidade a que se destinam, responsabilizar-me por sua guarda e conservação, comunicar qualquer alteração que os torne impróprios ao uso e devolvê-los quando solicitado, conforme a NR-6.';
   }
   function textoTermo(pessoa, itens, data, prevista, frente) {
@@ -7630,7 +7636,52 @@
   }
   // as telas de operação se redesenham sozinhas: o ajuste visual vai junto de cada desenho
   const ajustarApos = (f, aj) => function () { const r = f.apply(this, arguments); try { aj.apply(this, arguments); } catch (e) { console.error(e); } return r; };
-  renderLancar = ajustarApos(renderLancar, (tela, alvo) => { const el = alvo || $('#aba-' + tela); if (el) estiloDocumento(el); });
+  renderLancar = ajustarApos(renderLancar, (tela, alvo) => { const el = alvo || $('#aba-' + tela); if (el) { estiloDocumento(el); if (tela === 'epi') epiEnxuta(el); } });
+  /** Entrega de EPI (S02/S03) enxuta: pessoa → material → motivo; data, responsável, centro de custo, justificativa e
+   *  observação ficam em "Mais dados". Só muda a ordem dos campos que o lançamento já montou (os ids são os mesmos). */
+  function epiEnxuta(el) {
+    const L = UI.lanc, pain = [...el.children].filter(x => x.classList.contains('painel'));
+    if (!['S02', 'S03'].includes(L.mov) || pain.length < 2 || !$('#lPessoa', el)) return;
+    el.classList.add('epi-enxuta');
+    const campo = id => { const x = $('#' + id, el); return x && x.closest('.campo'); };
+    const resp = $('input[readonly]', pain[0]), extras = [campo('lData'), resp && resp.closest('.campo'), campo('lDest'), campo('lJust'), campo('lObs')].filter(Boolean);
+    const nota = el.querySelector(':scope > p.nota'), rod = el.querySelector(':scope > .rodape-form'), hItens = el.querySelector(':scope > .doc-tit-itens');
+    $('.doc-tit', pain[0]).textContent = 'Quem recebe';
+    if (hItens) hItens.textContent = 'Material';
+    // quem recebe: matrícula e função embaixo do nome; escolhida a pessoa, o cursor vai para o material
+    if (L.mov === 'S02') {
+      campo('lPessoa').insertAdjacentHTML('beforeend', '<span class="nota" id="epiPes"></span>');
+      const mostra = () => { const p = C.pessoas.find(x => x.nome === $('#lPessoa').value); $('#epiPes').textContent = p ? detPessoa(p) : 'Digite o nome ou a matrícula, ou leia o crachá'; };
+      mostra();
+      $('#lPessoa').addEventListener('change', () => { mostra(); if ($('#lPessoa').value && !$('#iMat').value) $('#iMat').focus(); });
+    }
+    // quantidade com − e +, começando em 1
+    const iq = $('#iQ', el), passo = d => { iq.value = Math.max(1, (num(iq.value) || (d > 0 ? 0 : 1)) + d); iq.dispatchEvent(new Event('input', { bubbles: true })); };
+    iq.insertAdjacentHTML('beforebegin', '<button class="btn q-passo" type="button" data-qp="-1" aria-label="Diminuir a quantidade">−</button>');
+    iq.insertAdjacentHTML('afterend', '<button class="btn q-passo" type="button" data-qp="1" aria-label="Aumentar a quantidade">+</button>');
+    iq.closest('.campo').classList.add('epi-q');
+    if ($('#iAdd', el)) $('#iAdd', el).textContent = 'Adicionar outro material';
+    $$('[data-qp]', el).forEach(b => b.onclick = () => passo(+b.dataset.qp));
+    $('#iMat', el).addEventListener('input', () => { if (matDoTexto($('#iMat').value) && !iq.value) { iq.value = 1; iq.dispatchEvent(new Event('input', { bubbles: true })); } });
+    // motivo em botões (o select continua lá, escondido, com o valor)
+    const cm = campo('lMotivo');
+    if (cm) {
+      const s = $('#lMotivo', el), pm = document.createElement('div');
+      pm.className = 'painel epi-motivo'; pm.innerHTML = '<h4 class="doc-tit">Motivo <span class="obr">*</span></h4><div class="op-botoes" role="group" aria-label="Motivo da entrega"></div>';
+      s.classList.add('oculto'); s.dataset.semBusca = '1'; pm.appendChild(s); cm.remove(); rod.before(pm);
+      const des = () => { $('.op-botoes', pm).innerHTML = MOTIVOS_EPI.map(x => '<button type="button" class="btn' + (s.value === x ? ' prim' : '') + '" aria-pressed="' + (s.value === x) + '" data-mt="' + esc(x) + '">' + esc(x) + '</button>').join(''); $$('[data-mt]', pm).forEach(b => b.onclick = () => { s.value = b.dataset.mt; des(); const f = $('[data-mt="' + b.dataset.mt + '"]', pm); if (f) f.focus({ preventScroll: true }); }); };
+      des();
+    }
+    // mais dados
+    const md = document.createElement('details'); md.className = 'painel mais-dados';
+    md.innerHTML = '<summary><span><b>Mais dados</b> <span id="epiMais"></span></span>' + svg('seta', 16) + '</summary><div class="form-grade"></div>';
+    extras.forEach(x => $('.form-grade', md).appendChild(x)); if (nota) md.appendChild(nota);
+    rod.before(md);
+    const resumo = () => { const d = $('#lData').value; $('#epiMais').textContent = '· ' + (!d ? 'sem data' : d === hojeStr() ? 'hoje' : '⚠ ' + fmtD(d)) + ' · ' + C.eu.nome + ($('#lJust').value.trim() || $('#lObs').value.trim() ? ' · com observação' : ''); };
+    md.addEventListener('input', resumo); resumo();
+    md.open = $('#lData').value !== hojeStr() || !!$('#lJust').value.trim() || !!$('#lObs').value.trim() || (!!$('#lDest') && !$('#lDest').value);
+    $('#lGravar').textContent = tarefasEpiLig() ? 'Enviar para separação' : assinaEpi() ? 'Assinar e entregar' : 'Entregar';
+  }
   renderRequisicao = ajustarApos(renderRequisicao, () => {
     const el = $('#aba-requisicao'); if (!exigeAprovacao()) return;
     const formP = [...el.children].find(x => x.classList.contains('painel') && /Nova solicitação/.test((x.querySelector('h3') || {}).textContent || ''));
@@ -7873,7 +7924,27 @@
   }
   document.addEventListener('click', e => { const p = $('#usPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.us-wrap')) p.classList.add('oculto'); });
   function renderAba(a) { if (!C) return; RENDER[a](); if (a === UI.aba) sincronizarNav(); }
-  function sincronizarNav() { history.replaceState(null, '', '#' + rotaAtual()); desenharMenu(); atualizarMigalhas(); }
+  // cada tela aberta vira um passo do histórico: o Voltar do navegador e do celular volta para a tela anterior
+  const NAV = { pronto: false, voltando: false };
+  function sincronizarNav() {
+    const h = '#' + rotaAtual();
+    if (NAV.pronto && !NAV.voltando && location.hash !== h) history.pushState(null, '', h); else history.replaceState(null, '', h);
+    NAV.pronto = true; desenharMenu(); atualizarMigalhas();
+  }
+  window.addEventListener('popstate', () => {
+    if (!C) return;
+    const rota = rotaAtual(), ficar = () => history.pushState(null, '', '#' + rota);
+    // o que está aberto por cima da tela fecha primeiro: câmera, foto, janela, menu e ficha
+    if (window.camFechar && window.camFechar()) { ficar(); return; }
+    if ($('#fotoZoom')) { ficar(); $('#fotoZoom').remove(); return; }
+    if ($('#modal').firstChild) { ficar(); if (!$('#modal [data-travado]')) fecharModal(); return; }
+    if ($('#menu').classList.contains('sobre')) { ficar(); fecharMenuSobre(); return; }
+    const v = $('#aba-' + UI.aba + ' [data-lf="voltar"]');
+    if (v && !/\/novo$/.test(rota)) { ficar(); v.click(); return; }
+    const alvo = decodeURIComponent(location.hash.slice(1)) || 'inicio';
+    NAV.voltando = true;
+    try { irRota(RENDER[alvo.split('/')[0]] ? alvo : 'inicio'); if (rotaAtual() === rota && alvo !== rota) sincronizarNav(); } finally { NAV.voltando = false; }
+  });
   function renderTudo() {
     $('#nomeOperacao').textContent = (TESTE || C.cfg['Ambiente'] === 'Testes' ? '[TESTE] ' : '') + (C.cfg['Nome da operação'] || 'Almoxarifado');
     const av = $('#avisoTeste');
