@@ -528,7 +528,7 @@ const CONFIG_PADRAO = [
   ['Requisição: outra pessoa pode retirar', 'Sim', 'Requisição para uma pessoa: Sim = outra pessoa pode retirar no lugar dela (o aceite fica no nome de quem retirou). Não = só a pessoa do pedido'],
   ['Requisição: limite de dias em prontos', 3, 'Material pronto e não retirado há mais dias que isto aparece no sino, para entregar ou cancelar'],
   ['Requisição: depois da falta', 'Nova requisição', 'Nova requisição = o que faltou vira outra requisição, que espera o saldo. Encerrar = o atendimento encerra e fica só o registro da falta'],
-  ['Requisição: divergência pede inventário', 'Sim', 'Quem separa não achou o material: Sim = abre sozinho a contagem daquele material naquele endereço. Não = fica só o registro, e a contagem se pede em Requisição → Faltas'],
+  ['Requisição: divergência pede inventário', 'Sim', 'Quem separa não achou o material: Sim = pede a contagem daquele material naquele endereço; quem abre é o inventariante, em WMS → Inventário. Não = fica só o registro'],
   ['Requisição: posição em prontos', 'Não', 'Sim = ao deixar pronta, informa a posição onde o material ficou. Não = aparece só Pronta, com o nome de quem vai retirar'],
   ['Requisição: posições de prontos', 'P-01, P-02, P-03, P-04', 'Posições onde fica o material separado, à espera da retirada (separadas por vírgula)'],
   ['Prazo padrão de empréstimo (dias)', 1, 'Prazo sugerido para devolver a ferramenta (o almoxarife pode mudar no empréstimo)'],
@@ -1256,9 +1256,9 @@ function doPost(e) {
   try { lock.waitLock(20000); } catch (err) { return json_({ ok: false, erro: 'Planilha ocupada. Tente de novo em alguns segundos.' }); }
   try {
     const r = acao.fn(dados, eu, req.token);
-    // divergência apontada vira contagem; o saldo que ficou livre atende o que falta nas requisições, na ordem da fila
+    // situação das divergências; o saldo que ficou livre atende o que falta nas requisições, na ordem da fila
     if (r && r.ok && PEND_ACOES.indexOf(req.acao) >= 0) {
-      try { const nI = sincFaltas_(eu); if (nI.length) r.contagens = nI; } catch (errF) { console.error('Faltas: ' + errF); }
+      try { sincFaltas_(); } catch (errF) { console.error('Faltas: ' + errF); }
       try { const nP = reservarPendencias_(eu); if (nP.length) r.pendencias = nP; } catch (errP) { console.error('Reserva das pendências: ' + errP); }
     }
     if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'confirmarTarefas', 'atenderRequisicao', 'entregarRequisicao', 'cancelarSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
@@ -2194,7 +2194,7 @@ function solicitacao_(numero) {
 
 /**
  * dados: { pessoa | frente, destino, prazo: 'aaaa-mm-ddThh:mm', prioridade, motivoUrgencia, observacao, itens: [{ codigo, quantidade }] }
- * Com as tarefas ligadas: é para uma pessoa OU para uma frente, tem prazo e prioridade, e o que não tem saldo fica registrado como falta.
+ * Com as tarefas ligadas: é para uma pessoa OU para uma frente, tem prioridade (prazo só no urgente; sem prazo, vale a ordem de chegada), e o que não tem saldo fica registrado como falta.
  */
 function solicitar_(d, eu) {
   const cfg = config_(), aprov = sim_(cfg['Requisição exige aprovação']), tar = tarefasReqLig_(cfg);
@@ -2208,7 +2208,7 @@ function solicitar_(d, eu) {
     if (!d.pessoa && !frente) erro_('Informe para quem é: uma pessoa ou uma frente.');
     if (d.pessoa) d.pessoa = pessoaAtiva_(d.pessoa)['Nome'];
   } else if (!d.pessoa) erro_('Informe quem vai retirar o material.');
-  const prazo = tar ? prazoReq_(d.prazo) : '', urgente = tar && String(d.prioridade || '') === 'Urgente', motUrg = String(d.motivoUrgencia || '').trim().slice(0, 300);
+  const urgente = tar && String(d.prioridade || '') === 'Urgente', prazo = tar && (urgente || d.prazo) ? prazoReq_(d.prazo) : '', motUrg = String(d.motivoUrgencia || '').trim().slice(0, 300);
   if (urgente && !motUrg) erro_('Urgente exige o motivo.');
   if (!String(d.destino || '').trim()) erro_('Informe o centro de custo.');
   const ccSol = resolverCC_(d.destino, ler_(ABA.CC));
@@ -2707,39 +2707,36 @@ function linhasFaltas_() {
   });
 }
 /**
- * Acompanha as divergências: abre a contagem (inventário por item, só do material naquele endereço) quando não há tarefa aberta ali,
- * encerra quando o inventário conclui e volta para "Sem contagem" quando ele é cancelado. Devolve os inventários abertos agora.
+ * Acompanha as divergências. "Aguardando contagem" é a demanda que aparece em WMS → Inventário: quem abre é o inventariante (tratarFalta, acao 'abrir').
+ * Inventário aberto que cobre o material no endereço (por qualquer caminho) = Em contagem; concluído = Encerrada; cancelado = volta a aguardar.
  */
-function sincFaltas_(eu) {
-  const L = linhasFaltas_().filter(function (f) { return FALTA_RETIDA.indexOf(f['Situação']) >= 0; }), novos = [];
-  if (!L.length) return novos;
+function sincFaltas_() {
+  const L = linhasFaltas_().filter(function (f) { return FALTA_RETIDA.indexOf(f['Situação']) >= 0; });
+  if (!L.length) return;
   const st = {}; ler_(ABA.INV).forEach(function (i) { st[i['ID']] = i['Status']; });
+  const mats = mapaMateriais_(), abertos = invAbertos_();
   L.forEach(function (f) {
-    if (f['Situação'] !== 'Em contagem') return;
-    const s = st[f['Inventário']];
-    if (s === 'Concluído') f.gravar({ 'Situação': 'Encerrada', 'Encerrada em': new Date(), 'Encerrada por': 'Inventário ' + f['Inventário'] });
-    else if (INV_ABERTO.indexOf(s) < 0) f.gravar({ 'Situação': 'Sem contagem', 'Inventário': '' });
-  });
-  const mats = mapaMateriais_();
-  L.forEach(function (f) {
-    if (f['Situação'] !== 'Aguardando contagem' && f['Situação'] !== 'Sem contagem') return;
-    const cod = f['Código'], loc = String(f['Local']).trim().toUpperCase();
-    let id = bloqueioInv_(invAbertos_(), cod, (mats[cod] || {})['Família'], loc, null);
-    if (!id && f['Situação'] === 'Aguardando contagem') {
-      if (tarefasAbertas_().some(function (t) { return t['Código'] === cod && String(t['Local'] || '').trim().toUpperCase() === loc; })) return; // outra requisição ainda vai separar ali
-      try { id = abrirInventario_({ data: fmtData_(new Date()), tipo: 'Item', locais: [loc], materiais: [cod], observacao: 'Falta ' + f['Nº'] + ' na requisição ' + f['Requisição'] }, eu).id; novos.push(id); }
-      catch (e) { console.error('Contagem da falta ' + f['Nº'] + ': ' + e); }
+    if (f['Situação'] === 'Em contagem') {
+      const s = st[f['Inventário']];
+      if (s === 'Concluído') { f.gravar({ 'Situação': 'Encerrada', 'Encerrada em': new Date(), 'Encerrada por': 'Inventário ' + f['Inventário'] }); return; }
+      if (INV_ABERTO.indexOf(s) >= 0) return;
+      f.gravar({ 'Situação': 'Aguardando contagem', 'Inventário': '' });
     }
+    const id = bloqueioInv_(abertos, f['Código'], (mats[f['Código']] || {})['Família'], String(f['Local']).trim().toUpperCase(), null);
     if (id) f.gravar({ 'Situação': 'Em contagem', 'Inventário': id });
   });
-  return novos;
 }
-/** dados: { numero, acao: 'contar' | 'liberar', motivo } — pede a contagem da divergência ou libera o material sem contar */
+/** dados: { numero, acao: 'contar' | 'abrir' | 'liberar', motivo } — pede a contagem, abre o inventário rotativo dela (só aquele material naquele endereço) ou libera sem contar */
 function tratarFalta_(d, eu) {
   const f = linhasFaltas_().filter(function (x) { return String(x['Nº']).toUpperCase() === String(d.numero || '').trim().toUpperCase(); })[0];
   if (!f) erro_('Falta não encontrada: ' + d.numero);
   if (['Aguardando contagem', 'Sem contagem'].indexOf(f['Situação']) < 0) erro_('A falta ' + f['Nº'] + ' está ' + String(f['Situação']).toLowerCase() + '.');
   if (d.acao === 'contar') { f.gravar({ 'Situação': 'Aguardando contagem' }); return { ok: true }; }
+  if (d.acao === 'abrir') {
+    const id = abrirInventario_({ data: fmtData_(new Date()), tipo: 'Rotativo', locais: [f['Local']], materiais: [f['Código']], observacao: 'Falta ' + f['Nº'] + ' na requisição ' + f['Requisição'] }, eu).id;
+    f.gravar({ 'Situação': 'Em contagem', 'Inventário': id });
+    return { ok: true, id: id };
+  }
   if (eu.permissoes.indexOf('ajuste') < 0) erro_('Só quem ajusta o inventário libera o material sem contar.');
   if (!String(d.motivo || '').trim()) erro_('Informe o motivo.');
   f.gravar({ 'Situação': 'Encerrada', 'Encerrada em': new Date(), 'Encerrada por': eu.nome, 'Motivo': String(d.motivo).trim().slice(0, 300) });
@@ -4569,8 +4566,8 @@ function abrirInventario_(d, eu) {
     };
     // só os locais com saldo
     const comSaldo = Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; });
-    if (tipo === 'Item') {
-      // por item: os endereços escolhidos (com ou sem saldo); nenhum = contagem zerada sem endereço
+    if (tipo === 'Item' || locSel.length && tipo === 'Rotativo') {
+      // por item (ou contagem pedida por falta): os endereços escolhidos (com ou sem saldo); nenhum = contagem zerada sem endereço
       if (locSel.length) locSel.forEach(function (l) { vistos[cod + '|' + l] = false; add(l); });
       else { const bl = bloqueioInv_(abertos, cod, m['Família'], SEM_LOCAL, null); if (bl) erro_(cod + ' já está no inventário ' + bl + '.');
         vistos[cod + '|' + SEM_LOCAL] = true; itens.push({ cod: cod, desc: m['Descrição'], loc: SEM_LOCAL, sis: arred_(e.locais[SEM_LOCAL] || 0), custo: custoUnit_(m, e, cas) }); }

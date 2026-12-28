@@ -162,8 +162,9 @@ Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada,
 - **`entregarRequisicao`**: S01 saindo de PRONTOS; retirou menos, o resto volta ao endereço (T01) e a requisição conclui. **Cancelar** a que está pronta guarda no mesmo passo. **Estorno** da entrega volta ao endereço de origem (`prepararEstornoReq_`/`desfazerEntrega_`) e a requisição fica Estornada.
 - **PRONTOS** (local de sistema): só estas ações mexem ali (`_prontos`; a API apaga esse campo); fora do inventário. `prontoDe_(tarefa)` = confirmada − entregue − devolvida (igual a `t.pronto` no app.js).
 - **Faltas** (tabela `Faltas`): "Sem saldo" (registrada quando entra na fila, `entrarNaFila_`) e "Divergência" (sistema x físico). `fecharFalta_`: conforme `Requisição: depois da falta`, o que faltou vira outra requisição (`Origem`) ou fica só no registro; se nada foi separado, a própria requisição fica Em falta.
-- Divergência retém o material **só naquele endereço** (`faltasRetidas_` → `ctx.retidas`; `C.retidas` no app.js) até contar ou liberar. `sincFaltas_` abre o inventário por item quando não há tarefa aberta ali, e encerra a falta quando ele conclui. `tratarFalta`: pedir contagem / liberar.
-- `sincFaltas_` e `reservarPendencias_` rodam no fim das ações de `PEND_ACOES`, na ordem de `ordemFila_` (urgente, prazo, criação; a mesma no app.js).
+- Divergência retém o material **só naquele endereço** (`faltasRetidas_` → `ctx.retidas`; `C.retidas` no app.js) até contar ou liberar. A falta fica "Aguardando contagem" (demanda, no topo de WMS → Inventário) e **quem abre é o inventariante** (`tratarFalta`, acao `abrir` = Rotativo de um material em um endereço). `sincFaltas_` só acompanha: Em contagem → Encerrada. Liberar sem contar também é `tratarFalta`.
+- `sincFaltas_` e `reservarPendencias_` rodam no fim das ações de `PEND_ACOES`, na ordem de `ordemFila_` (urgente, prazo, criação; a mesma no app.js). Prazo só é pedido no urgente.
+- Saldo em RECEBIMENTO não é reservado: `it.receb` no app.js; `it.disp` = saldo − reservado − em recebimento.
 - Configurações `Requisição: …`, lidas por `cfgReq_` / `cfgReq`.
 - **Erro depois de gravar não desfaz**: o Worker grava a planilha em memória mesmo quando a ação termina em erro. Validar tudo antes da primeira gravação.
 

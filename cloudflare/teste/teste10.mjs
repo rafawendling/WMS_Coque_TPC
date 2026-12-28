@@ -51,10 +51,10 @@ ok('frente não cadastrada', await req({ [FITA]: 1 }, { pessoa: '', frente: 'FRE
 await p('salvarFrente', { frente: 'FRENTE 2', descricao: '', ativo: true, novo: true });
 ok('pessoa e frente juntas', await req({ [FITA]: 1 }, { frente: 'FRENTE 2' }), false, 'só uma');
 ok('pessoa não cadastrada', await req({ [FITA]: 1 }, { pessoa: 'ZE' }), false, 'não cadastrada');
-ok('sem prazo', await req({ [FITA]: 1 }, { prazo: '' }), false, 'até quando');
 ok('prazo antes de hoje', await req({ [FITA]: 1 }, { prazo: dia(-1) }), false, 'antes de hoje');
 ok('urgente sem motivo', await req({ [FITA]: 1 }, { prioridade: 'Urgente' }), false, 'motivo');
 const at = async (rq, muda, extra) => p('atenderRequisicao', Object.assign({ numero: rq, pessoa: 'ANA', assinatura: ASS, itens: (await tar(rq, 'Aberta')).map(t => Object.assign({ numero: t['Nº'] }, (muda || {})[t['Código']])) }, extra || {}));
+const abre = async rq => p('tratarFalta', { numero: (await dados()).faltas.filter(f => f['Requisição'] === rq && ['Aguardando contagem', 'Sem contagem'].includes(f['Situação']))[0]['Nº'], acao: 'abrir' });
 const pronta = { modo: 'pronta' }, FALTA = 'Não achei no endereço', MENOS = 'Não precisa de tudo';
 const faltas = async rq => (await dados()).faltas.filter(f => !rq || f['Requisição'] === rq);
 const movs = async doc => (await dados()).movimentacoes.filter(m => m['Documento'] === doc);
@@ -112,11 +112,12 @@ ok('estornada não se atende', await p('atenderRequisicao', { numero: RQ }), fal
 await p('cancelarSolicitacao', { numero: N1 }); await ent(GRAXA, 4, A); // A tem FITA e GRAXA
 r = await req({ [FITA]: 5 }, { pessoa: 'JOAO' }); const R4 = r.numero, outra = (await req({ [FITA]: 1 })).numero;
 ok('a menos sem motivo', await at(R4, { [FITA]: { quantidade: 3 } }), false, 'por que separou');
-r = await at(R4, { [FITA]: { quantidade: 3, motivo: FALTA } }); ok('entrega 3, faltam 2', v(r.ok && r.etapa === 'Entregue' && r.nova && r.faltas.length === 1 && !r.contagens, r)); const N4 = r.nova;
-let f = (await faltas(R4))[0]; ok('registro da divergência; espera a outra separação', v(f['Tipo'] === 'Divergência' && f['Local'] === A && +f['Quantidade'] === 2 && f['Situação'] === 'Aguardando contagem' && +f['Saldo no sistema'] === 15, f));
+r = await at(R4, { [FITA]: { quantidade: 3, motivo: FALTA } }); ok('entrega 3, faltam 2', v(r.ok && r.etapa === 'Entregue' && r.nova && r.faltas.length === 1, r)); const N4 = r.nova;
+let f = (await faltas(R4))[0]; ok('registro da divergência; contagem só pedida', v(f['Tipo'] === 'Divergência' && f['Local'] === A && +f['Quantidade'] === 2 && f['Situação'] === 'Aguardando contagem' && +f['Saldo no sistema'] === 15, f));
 s = await sol(N4); ok('a nova não reserva o saldo em dúvida', v(s['Etapa'] === 'Em falta' && n(s, FITA) === '0/0/0/0/0/2', s));
-r = await at(outra); ok('a outra ainda é atendida e a contagem abre', v(r.ok && r.etapa === 'Entregue' && (r.contagens || []).length === 1, r));
-const INV = r.contagens[0]; let d = await dados(); const it = d.inventarioItens.filter(i => i['Inventário'] === INV);
+ok('não abre com outra separando ali', await abre(R4), false, 'tarefas de estoque abertas');
+r = await at(outra); ok('a outra ainda é atendida; nenhum inventário aberto sozinho', v(r.ok && r.etapa === 'Entregue' && !(await dados()).inventarios.length, r));
+r = await abre(R4); ok('o inventariante abre', r); const INV = r.id; let d = await dados(); const it = d.inventarioItens.filter(i => i['Inventário'] === INV);
 ok('inventário só da FITA em A', v(it.length === 1 && it[0]['Código'] === FITA && it[0]['Local'] === A && (await faltas(R4))[0]['Situação'] === 'Em contagem', it));
 r = await req({ [GRAXA]: 9 }); ok('outro material do mesmo endereço segue livre', v((await tar(r.numero)).some(t => t['Local'] === A), r)); await p('cancelarSolicitacao', { numero: r.numero });
 // conta 10 (o sistema tem 14)
@@ -131,8 +132,8 @@ await ent(FITA, 4, D);
 r = await at(N4, { [FITA]: { quantidade: 0, motivo: FALTA } }, { extras: [{ codigo: FITA, local: D, quantidade: 3 }] }); ok('extra além da falta', r, false, 'só até o que faltou');
 ok('extra no próprio endereço', await at(N4, { [FITA]: { quantidade: 0, motivo: FALTA } }, { extras: [{ codigo: FITA, local: A, quantidade: 1 }] }), false, 'não pode ser usado');
 r = await at(N4, { [FITA]: { quantidade: 1, motivo: FALTA } }, { extras: [{ codigo: FITA, local: D, quantidade: 1 }] });
-m = await movs(N4); ok('completou com o outro endereço: sem requisição nova', v(r.ok && r.etapa === 'Entregue' && !r.nova && m.length === 2 && m[1]['Local'] === D && r.contagens.length === 1, [r, m]));
-ok('cancela a contagem: segue retido', v((await p('cancelarInventario', { id: r.contagens[0], motivo: 'x' })).ok && (f = (await faltas(N4))[0])['Situação'] === 'Sem contagem', f));
+m = await movs(N4); ok('completou com o outro endereço: sem requisição nova', v(r.ok && r.etapa === 'Entregue' && !r.nova && m.length === 2 && m[1]['Local'] === D, [r, m]));
+r = await abre(N4); ok('cancela a contagem: volta a ficar pedida', v((await p('cancelarInventario', { id: r.id, motivo: 'x' })).ok && (f = (await faltas(N4))[0])['Situação'] === 'Aguardando contagem', f));
 r = await req({ [FITA]: 5 }); const R5 = r.numero; ok('não reserva do endereço em dúvida', v((await tar(R5)).every(t => t['Local'] === D) && r.pendentes === 1, r));
 ok('liberar sem motivo', await p('tratarFalta', { numero: f['Nº'], acao: 'liberar' }), false, 'motivo');
 r = await p('tratarFalta', { numero: f['Nº'], acao: 'liberar', motivo: 'conferido' }); ok('liberou: reserva o resto', v(r.ok && r.pendencias.join() === R5 && n(await sol(R5), FITA) === '5/0/0/0/0/0', r));
@@ -141,16 +142,19 @@ r = await p('tratarFalta', { numero: f['Nº'], acao: 'liberar', motivo: 'conferi
 await conf('divergência pede inventário', 'Não');
 ok('opção inválida', await conf('depois da falta', 'xx'), false, 'Nova requisição');
 const nada = async rq => Object.fromEntries((await tar(rq, 'Aberta')).map(t => [t['Código'], { quantidade: 0, motivo: FALTA }]));
-r = await at(R5, await nada(R5), { pessoa: '', assinatura: '' }); ok('não achou nada: Em falta, sem outra requisição e sem assinatura', v(r.ok && r.etapa === 'Em falta' && !r.nova && !r.documento && !r.contagens, r));
-f = (await faltas(R5)).find(x => x['Situação'] === 'Sem contagem'); r = await p('tratarFalta', { numero: f['Nº'], acao: 'contar' }); ok('pede a contagem depois', v(r.ok && r.contagens.length === 1, r));
-for (const i of (await dados()).inventarios.filter(x => x['Status'] === 'Em contagem')) await p('cancelarInventario', { id: i['ID'], motivo: 'x' });
-for (const x of (await faltas()).filter(x => x['Situação'] === 'Sem contagem')) await p('tratarFalta', { numero: x['Nº'], acao: 'liberar', motivo: 'ok' });
+r = await at(R5, await nada(R5), { pessoa: '', assinatura: '' }); ok('não achou nada: Em falta, sem outra requisição e sem assinatura', v(r.ok && r.etapa === 'Em falta' && !r.nova && !r.documento, r));
+f = (await faltas(R5)).find(x => x['Situação'] === 'Sem contagem'); r = await p('tratarFalta', { numero: f['Nº'], acao: 'contar' }); ok('pede a contagem depois', v(r.ok && (await faltas(R5)).some(x => x['Situação'] === 'Aguardando contagem'), r));
+for (const x of (await faltas()).filter(x => ['Sem contagem', 'Aguardando contagem'].includes(x['Situação']))) await p('tratarFalta', { numero: x['Nº'], acao: 'liberar', motivo: 'ok' });
 ok('liberado: volta para Atender', v((await sol(R5))['Etapa'] === 'Pedida'));
 await p('cancelarSolicitacao', { numero: R5 });
 await conf('depois da falta', 'Encerrar');
 r = await req({ [ESTOPA]: 2 }); ok('sem saldo: encerra com o registro', v(r.ok && r.etapa === 'Cancelada' && (await faltas(r.numero)).length === 1 && /registro de falta/.test((await sol(r.numero))['Motivo da decisão']), r));
 r = await req({ [FITA]: 2, [ESTOPA]: 1 }); const R6 = r.numero; r = await at(R6); ok('entrega o que há e encerra', v(r.etapa === 'Entregue' && !r.nova && n(await sol(R6), ESTOPA) === '0/0/0/0/1/0', r));
 await conf('depois da falta', 'Nova requisição');
+
+// ===== prazo só no urgente
+const R0 = await p('solicitar', { pessoa: 'JOAO', destino: 'MANUTENÇÃO', itens: itens({ [FITA]: 1 }) }); ok('normal sem prazo', v(R0.ok && !(await sol(R0.numero))['Prazo'], R0)); await p('cancelarSolicitacao', { numero: R0.numero });
+ok('urgente sem prazo', await p('solicitar', { pessoa: 'JOAO', destino: 'MANUTENÇÃO', prioridade: 'Urgente', motivoUrgencia: 'x', itens: itens({ [FITA]: 1 }) }), false, 'até quando');
 
 // ===== não precisa de tudo; só a pessoa do pedido; sem assinatura
 await conf('outra pessoa pode retirar', 'Não'); await conf('assinatura na retirada', 'Não');
