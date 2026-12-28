@@ -733,12 +733,12 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-ficha [data-lf="voltar"] { display: none; }
 .req-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .req-topo input { flex: 1 1 200px; min-width: 0; }
-.req-etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 12px 0; }
+.req-etapas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
 .req-etapas button { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid #b9c6da; background: var(--white); color: var(--ink-900); text-align: left; cursor: pointer; font-family: inherit; }
 .req-etapas button.ativo { border-color: var(--blue-2728); box-shadow: inset 0 0 0 1px var(--blue-2728); }
 .req-etapas b { font-size: 12.5px; } .req-etapas strong { font-size: 22px; line-height: 1.1; } .req-etapas span { font-size: 12px; color: var(--ink-700); }
 .req-selos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
-.req-passos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.req-passos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
 .req-passos div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
 .req-passos i { height: 7px; background: #c6d3e6; } .req-passos .feito i { background: var(--green-ink); }
 .req-passos span { color: var(--ink-700); }
@@ -757,13 +757,27 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-pos small { font-size: 10.5px; font-weight: 500; }
 .req-entrega { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; }
 .req-posicao { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .req-posicao > b { font-size: 26px; color: var(--blue-2728); }
-.req-op { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #b9c6da; padding: 10px 12px; margin-top: 8px; }
+.req-tit { margin: 14px 0 6px; }
+.req-cards { display: grid; gap: 8px; }
+.req-card { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.2fr) minmax(0, 1.6fr) 120px; gap: 6px 14px; align-items: center; background: var(--white); border: 1px solid #b9c6da; padding: 10px 12px; cursor: pointer; font-size: 14px; }
+.req-card:hover { border-color: var(--blue-2728); } .req-card.ativa { border-color: var(--blue-2728); box-shadow: inset 4px 0 0 var(--blue-2728); }
+.com-ficha .req-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.req-c1 { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; } .req-c2 { display: flex; flex-direction: column; min-width: 0; } .req-c3 { min-width: 0; font-size: 13px; }
+.req-num { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--blue-2728); cursor: pointer; text-align: left; }
+.req-card > .btn { min-height: 42px; grid-column: -2 / -1; }
+.req-para { margin: 0 0 6px; } .req-end { color: var(--blue-2728); font-size: 18px; }
+.req-item .req-qtd { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 4px; } .req-qtd .btn { width: 46px; min-height: 44px; padding: 0; font-size: 20px; }
+.req-qtd input { width: 92px; height: 44px; text-align: center; font: inherit; font-size: 17px; font-weight: 700; border: 1px solid #b9c6da; border-radius: 0; box-sizing: border-box; }
+.req-porque { border-left: 4px solid #c98a00; padding: 6px 0 2px 10px; margin-top: 6px; display: flex; flex-direction: column; gap: 8px; } .req-porque.oculto { display: none; }
+.req-outro { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .req-outro input { width: 92px; height: 40px; text-align: center; font: inherit; border: 1px solid #b9c6da; border-radius: 0; box-sizing: border-box; }
+.req-linha { display: flex; justify-content: space-between; gap: 10px; }
 @media (max-width: 900px) {
   .req-tela { display: block; } .req-tela.com-ficha .req-lista { display: none; }
   .req-ficha [data-lf="voltar"] { display: inline-flex; }
-  .req-etapas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .req-entrega { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .op-botoes.req-2 { max-width: none; }
+  .req-card, .com-ficha .req-card { grid-template-columns: minmax(0, 1fr); gap: 6px; } .req-card > .btn { grid-column: auto; width: 100%; min-height: 48px; }
+  #atBot { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; } #atBot .btn { width: 100%; min-height: 48px; }
   .req-ficha .req-acoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .req-ficha .req-acoes .btn { width: 100%; min-height: 48px; white-space: normal; padding: 6px 8px; }
 }

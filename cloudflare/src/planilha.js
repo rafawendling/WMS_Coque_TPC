@@ -16,6 +16,9 @@ const NOVAS_TABELAS = {
   Tarefas: ['Nº', 'Criada em', 'Criada por', 'Requisição', 'Movimento', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Validade', 'Entrada do lote',
     'Quantidade', 'Retirar por', 'Destino', 'Status', 'Responsável', 'Pegou em', 'Confirmada em', 'Confirmada por', 'Qtd confirmada',
     'Motivo da diferença', 'Documento', 'Observação', 'Cancelada em', 'Cancelada por', 'Motivo do cancelamento', 'CA', 'Local destino', 'Dados', 'Qtd entregue', 'Qtd devolvida'],
+  // faltas na requisição (sem saldo ou divergência sistema x físico)
+  Faltas: ['Nº', 'Registrada em', 'Registrada por', 'Requisição', 'Tipo', 'Código', 'Material', 'Unidade', 'Local', 'Lote', 'Quantidade', 'Saldo no sistema',
+    'Nova requisição', 'Inventário', 'Situação', 'Encerrada em', 'Encerrada por', 'Motivo'],
   Inspecoes: ['ID', 'Registrado em', 'Patrimônio', 'Código', 'Tipo', 'Data', 'Resultado', 'Certificado', 'Executante', 'Próxima', 'Observação', 'Registrado por'],
   Frentes: ['Frente', 'Descrição', 'Ativo', 'Cadastrado em', 'Cadastrado por'],
   // FDS dos produtos químicos (o arquivo fica em FdsPartes, fora da "planilha") e o código do link público de cada material

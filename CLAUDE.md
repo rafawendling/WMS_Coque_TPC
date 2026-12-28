@@ -20,7 +20,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   MOVIMENTAÇÕES, LANÇAR, REQUISIÇÃO, CONJUNTOS, FERRAMENTAS, CHECKLIST, QUÍMICOS E FDS, ETIQUETAS, GERADOR ÚNICO DE
   ETIQUETAS, ASSINATURA, IMPORTAÇÃO, INVENTÁRIO, FECHAMENTO, CADASTROS, ADMINISTRAÇÃO, PERFIS DE ACESSO).
 - Tarefas de estoque (WMS → Tarefas): Code.gs seção "Tarefas de estoque" (aba `Tarefas`; a reserva entra em `contexto_` por `reservarTarefas_`); app.js seção TAREFAS DE ESTOQUE.
-- Requisição por etapas: Code.gs seção "Saída por etapas"; app.js seção REQUISIÇÃO POR ETAPAS (ver abaixo).
+- Requisição: Code.gs seção "Atendimento da requisição"; app.js seção ATENDIMENTO DA REQUISIÇÃO (ver abaixo).
 - Seções do Code.gs: `grep -n "^// [A-ZÁ-Ú]" apps-script/Code.gs`. Ações da API: objeto `ACOES` (cada ação tem `perm` e `fn`).
 
 ## Mapa dos arquivos
@@ -40,7 +40,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (saída por etapas), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (atendimento da requisição e faltas), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -154,16 +154,17 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - A01/A02 só pelo inventário: `validarGrupos_` recusa sem `g.inventario`, e `movimentar_` (não interno) e a importação apagam esse campo do pedido.
 - Estorno recusa tirar saldo ou lote reservado em tarefa aberta. Cadastro de patrimônio com entrada lança direto no endereço (`opc.direto`, sem RECEBIMENTO) e só cria as unidades se a entrada for gravada.
 
-## Saída de material por etapas (só em testes, ramo `interface`)
-Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada, a S01 direta continua como antes.
-- **Etapas** (`Solicitacoes.Etapa`): Pedida → Em separação → Separada → Pronta → Entregue; também Espera material, Devolução, Aguardando aprovação e Cancelada.
-  `recalcularReq_` refaz tudo a partir das tarefas e grava por item, no JSON de `Itens`: `res, pronto, dev, ent, canc, pend`. O site só lê. `Status` continua Pendente/Aprovada/Rejeitada/Atendida/Cancelada.
-- **PRONTOS** (local de sistema): a confirmação da separação grava T01 endereço → PRONTOS (`_prontos` libera; a API apaga esse campo). Ninguém mais movimenta PRONTOS, que também fica fora do inventário.
-  O que está lá é da requisição: `prontoDe_(tarefa)` = confirmada − entregue − devolvida (igual a `t.pronto` no app.js) e conta como reservado.
-- **Entrega** (`entregarRequisicao`, permissão `saida`): S01 saindo de PRONTOS, documento RQ-n e depois RQ-n-2, RQ-n-3…; `Entregas` guarda cada retirada. Estornar a entrega devolve a PRONTOS (`desfazerEntrega_`); a separação não se estorna.
-- **Pendência**: item sem saldo entra com `pend`. `reservarPendencias_` roda no fim das ações de `PEND_ACOES`, na ordem de `ordemFila_` (urgente, prazo, criação; a mesma no app.js).
-- **Devolução**: `devolverProntos` (volta para a fila ou sai do pedido); cancelar requisição já separada cria tarefa T01 com `Dados.devolve`.
-- Configurações `Requisição: …` (assinatura, outra pessoa pode retirar, dias em prontos, posições), lidas por `cfgReq_` / `cfgReq`.
+## Atendimento da requisição S01 (só em testes, ramo `interface`)
+Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada, a S01 direta continua como antes. Cada requisição está em **uma fila só** e tem um próximo passo.
+- **Filas** (Lançar → Requisição): Atender (`Etapa` Pedida ou Aguardando aprovação), Entregar (Pronta), Em falta. Encerradas: Entregue, Cancelada, Estornada, Rejeitada; não reabrem. WMS → Tarefas só tem EPI e armazenagem.
+- `recalcularReq_` refaz tudo a partir das tarefas e grava por item, no JSON de `Itens`: `res, pronto, ent, canc, falta, pend` (e `est`). O site só lê. `Status` continua Pendente/Aprovada/Rejeitada/Atendida/Cancelada.
+- **`atenderRequisicao`** resolve a requisição inteira de uma vez: `entregar` = S01 direto do endereço, com aceite; `pronta` = T01 para PRONTOS. Separou menos: "Não achei no endereço" (falta) ou "Não precisa de tudo" (cancela); `extras` = parte achada em outro endereço.
+- **`entregarRequisicao`**: S01 saindo de PRONTOS; retirou menos, o resto volta ao endereço (T01) e a requisição conclui. **Cancelar** a que está pronta guarda no mesmo passo. **Estorno** da entrega volta ao endereço de origem (`prepararEstornoReq_`/`desfazerEntrega_`) e a requisição fica Estornada.
+- **PRONTOS** (local de sistema): só estas ações mexem ali (`_prontos`; a API apaga esse campo); fora do inventário. `prontoDe_(tarefa)` = confirmada − entregue − devolvida (igual a `t.pronto` no app.js).
+- **Faltas** (tabela `Faltas`): "Sem saldo" (registrada quando entra na fila, `entrarNaFila_`) e "Divergência" (sistema x físico). `fecharFalta_`: conforme `Requisição: depois da falta`, o que faltou vira outra requisição (`Origem`) ou fica só no registro; se nada foi separado, a própria requisição fica Em falta.
+- Divergência retém o material **só naquele endereço** (`faltasRetidas_` → `ctx.retidas`; `C.retidas` no app.js) até contar ou liberar. `sincFaltas_` abre o inventário por item quando não há tarefa aberta ali, e encerra a falta quando ele conclui. `tratarFalta`: pedir contagem / liberar.
+- `sincFaltas_` e `reservarPendencias_` rodam no fim das ações de `PEND_ACOES`, na ordem de `ordemFila_` (urgente, prazo, criação; a mesma no app.js).
+- Configurações `Requisição: …`, lidas por `cfgReq_` / `cfgReq`.
 - **Erro depois de gravar não desfaz**: o Worker grava a planilha em memória mesmo quando a ação termina em erro. Validar tudo antes da primeira gravação.
 
 ## Convenções

@@ -598,7 +598,7 @@
       return { num: s['Nº'], criada: s['Criada em'], solicitante: s['Solicitante'], pessoa: s['Retirar por'], dest: (ccDe(s['Destino']) || { nome: s['Destino'] }).nome, destCod: s['Destino'], itens, obs: s['Observação'] || '',
         status: s['Status'], aprovador: s['Aprovador'] || '', decidida: s['Decidida em'] || '', motivo: s['Motivo da decisão'] || '', atendPor: s['Atendida por'] || '', atendEm: s['Atendida em'] || '', doc: s['Documento'] || '',
         frente: s['Frente'] || '', para: s['Frente'] || s['Retirar por'] || '', prazo: String(s['Prazo'] || ''), prioridade: s['Prioridade'] || '', motUrg: s['Motivo da urgência'] || '', etapa: s['Etapa'] || '', pos: s['Posição'] || '',
-        separadaEm: s['Separada em'] || '', prontaEm: s['Pronta em'] || '', completaEm: s['Completa em'] || '', entregas: (() => { try { return JSON.parse(s['Entregas'] || '[]') || []; } catch (e) { return []; } })() };
+        separadaEm: s['Separada em'] || '', prontaEm: s['Pronta em'] || '', origem: s['Origem'] || '', completaEm: s['Completa em'] || '', entregas: (() => { try { return JSON.parse(s['Entregas'] || '[]') || []; } catch (e) { return []; } })() };
     }).sort((a, b) => String(b.num).localeCompare(String(a.num)));
     const emAberto = {}; emprestimos.forEach(e => { if (e.q > 1e-9 && e.pat) emAberto[e.pat] = e; });
     const unidades = (DB.ferramentas || []).map(u => {
@@ -633,7 +633,11 @@
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
       return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
-    C = { tarefas, estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
+    // faltas na requisição; retidas = divergência ainda não contada (o material não sai daquele endereço)
+    const faltas = (DB.faltas || []).map(f => ({ num: f['Nº'], em: f['Registrada em'], por: f['Registrada por'], rq: f['Requisição'], tipo: f['Tipo'], cod: f['Código'], desc: f['Material'], un: f['Unidade'], loc: String(f['Local'] || '').trim().toUpperCase(),
+      q: num(f['Quantidade']), nova: f['Nova requisição'] || '', inv: f['Inventário'] || '', sit: f['Situação'] || '' })).sort((a, b) => String(b.num).localeCompare(String(a.num)));
+    const retidas = new Set(faltas.filter(f => ['Aguardando contagem', 'Sem contagem', 'Em contagem'].includes(f.sit)).map(f => f.cod + '|' + f.loc));
+    C = { faltas, retidas, tarefas, estrat, tiposPos, mapaTP, areasArm, mapaAA, tamEtq, fds, fdsLink, chkModelos, chkResp, unidades, mapaUn, frentes, inspecoes, alertaInsp, emprestimos, solicitacoes, cas, mapaCA, locais, mapaLoc, cfg, diasParado, janela, alertaVal, alertaCA, alertaTroca, prazoPad, hoje, familias, pessoas, destinos, mapaCC, ccDe, mats, mapa, movs, lotesAlerta, invs, invItens, invAbertos, abc, areas, fechamentos, fimFechado, ccHist, dataBase, eu: DB.eu, perfis: DB.perfis || [], catalogo: DB.catalogoPerfis || { modulos: [], especiais: [] }, usuarios, destinatarios };
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
@@ -1325,13 +1329,14 @@
     const rq = docs(X.iv), rqA = X.ant ? docs(X.ant) : null;
     const DR = { cc: { rot: 'Centro de custo', v: d => d.dest || '' }, pessoa: { rot: 'Pessoa', v: d => d.pessoa || '' }, comp: BI_DIM.comp, mes: BI_DIM.mes };
     const jan = biJanela(X.iv, (biEstado().grp.rSerie || 'comp') === 'comp'), rqS = docs(jan);
-    // saída por etapas: prazo (até tudo ficar pronto), entrega completa de uma vez, tempos e pendências
+    // atendimento: prazo (até ficar pronta ou ser entregue), entrega completa de uma vez, tempos e pendências
     const E = etp ? S.filter(s => s.etapa || s.entregas.length) : [], EA = etp && SA ? SA.filter(s => s.etapa || s.entregas.length) : null;
     const pct = (l, f) => l.length ? l.filter(f).length / l.length * 100 : null, pc = v => v == null ? '—' : qtd(Math.round(v)) + '%';
     const noPrazo = l => pct(l.filter(s => s.prazo && (s.completaEm || reqAtrasada(s))), s => s.completaEm && s.completaEm.slice(0, 16) <= s.prazo.slice(0, 16));
-    const deUma = l => pct(l.filter(s => s.status === 'Atendida'), s => s.entregas.filter(e => !e.est).length === 1 && !s.itens.some(i => i.canc > 0));
-    const tPronta = l => media(l.map(s => horas(s.criada, s.prontaEm)).filter(h => h != null && h >= 0)), tRet = l => media(l.map(s => { const e = s.entregas.find(x => !x.est); return e ? horas(s.prontaEm, e.em) : null; }).filter(h => h != null && h >= 0));
+    const deUma = l => pct(l.filter(s => s.status === 'Atendida'), s => s.entregas.filter(e => !e.est).length === 1 && !s.itens.some(i => i.canc > 0 || i.falta > 0));
+    const tPronta = l => media(l.map(s => horas(s.criada, s.prontaEm)).filter(h => h != null && h >= 0)), tRet = l => media(l.filter(s => s.entregas.some(e => e.pos || String(e.em).slice(0, 16) !== String(s.prontaEm).slice(0, 16))).map(s => { const e = s.entregas.find(x => !x.est); return e ? horas(s.prontaEm, e.em) : null; }).filter(h => h != null && h >= 0));
     const comPend = abertas.filter(s => nPend(s)), velha = comPend.map(s => dias(String(s.criada).slice(0, 10), hojeStr())).sort((a, b) => b - a)[0];
+    const fD = iv => C.faltas.filter(f => dentroIv(String(f.em).slice(0, 10), iv)), fP = fD(X.iv);
     const agora = hojeStr() + 'T' + new Date().toTimeString().slice(0, 8);
     const tAb = apr ? tabela('biReqAb', [
       { t: 'Nº', k: s => s.num, h: s => '<strong>' + esc(s.num) + '</strong>' }, { t: 'Criada em', k: s => s.criada, h: s => fmtD(String(s.criada).slice(0, 10)) + ' ' + String(s.criada).slice(11, 16) },
@@ -1340,9 +1345,9 @@
       { t: 'Esperando há', num: 1, k: s => horas(s.status === 'Pendente' ? s.criada : s.decidida, agora) || 0, h: s => dur(horas(s.status === 'Pendente' ? s.criada : s.decidida, agora)) }
     ], abertas, { clique: () => irPara('requisicao'), limite: 100 }) : null;
     const html = '<div class="kpis">' +
-      (etp ? kpiC('Prontas no prazo', pc(noPrazo(E)), 'tudo pronto até o prazo pedido', noPrazo(E) || 0, EA && noPrazo(EA), X) + kpiC('Completas de uma vez', pc(deUma(E)), 'entregues inteiras na 1ª entrega', deUma(E) || 0, EA && deUma(EA), X) +
-        kpiC('Do pedido até pronta', dur(tPronta(E)), 'média', tPronta(E) || 0, EA && tPronta(EA), X, { inverso: true }) + kpiC('De pronta até a retirada', dur(tRet(E)), 'média, na 1ª entrega', tRet(E) || 0, EA && tRet(EA), X, { inverso: true }) +
-        kpiC('Com pendência agora', qtd(comPend.length), comPend.length ? 'a mais antiga: ' + (velha ? velha + (velha > 1 ? ' dias' : ' dia') : 'de hoje') : 'nada em falta', 0, null, X, { cls: comPend.length ? 'atencao' : '' }) : '') +
+      (etp ? kpiC('Prontas no prazo', pc(noPrazo(E)), 'prontas ou entregues até o prazo', noPrazo(E) || 0, EA && noPrazo(EA), X) + kpiC('Completas de uma vez', pc(deUma(E)), 'entregues sem falta e sem corte', deUma(E) || 0, EA && deUma(EA), X) +
+        kpiC('Do pedido até pronta', dur(tPronta(E)), 'média', tPronta(E) || 0, EA && tPronta(EA), X, { inverso: true }) + kpiC('De pronta até a retirada', dur(tRet(E)), 'média das que esperaram retirada', tRet(E) || 0, EA && tRet(EA), X, { inverso: true }) +
+        kpiC('Em falta agora', qtd(comPend.length), comPend.length ? 'a mais antiga: ' + (velha ? velha + (velha > 1 ? ' dias' : ' dia') : 'de hoje') : 'nada em falta', 0, null, X, { cls: comPend.length ? 'atencao' : '' }) + kpiC('Faltas no período', qtd(fP.length), qtd(fP.filter(f => f.tipo === 'Divergência').length) + ' por divergência de estoque', fP.length, X.ant && fD(X.ant).length, X, { inverso: true }) : '') +
       (apr ? kpiC('Abertas agora', qtd(abertas.length), qtd(abertas.filter(s => s.status === 'Pendente').length) + ' para aprovar · ' + qtd(abertas.filter(s => s.status === 'Aprovada').length) + ' para atender', 0, null, X, { cls: abertas.length ? 'atencao' : '', ir: 'requisicao' }) +
         kpiC('Solicitações no período', qtd(S.length), qtd(S.filter(s => s.status === 'Atendida').length) + ' atendidas', S.length, SA && SA.length, X) +
         (!exigeAprovacao() ? '' : kpiC('Tempo até aprovar', dur(tAprov), 'média, da criação à decisão', tAprov || 0, SA && media(SA.filter(s => s.decidida && s.status !== 'Pendente').map(s => horas(s.criada, s.decidida)).filter(h => h != null && h >= 0)), X, { inverso: true })) +
@@ -1660,12 +1665,13 @@
     }
     if (tarefasLig()) {
       const lst = l => l.slice(0, 3).map(x => x.num + ' · ' + x.para + (x.pos ? ' · ' + x.pos : '')).join(' — ') + (l.length > 3 ? '…' : '');
-      const ab = C.solicitacoes.filter(x => x.status === 'Aprovada' && x.etapa), par = gravaMod('tarefas') ? ab.filter(reqParada) : [], minhas = ab.filter(x => x.etapa === 'Pronta' && x.solicitante === C.eu.nome), semPos = gravaMod('tarefas') ? ab.filter(x => x.etapa === 'Separada') : [];
+      const ab = C.solicitacoes.filter(x => x.status === 'Aprovada' && x.etapa), par = gravaMod('tarefas') ? ab.filter(reqParada) : [], minhas = ab.filter(x => x.etapa === 'Pronta' && x.solicitante === C.eu.nome), at = pode('saida') ? ab.filter(x => x.etapa === 'Pedida').sort(ordemFila) : [], sc = pode('inventario') ? C.faltas.filter(f => f.sit === 'Sem contagem') : [];
       if (par.length) L.push({ cls: 'vermelho', ic: 'pacote', tit: par.length + (par.length > 1 ? ' requisições prontas e não retiradas' : ' requisição pronta e não retirada') + ' há mais de ' + qtd(num(cfgReq('limite de dias em prontos'))) + ' dias', det: lst(par), ir: 'requisicao', acao: 'Ver' });
       if (minhas.length) L.push({ cls: 'azul', ic: 'pacote', tit: minhas.length > 1 ? minhas.length + ' requisições suas prontas para retirar' : 'Sua requisição está pronta para retirar', det: lst(minhas), ir: 'requisicao', acao: 'Ver' });
-      if (semPos.length) L.push({ cls: 'amarelo', ic: 'pacote', tit: semPos.length + (semPos.length > 1 ? ' requisições separadas sem posição' : ' requisição separada sem posição'), det: lst(semPos), ir: 'requisicao', acao: 'Informar' });
+      if (at.length) L.push({ cls: at.some(x => x.prioridade === 'Urgente' || reqAtrasada(x)) ? 'vermelho' : 'azul', ic: 'pacote', tit: at.length + (at.length > 1 ? ' requisições para atender' : ' requisição para atender'), det: lst(at), ir: 'requisicao', acao: 'Atender' });
+      if (sc.length) L.push({ cls: 'amarelo', ic: 'inv', tit: sc.length + (sc.length > 1 ? ' divergências sem contagem' : ' divergência sem contagem'), det: sc.slice(0, 2).map(f => f.desc + ' em ' + f.loc).join(' — ') + (sc.length > 2 ? '…' : ''), ir: 'requisicao', acao: 'Ver' });
     }
-    const tAb = pode('tarefas') ? C.tarefas.filter(t => t.status === 'Aberta' || (t.status === 'Em execução' && t.resp === C.eu.nome)) : [];
+    const tAb = pode('tarefas') ? C.tarefas.filter(t => tipoTar(t) !== 'sep' && (t.status === 'Aberta' || (t.status === 'Em execução' && t.resp === C.eu.nome))) : [];
     if (tAb.length) { const rqs = [...new Set(tAb.map(t => t.rq))];
       L.push({ cls: 'azul', ic: 'pacote', tit: tAb.length + (tAb.length > 1 ? ' tarefas de estoque para executar' : ' tarefa de estoque para executar'), det: rqs.slice(0, 3).join(' — ') + (rqs.length > 3 ? '…' : ''), ir: 'wmsTarefas', acao: 'Executar' }); }
     const inv = (st, ok) => ok ? C.invAbertos.filter(i => st.includes(i.status)) : [];
@@ -2338,7 +2344,7 @@
     if (!ctl) return { ctl: '', partes: [], falta: q };
     Object.keys(lotesD(m)).forEach(loc => {
       const lc = C.mapaLoc[loc];
-      if (LOC_FORA_SAIDA.includes(loc) || !lc || lc.blSai || invTrava(m, loc)) return;
+      if (LOC_FORA_SAIDA.includes(loc) || !lc || lc.blSai || invTrava(m, loc) || C.retidas.has(m.cod + '|' + loc)) return;
       lotesSug(m, loc, opc.cru).forEach(l => { if (!(pular && l.val && l.val < hoje)) cands.push(Object.assign({ loc }, l)); });
     });
     cands.sort(ordemSaida(ctl));
@@ -2715,11 +2721,14 @@
     });
   }
 
-  // ------------------------------------------------------------------ REQUISIÇÃO POR ETAPAS (tarefas ligadas)
-  // Pedida → Separada (material em PRONTOS) → Pronta (posição informada) → Entregue (baixa S01, com aceite de quem retira).
-  // Os números de cada item (res, pronto, dev, ent, canc, pend) vêm prontos do servidor (recalcularReq_ no Code.gs).
-  const REQ_PADRAO = { 'assinatura na retirada': 'Sim', 'outra pessoa pode retirar': 'Sim', 'limite de dias em prontos': 3, 'posições de prontos': 'P-01, P-02, P-03, P-04' };
+  // ------------------------------------------------------------------ ATENDIMENTO DA REQUISIÇÃO (tarefas ligadas)
+  // Uma fila por vez: Atender (separa e entrega na hora, ou deixa pronta) → Entregar (só o que ficou pronto) → encerrada, que não reabre. Sem saldo: Em falta.
+  // Os números de cada item (res, pronto, ent, canc, falta, pend) vêm prontos do servidor (recalcularReq_ no Code.gs).
+  const REQ_PADRAO = { 'assinatura na retirada': 'Sim', 'outra pessoa pode retirar': 'Sim', 'limite de dias em prontos': 3, 'depois da falta': 'Nova requisição', 'divergência pede inventário': 'Sim',
+    'posição em prontos': 'Não', 'posições de prontos': 'P-01, P-02, P-03, P-04' };
+  const MOT_FALTA = 'Não achei no endereço', MOT_MENOS = 'Não precisa de tudo';
   const cfgReq = n => { const v = C.cfg['Requisição: ' + n]; return v == null || String(v).trim() === '' ? REQ_PADRAO[n] : v; };
+  const usaPosicao = () => sim(cfgReq('posição em prontos')), geraReqFalta = () => cfgReq('depois da falta') !== 'Encerrar';
   const posicoesReq = () => String(cfgReq('posições de prontos')).split(/[,;\n]/).map(x => x.trim().toUpperCase()).filter(Boolean);
   const reqDe = rq => C.solicitacoes.find(s => s.num === rq);
   const reqAberta = s => s.status === 'Pendente' || s.status === 'Aprovada';
@@ -2729,99 +2738,126 @@
   /** mesma ordem do servidor (ordemFila_): urgente, prazo mais próximo, quem pediu antes */
   const ordemFila = (a, b) => (a.prioridade === 'Urgente' ? 0 : 1) - (b.prioridade === 'Urgente' ? 0 : 1) || (a.prazo || '9999').localeCompare(b.prazo || '9999') || String(a.criada).localeCompare(String(b.criada)) || a.num.localeCompare(b.num);
   const tarProntas = rq => C.tarefas.filter(t => t.rq === rq && t.pronto > 0);
+  const tarSeparar = rq => C.tarefas.filter(t => t.rq === rq && t.mov === 'S01' && (t.status === 'Aberta' || t.status === 'Em execução'));
   /** há quantos dias o material está em prontos (pela última separação ainda não retirada) */
   const diasPronta = s => { const d = tarProntas(s.num).map(t => String(t.confEm).slice(0, 10)).filter(Boolean).sort().pop(); return d ? Math.max(dias(d, hojeStr()), 0) : 0; };
   const reqParada = s => s.itens.some(i => i.pronto > 0) && diasPronta(s) > num(cfgReq('limite de dias em prontos'));
-  const REQ_ETAPAS = [['', 'Todas', () => true], ['ped', 'Pedidas', s => ['Pedida', 'Em separação'].includes(s.etapa)], ['sep', 'Separadas', s => s.etapa === 'Separada'], ['pro', 'Prontas', s => s.etapa === 'Pronta'],
-    ['esp', 'Esperando material', s => s.etapa === 'Espera material'], ['apr', 'Para aprovar', s => s.status === 'Pendente']];
-  const COR_ETAPA = { 'Pedida': 'maximo', 'Em separação': 'maximo', 'Separada': 'repor', 'Pronta': 'ok', 'Espera material': 'repor', 'Devolução': 'repor', 'Aguardando aprovação': 'inativo', 'Entregue': 'ok', 'Cancelada': 'inativo', 'Rejeitada': 'zerado' };
-  const etapaDe = s => s.status === 'Atendida' ? 'Entregue' : s.status === 'Cancelada' || s.status === 'Rejeitada' ? s.status : s.etapa || s.status;
+  /** em que fila a requisição aberta está */
+  const filaReq = s => !reqAberta(s) ? '' : s.etapa === 'Pronta' ? 'entregar' : s.etapa === 'Em falta' ? 'falta' : 'atender';
+  const COR_ETAPA = { 'Pedida': 'maximo', 'Pronta': 'ok', 'Em falta': 'repor', 'Aguardando aprovação': 'inativo', 'Entregue': 'ok', 'Cancelada': 'inativo', 'Estornada': 'inativo', 'Rejeitada': 'zerado' };
+  const etapaDe = s => s.status === 'Atendida' ? 'Entregue' : s.etapa === 'Estornada' ? 'Estornada' : s.status === 'Cancelada' || s.status === 'Rejeitada' ? s.status : s.etapa || s.status;
   const seloEtapa = s => { const e = etapaDe(s), par = reqAberta(s) && reqParada(s);
     return '<span class="selo ' + (par ? 'zerado' : COR_ETAPA[e] || '') + '">' + esc(par ? 'Pronta há ' + diasPronta(s) + ' dias' : e) + (e === 'Pronta' && s.pos ? ' · ' + esc(s.pos) : '') + '</span>'; };
   const seloPrazo = s => (s.prioridade === 'Urgente' ? ' <span class="selo zerado">Urgente</span>' : '') + (reqAtrasada(s) ? ' <span class="selo zerado">Atrasada</span>' : '');
   const nPend = s => s.itens.filter(i => i.pend > 0).length;
+  /** o próximo passo da requisição para este usuário: [ação, texto] ou null */
+  const passoReq = s => s.status === 'Pendente' ? (pode('aprovar') ? ['analisar', 'Aprovar'] : null) : !reqAberta(s) ? null :
+    s.etapa === 'Pronta' ? (pode('saida') ? ['entregar', 'Entregar'] : null) : s.etapa === 'Pedida' && tarSeparar(s.num).length && (pode('saida') || gravaMod('tarefas')) ? ['atender', 'Atender'] : null;
+  const acaoReq = (a, s) => ({ analisar: analisarReq, atender: atenderReqUI, entregar: entregarReqUI, cancelar: cancelarReqUI, imprimir: imprimirReq })[a](s);
 
   function renderReqEtapas() {
-    const el = $('#aba-requisicao'), V = UI.req = Object.assign({ etapa: '', busca: '', num: '', nova: false, hist: false }, UI.req || {});
+    const el = $('#aba-requisicao'), V = UI.req = Object.assign({ fila: '', busca: '', num: '', nova: false, vista: '' }, UI.req || {});
     const podeCriar = pode('solicitar') || pode('saida');
     if (V.nova && podeCriar) return renderReqNova(el, V);
     const abertas = C.solicitacoes.filter(s => reqAberta(s) && s.etapa).sort(ordemFila), antigas = C.solicitacoes.filter(s => reqAberta(s) && !s.etapa);
-    const etapas = REQ_ETAPAS.filter(e => e[0] !== 'apr' || exigeAprovacao() || abertas.some(e[2]));
-    const vis = etapas.find(e => e[0] === V.etapa) || etapas[0], b = norm(V.busca);
-    const base = V.hist ? C.solicitacoes.filter(s => !reqAberta(s)).slice(0, 200) : abertas.filter(vis[2]);
-    const lista = base.filter(s => !b || norm([s.num, s.para, s.solicitante, s.dest, s.pos, s.obs].concat(s.itens.map(i => i.codigo + ' ' + i.desc)).join(' ')).includes(b));
-    const sel = V.num ? reqDe(V.num) : null;
-    const sub = { '': 'em aberto', ped: (() => { const l = abertas.filter(etapas[1][2]), u = l.filter(s => s.prioridade === 'Urgente').length, a = l.filter(reqAtrasada).length; return [u ? u + ' urgente' + (u > 1 ? 's' : '') : '', a ? a + ' atrasada' + (a > 1 ? 's' : '') : ''].filter(Boolean).join(', ') || 'na fila'; })(),
-      sep: 'sem posição', pro: (() => { const p = abertas.filter(reqParada).length; return p ? p + ' há mais de ' + qtd(num(cfgReq('limite de dias em prontos'))) + ' dias' : 'para retirar'; })(), esp: 'sem saldo', apr: 'aguardando' };
-    const t = tabela('reqEt', [
-      { t: 'Requisição', k: s => s.num, h: s => '<strong>' + esc(s.num) + '</strong>' },
-      { t: 'Para', k: s => s.para, h: s => esc(s.para) + '<br><span class="nota">' + esc(s.dest) + '</span>' },
-      { t: 'Prazo', k: s => s.prazo, h: s => esc(fmtPrazo(s.prazo)) + (reqAberta(s) ? seloPrazo(s) : '') },
-      { t: 'Etapa', k: s => etapaDe(s), h: s => seloEtapa(s) },
-      { t: 'Pendência', num: 0, k: s => nPend(s), h: s => nPend(s) ? '<span class="selo repor">' + nPend(s) + (nPend(s) > 1 ? ' itens' : ' item') + '</span>' : '—' }
-    ], lista, { clique: s => { V.num = s.num; renderReqEtapas(); if (window.innerWidth <= 900) window.scrollTo(0, 0); }, cls: s => s.num === V.num ? 'selecionada' : '', limite: 200 });
+    const F = [['atender', 'Atender'], ['entregar', 'Entregar'], ['falta', 'Em falta']], na = f => abertas.filter(s => filaReq(s) === f);
+    if (!F.some(f => f[0] === V.fila)) V.fila = (F.find(f => na(f[0]).length) || F[0])[0];
+    const b = norm(V.busca), hist = V.vista === 'hist', falt = V.vista === 'faltas';
+    // com busca, procura nas três filas
+    const base = hist ? C.solicitacoes.filter(s => !reqAberta(s)) : b ? abertas : na(V.fila);
+    const lista = falt ? [] : base.filter(s => !b || norm([s.num, s.para, s.solicitante, s.dest, s.pos, s.obs].concat(s.itens.map(i => i.codigo + ' ' + i.desc)).join(' ')).includes(b));
+    const sel = V.num && !falt ? reqDe(V.num) : null, nRet = C.faltas.filter(f => f.sit === 'Sem contagem').length;
+    const card = s => { const p = passoReq(s), its = s.itens.map(i => { const q = hist ? num(i.aprovada != null ? i.aprovada : i.q) : i.pronto || i.res || i.pend; return q > 0 ? esc(i.desc) + ' <b>' + qtd(q) + ' ' + esc(i.un) + '</b>' : ''; }).filter(Boolean);
+      return '<div class="req-card' + (s.num === V.num ? ' ativa' : '') + '" data-card="' + esc(s.num) + '"><div class="req-c1"><button type="button" class="req-num" data-ver="' + esc(s.num) + '">' + esc(s.num) + '</button>' + (hist || b || s.status === 'Pendente' || s.etapa === 'Pronta' ? seloEtapa(s) : '') + (reqAberta(s) ? seloPrazo(s) : '') + '</div>' +
+        '<div class="req-c2"><strong>' + esc(s.para) + '</strong><span class="nota">' + esc(s.dest) + ' · ' + (hist ? fmtD(String(s.criada).slice(0, 10)) : 'prazo ' + esc(fmtPrazo(s.prazo) || '—')) + '</span></div>' +
+        '<div class="req-c3">' + its.slice(0, 3).join('<br>') + (its.length > 3 ? '<br><span class="nota">e mais ' + (its.length - 3) + '</span>' : '') + (!hist && s.etapa === 'Pedida' && nPend(s) ? '<br><span class="selo repor">' + nPend(s) + (nPend(s) > 1 ? ' itens com falta' : ' item com falta') + '</span>' : '') + '</div>' +
+        (p ? '<button type="button" class="btn prim" data-passo="' + p[0] + '" data-n="' + esc(s.num) + '">' + p[1] + '</button>' : '') + '</div>'; };
+    const VAZIO = { atender: 'Nada para atender.', entregar: 'Nada esperando retirada.', falta: 'Nada em falta.' };
+    const T = falt ? tabelaFaltas(b) : null;
     el.innerHTML = '<h2 class="secao">Requisição de material</h2>' +
       '<div class="req-tela' + (sel ? ' com-ficha' : '') + '"><div class="req-lista"><div class="req-topo">' + (podeCriar ? '<button class="btn prim" type="button" id="rqNova">+ Nova requisição</button>' : '') +
-      '<input type="search" id="rqBusca" aria-label="Buscar requisição" placeholder="Buscar nº, pessoa, frente, material…" value="' + esc(V.busca) + '"><button class="btn" type="button" id="rqHist" aria-pressed="' + V.hist + '">' + (V.hist ? '← Em aberto' : 'Encerradas') + '</button></div>' +
-      (V.hist ? '' : '<div class="req-etapas">' + etapas.map(e => '<button type="button" data-et="' + e[0] + '" class="' + (e[0] === vis[0] ? 'ativo' : '') + '" aria-pressed="' + (e[0] === vis[0]) + '"><b>' + e[1] + '</b><strong>' + abertas.filter(e[2]).length + '</strong><span>' + sub[e[0]] + '</span></button>').join('') + '</div>') +
-      (antigas.length ? '<p class="nota">Há ' + antigas.length + ' solicitação(ões) de antes das etapas. <button class="btn peq" type="button" id="rqAnt">Ver e atender</button></p>' : '') +
-      '<div id="rqTab">' + (lista.length ? t.html : '<div class="vazio">' + (V.hist ? 'Nenhuma requisição encerrada' : 'Nenhuma requisição ' + (vis[0] ? 'nesta etapa' : 'em aberto')) + (b ? ' com essa busca' : '') + '.</div>') + '</div></div>' +
+      '<input type="search" id="rqBusca" aria-label="Buscar requisição" placeholder="Buscar nº, pessoa, frente, material…" value="' + esc(V.busca) + '">' +
+      (V.vista ? '<button class="btn" type="button" data-vista="">← Em aberto</button>' : '<button class="btn" type="button" data-vista="hist">Encerradas</button><button class="btn" type="button" data-vista="faltas">Faltas' + (nRet ? ' (' + nRet + ')' : '') + '</button>') + '</div>' +
+      (V.vista ? '<h3 class="req-tit">' + (hist ? 'Encerradas' : 'Registro de faltas') + '</h3>' : '<div class="req-etapas">' + F.map(f => { const l = na(f[0]), u = l.filter(s => s.prioridade === 'Urgente').length, a = f[0] === 'entregar' ? l.filter(reqParada).length : l.filter(reqAtrasada).length;
+        const sub = [u && f[0] !== 'entregar' ? u + ' urgente' + (u > 1 ? 's' : '') : '', a ? (f[0] === 'entregar' ? a + ' há muito tempo' : a + ' atrasada' + (a > 1 ? 's' : '')) : ''].filter(Boolean).join(', ');
+        return '<button type="button" data-fila="' + f[0] + '" class="' + (f[0] === V.fila && !b ? 'ativo' : '') + '" aria-pressed="' + (f[0] === V.fila && !b) + '"><b>' + f[1] + '</b><strong>' + l.length + '</strong><span>' + (sub || { atender: 'separar', entregar: 'prontas', falta: 'esperando saldo' }[f[0]]) + '</span></button>'; }).join('') + '</div>') +
+      (antigas.length && !V.vista ? '<p class="nota">Há ' + antigas.length + ' solicitação(ões) do modo antigo. <button class="btn peq" type="button" id="rqAnt">Ver e atender</button></p>' : '') +
+      (falt ? '<p class="nota">Divergência = tinha no sistema e não foi achado. O material fica retido só naquele endereço até a contagem.</p><div id="rqTab">' + (T.n ? T.t.html : '<div class="vazio">Nenhuma falta registrada' + (b ? ' com essa busca' : '') + '.</div>') + '</div>' :
+        '<div class="req-cards">' + (lista.length ? lista.slice(0, 200).map(card).join('') : '<div class="vazio">' + (b ? 'Nada com essa busca.' : hist ? 'Nenhuma requisição encerrada.' : VAZIO[V.fila]) + '</div>') + '</div>') + '</div>' +
       (sel ? fichaReq(sel) : '') + '</div>';
     if ($('#rqNova')) $('#rqNova').onclick = () => { V.nova = true; V.num = ''; renderReqEtapas(); window.scrollTo(0, 0); };
-    $('#rqHist').onclick = () => { V.hist = !V.hist; V.num = ''; renderReqEtapas(); };
+    $$('[data-vista]', el).forEach(x => x.onclick = () => { V.vista = x.dataset.vista; V.num = ''; V.busca = ''; renderReqEtapas(); });
     if ($('#rqAnt')) $('#rqAnt').onclick = () => { UI.reqAntiga = true; renderRequisicao(); };
-    $$('[data-et]', el).forEach(x => x.onclick = () => { V.etapa = x.dataset.et; V.num = ''; renderReqEtapas(); });
+    $$('[data-fila]', el).forEach(x => x.onclick = () => { V.fila = x.dataset.fila; V.num = ''; V.busca = ''; renderReqEtapas(); });
+    $$('[data-passo]', el).forEach(x => x.onclick = e => { e.stopPropagation(); const s = reqDe(x.dataset.n); if (s) acaoReq(x.dataset.passo, s); });
+    $$('[data-card]', el).forEach(x => x.onclick = () => { V.num = x.dataset.card; renderReqEtapas(); if (window.innerWidth <= 900) window.scrollTo(0, 0); });
     $('#rqBusca').oninput = e => { V.busca = e.target.value; const p = e.target.selectionStart; renderReqEtapas(); const n = $('#rqBusca'); n.focus(); try { n.setSelectionRange(p, p); } catch (x) { } };
-    if (lista.length) ligarTabela($('#rqTab'), t);
-    if (sel) ligarFichaReq(sel, V);
+    if (T && T.n) { ligarTabela($('#rqTab'), T.t); ligarFaltas(el); }
+    if (sel) $('.req-ficha [data-lf="voltar"]', el).onclick = () => { V.num = ''; renderReqEtapas(); };
+  }
+  /** registro de faltas: sem saldo no pedido, ou divergência apontada por quem separou */
+  const COR_FALTA = { 'Aguardando contagem': 'repor', 'Em contagem': 'maximo', 'Sem contagem': 'zerado', 'Encerrada': 'ok', 'Registrada': 'inativo' };
+  function tabelaFaltas(b) {
+    const L = C.faltas.filter(f => !b || norm([f.num, f.rq, f.nova, f.cod, f.desc, f.loc, f.tipo, f.sit].join(' ')).includes(b));
+    return { n: L.length, t: tabela('reqFaltas', [
+      { t: 'Falta', k: f => f.num, h: f => '<strong>' + esc(f.num) + '</strong><br><span class="nota">' + esc(hmCurto(f.em)) + '</span>' },
+      { t: 'Material', k: f => f.desc, h: f => esc(f.desc) + '<br><span class="nota">' + esc(f.cod) + '</span>' },
+      { t: 'Faltou', num: 1, k: f => f.q, h: f => '<strong>' + qtd(f.q) + '</strong> ' + esc(f.un) },
+      { t: 'Tipo', k: f => f.tipo, h: f => esc(f.tipo) + (f.loc ? '<br><span class="nota">em ' + esc(f.loc) + '</span>' : '') },
+      { t: 'Requisição', k: f => f.rq, h: f => esc(f.rq) + (f.nova ? '<br><span class="nota">falta na ' + esc(f.nova) + '</span>' : '') },
+      { t: 'Situação', k: f => f.sit, h: f => '<span class="selo ' + (COR_FALTA[f.sit] || '') + '">' + esc(f.sit) + '</span>' + (f.inv ? '<br><span class="nota">inventário ' + esc(f.inv) + '</span>' : '') },
+      { t: '', h: f => (f.sit === 'Sem contagem' && pode('inventario') ? '<button class="btn peq prim" type="button" data-fcontar="' + esc(f.num) + '">Pedir contagem</button> ' : '') +
+        (['Sem contagem', 'Aguardando contagem'].includes(f.sit) && pode('ajuste') && pode('inventario') ? '<button class="btn peq" type="button" data-fliberar="' + esc(f.num) + '">Liberar</button>' : '') }
+    ], L, { limite: 200 }) };
+  }
+  function ligarFaltas(el) {
+    $$('[data-fcontar]', el).forEach(b => b.onclick = () => gravar('tratarFalta', { numero: b.dataset.fcontar, acao: 'contar' }, b, r => r.contagens ? 'Contagem aberta: ' + r.contagens.join(', ') + '.' : 'Contagem pedida. Ela abre quando não houver outra requisição separando neste endereço.'));
+    $$('[data-fliberar]', el).forEach(b => b.onclick = () => pedirMotivo('Liberar sem contar · ' + b.dataset.fliberar, 'O material deste endereço volta a ser oferecido nas requisições com o saldo que está no sistema.', 'Liberar', (motivo, x) => gravar('tratarFalta', { numero: b.dataset.fliberar, acao: 'liberar', motivo }, x, 'Material liberado.')));
   }
 
-  /** ficha da requisição: etapas, itens com o que falta, entregas e o que dá para fazer agora */
+  /** ficha da requisição: onde está, itens, entregas e o próximo passo */
   function fichaReq(s) {
-    const it = f => s.itens.some(i => i[f] > 0), ab = reqAberta(s), meu = s.solicitante === C.eu.nome || pode('aprovar'), tarG = gravaMod('tarefas');
-    const abertasSep = C.tarefas.filter(t => t.rq === s.num && t.mov === 'S01' && (t.status === 'Aberta' || t.status === 'Em execução')), dev = C.tarefas.some(t => t.rq === s.num && t.dados.devolve && t.aberta);
-    const ents = s.entregas, vivas = ents.filter(e => !e.est);
+    const ab = reqAberta(s), ents = s.entregas, vivas = ents.filter(e => !e.est), p = passoReq(s), filha = C.solicitacoes.find(x => x.origem === s.num);
     const passo = (n, em, feito) => '<div class="' + (feito ? 'feito' : '') + '"><i></i><b>' + n + '</b><span>' + (em ? esc(hmCurto(em)) : '&nbsp;') + '</span></div>';
-    const B = [];
-    if (s.status === 'Pendente' && pode('aprovar')) B.push(['analisar', 'Analisar', 1]);
-    if (ab && it('pronto') && pode('saida')) B.push(['entregar', 'Entregar', 1]);
-    if (abertasSep.length && tarG) B.push(['separar', 'Separar', !it('pronto')]);
-    if (ab && s.etapa !== 'Pronta' && it('pronto') && tarG) B.push(['posicao', 'Informar posição', 0]);
-    if (ab && it('pronto') && tarG) B.push(['devolver', 'Devolver à prateleira', 0]);
-    if (dev && tarG) B.push(['guardar', 'Guardar na prateleira', 1]);
-    if (s.status === 'Aprovada' && it('pend') && meu) B.push(['falta', 'Cancelar o que falta', 0]);
-    if (ab && !dev && meu) B.push(['cancelar', 'Cancelar requisição', 0]);
+    const B = p ? [[p[0], p[1], 1]] : [];
+    if (s.etapa === 'Pedida' && ab) B.push(['imprimir', 'Imprimir lista', 0]);
+    if (ab && (s.solicitante === C.eu.nome || pode('aprovar') || (s.etapa === 'Pronta' && gravaMod('tarefas')))) B.push(['cancelar', 'Cancelar requisição', 0]);
     const pl = v => v > 1 ? 's' : '';
+    setTimeout(() => $$('.req-ficha [data-rq]').forEach(b => b.onclick = () => acaoReq(b.dataset.rq, s)), 0);
     return '<section class="painel req-ficha" aria-label="Requisição ' + esc(s.num) + '"><div class="ficha-cab"><button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>' + esc(s.frente ? 'Frente' : 'Pessoa') + ' · ' + esc(s.dest) + '</small><b>' + esc(s.num) + ' · ' + esc(s.para) + '</b></div></div>' +
       '<p class="req-selos">' + seloEtapa(s) + (ab ? seloPrazo(s) : '') + ' <span class="selo inativo">Prazo ' + esc(fmtPrazo(s.prazo) || '—') + '</span></p>' +
-      '<div class="req-passos">' + passo('Pedida', s.criada, 1) + passo('Separada', s.separadaEm, !!s.separadaEm) + passo('Pronta', s.prontaEm, !!s.prontaEm) + passo(vivas.length && ab ? 'Entregue (parte)' : 'Entregue', vivas.length ? vivas[vivas.length - 1].em : '', vivas.length > 0) + '</div>' +
-      '<p class="nota">Pedida por ' + esc(s.solicitante) + (s.motUrg ? ' · urgente: ' + esc(s.motUrg) : '') + (s.obs ? ' · ' + esc(s.obs) : '') + (s.motivo && s.motivo !== 'Sem aprovação (tarefas)' ? '<br>' + esc(s.motivo) : '') + '</p>' +
+      '<div class="req-passos">' + passo('Pedida', s.criada, 1) + passo('Pronta', s.prontaEm, !!s.prontaEm) + passo('Entregue', vivas.length ? vivas[vivas.length - 1].em : '', vivas.length > 0) + '</div>' +
+      '<p class="nota">Pedida por ' + esc(s.solicitante) + (s.motUrg ? ' · urgente: ' + esc(s.motUrg) : '') + (s.obs ? ' · ' + esc(s.obs) : '') + (s.motivo && s.motivo !== 'Sem aprovação (tarefas)' ? '<br>' + esc(s.motivo) : '') + (filha ? '<br>O que faltou está na ' + esc(filha.num) + '.' : '') + '</p>' +
       '<div class="req-itens">' + s.itens.map(i => { const base = i.aprovada != null ? i.aprovada : i.q;
-        const x = [[i.res, 'reservado' + pl(i.res), 'maximo'], [i.pronto, 'em prontos', 'ok'], [i.ent, 'entregue' + pl(i.ent), 'ok'], [i.dev, 'voltando à prateleira', 'repor'], [i.pend, i.pend > 1 ? 'faltam' : 'falta', 'repor'], [i.canc, 'cancelado' + pl(i.canc), 'inativo']].filter(y => y[0] > 0);
+        const x = [[i.res, 'reservado' + pl(i.res), 'maximo'], [i.pronto, 'pronto' + pl(i.pronto), 'ok'], [i.ent, 'entregue' + pl(i.ent), 'ok'], [i.est, 'estornado' + pl(i.est), 'inativo'], [i.pend, 'em falta', 'repor'], [i.falta, 'não atendido' + pl(i.falta) + ' (falta)', 'repor'], [i.canc, 'cancelado' + pl(i.canc), 'inativo']].filter(y => y[0] > 0);
         return '<div class="req-item"><div><span><strong>' + esc(i.desc) + '</strong><br><span class="nota">' + esc(i.codigo) + '</span></span><b>' + qtd(base) + ' ' + esc(i.un) + '</b></div>' + (base !== i.q ? '<span class="nota">pedido ' + qtd(i.q) + ', aprovado ' + qtd(base) + '</span>' : '') +
-          '<div class="req-selos">' + x.map(y => '<span class="selo ' + y[2] + '">' + (/^falta/.test(y[1]) ? y[1] + ' ' + qtd(y[0]) : qtd(y[0]) + ' ' + y[1]) + '</span>').join(' ') + '</div></div>'; }).join('') + '</div>' +
-      (ents.length ? '<h4>Entregas</h4>' + ents.map(e => '<div class="req-item"><div><strong>' + esc(e.doc) + '</strong><span>' + esc(hmCurto(e.em)) + '</span></div><span class="nota">Retirado por ' + esc(e.quem) + (e.ass ? ', com assinatura' : '') + ' · entregue por ' + esc(e.por) + '<br>' +
-        e.itens.map(i => esc((C.mapa[i.c] || { desc: i.c }).desc) + ' ' + qtd(i.q)).join(' · ') + '</span>' + (e.est ? '<span class="selo zerado">Estornada (' + esc(e.est) + ')</span>' : '') + '</div>').join('') : '') +
+          '<div class="req-selos">' + x.map(y => '<span class="selo ' + y[2] + '">' + qtd(y[0]) + ' ' + y[1] + '</span>').join(' ') + '</div></div>'; }).join('') + '</div>' +
+      (ents.length ? '<h4>Entrega</h4>' + ents.map(e => '<div class="req-item"><div><strong>' + esc(e.doc) + '</strong><span>' + esc(hmCurto(e.em)) + '</span></div><span class="nota">Retirado por ' + esc(e.quem) + (e.ass ? ', com assinatura' : '') + ' · entregue por ' + esc(e.por) + '</span>' + (e.est ? '<span class="selo zerado">Estornada (' + esc(e.est) + ')</span>' : '') + '</div>').join('') : '') +
       (B.length ? '<div class="rodape-form req-acoes">' + B.map(x => '<button class="btn' + (x[2] ? ' prim' : '') + '" type="button" data-rq="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' : '') + '</section>';
   }
   const hmCurto = s => { s = String(s || ''); return s ? fmtCurto(s.slice(0, 10)) + ' ' + s.slice(11, 16) : ''; };
-  function ligarFichaReq(s, V) {
-    const el = $('#aba-requisicao .req-ficha');
-    $('[data-lf="voltar"]', el).onclick = () => { V.num = ''; renderReqEtapas(); };
-    const F = {
-      analisar: () => analisarReq(s), entregar: () => entregarReqUI(s), devolver: () => devolverReqUI(s), posicao: () => posicaoReqUI(s),
-      separar: () => confirmarTarefasUI(C.tarefas.filter(t => t.rq === s.num && t.mov === 'S01' && (t.status === 'Aberta' || t.status === 'Em execução'))),
-      guardar: () => confirmarTarefasUI(C.tarefas.filter(t => t.rq === s.num && t.dados.devolve && t.aberta)),
-      falta: () => pedirMotivo('Cancelar o que falta · ' + s.num, 'Sai do pedido: ' + s.itens.filter(i => i.pend > 0).map(i => i.desc + ' ' + qtd(i.pend) + ' ' + i.un).join(', ') + '. O resto da requisição continua.', 'Cancelar o que falta', (motivo, b) => gravar('encerrarPendencia', { numero: s.num, motivo }, b, 'O que faltava foi cancelado.')),
-      cancelar: () => pedirMotivo('Cancelar a requisição ' + s.num, 'O saldo reservado é liberado.' + (s.itens.some(i => i.pronto > 0) ? ' O que já está em PRONTOS vira tarefa de devolver à prateleira e só fica livre depois de guardado.' : ''), 'Cancelar requisição', (motivo, b) => gravar('cancelarSolicitacao', { numero: s.num, motivo }, b, r => 'Requisição ' + s.num + ' cancelada.' + (r.devolver ? ' Há material para devolver à prateleira.' : '')))
-    };
-    $$('[data-rq]', el).forEach(b => b.onclick = F[b.dataset.rq]);
-  }
   function pedirMotivo(titulo, texto, rotulo, fazer) {
     abrirModal(titulo, '<p>' + esc(texto) + '</p><div class="campo"><label for="pmTxt">Motivo <span class="obr">*</span></label><input type="text" id="pmTxt" maxlength="300"></div><div class="rodape-form"><button class="btn" type="button" id="pmNao">Voltar</button><button class="btn perigo" type="button" id="pmSim">' + esc(rotulo) + '</button></div>', 'peq');
     $('#pmNao').onclick = fecharModal; $('#pmTxt').focus();
     $('#pmSim').onclick = async e => { const m = $('#pmTxt').value.trim(); if (!m) { toast('Informe o motivo.', 'erro'); return; } if (await fazer(m, e.target)) fecharModal(); };
   }
+  function imprimirReq(s) {
+    imprimirSeparacao(s.num, s.para + ' · ' + s.dest, [], tarSeparar(s.num).map(t => ({ loc: t.loc, m: C.mapa[t.cod] || { cod: t.cod, desc: t.desc, un: t.un }, q: t.q,
+      saldo: (C.mapa[t.cod] || { locs: {} }).locs[t.loc] || 0, lote: t.lote || t.val ? (t.lote || 's/ lote') + (t.val ? ' · val ' + fmtCurto(t.val) : '') : '', tarefa: t.num })));
+  }
+  /** cancelar: o que está pronto volta para o endereço no mesmo passo */
+  function cancelarReqUI(s) {
+    const ts = tarProntas(s.num);
+    if (!ts.length) return pedirMotivo('Cancelar a requisição ' + s.num, 'O saldo reservado fica livre para outros pedidos.', 'Cancelar requisição', (motivo, b) => gravar('cancelarSolicitacao', { numero: s.num, motivo }, b, 'Requisição ' + s.num + ' cancelada.'));
+    abrirModal('Cancelar a requisição ' + s.num, '<p>O material já está separado. Guarde de volta e confirme.</p>' + ts.map((t, k) => htmlVolta(t, t.pronto, 'cv' + k)).join('') +
+      '<div class="campo"><label for="pmTxt">Motivo <span class="obr">*</span></label><input type="text" id="pmTxt" maxlength="300"></div><div class="rodape-form"><button class="btn" type="button" id="pmNao">Voltar</button><button class="btn perigo" type="button" id="pmSim">Guardei e cancelar</button></div>', 'peq');
+    $('#pmNao').onclick = fecharModal;
+    $('#pmSim').onclick = async e => {
+      const motivo = $('#pmTxt').value.trim(); if (!motivo) { toast('Informe o motivo.', 'erro'); return; }
+      if (await gravar('cancelarSolicitacao', { numero: s.num, motivo, itens: ts.map((t, k) => ({ numero: t.num, destino: $('#cv' + k).value.trim().toUpperCase() })) }, e.target, 'Requisição ' + s.num + ' cancelada e material guardado.')) fecharModal();
+    };
+  }
+  const htmlVolta = (t, q, id) => '<div class="req-item"><div><span><strong>' + esc(t.desc) + '</strong><span class="nota">' + esc(textoLoteTar(t)) + '</span></span><b>' + qtd(q) + ' ' + esc(t.un) + '</b></div><div class="campo"><label for="' + id + '">Guardar em</label><input type="text" id="' + id + '" data-scan="1" autocomplete="off" value="' + esc(t.loc) + '"></div></div>';
 
   /** nova requisição: para uma pessoa OU uma frente, com prazo e prioridade; o que não tem saldo entra como pendente */
   function renderReqNova(el, V) {
@@ -2831,7 +2867,7 @@
     const usado = {};
     const linhas = Q.itens.map((i, k) => { const m = C.mapa[i.codigo], livre = Math.max((m.res > 0 ? m.disp : m.saldo) - (usado[i.codigo] || 0), 0), r = Math.min(livre, i.quantidade), f = Math.round((i.quantidade - r) * 1000) / 1000; usado[i.codigo] = (usado[i.codigo] || 0) + r;
       return '<div class="req-item"><div><span><strong>' + esc(m.desc) + '</strong><br><span class="nota">' + esc(m.cod) + '</span></span><b>' + qtd(i.quantidade) + ' ' + esc(m.un) + '</b></div><div class="req-selos">' + (r > 0 ? '<span class="selo ok">' + qtd(r) + ' com saldo</span> ' : '') +
-        (f > 0 ? '<span class="selo repor">' + (r > 0 ? '' : 'sem saldo: ') + qtd(f) + ' pendente' + (f > 1 ? 's' : '') + '</span> ' : '') + '<button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></div></div>'; }).join('');
+        (f > 0 ? '<span class="selo repor">' + qtd(f) + ' em falta' + '</span> ' : '') + '<button class="btn peq perigo" type="button" data-srm="' + k + '">Remover</button></div></div>'; }).join('');
     el.innerHTML = '<div class="painel ficha req-nova"><div class="ficha-cab"><button type="button" class="btn" data-lf="voltar">← Voltar à lista</button><div class="ficha-tit"><small>Requisição de material</small><b>Nova requisição</b></div></div>' +
       '<div class="form-grade"><div class="campo largo"><label>Para <span class="obr">*</span></label><div class="op-botoes req-2" role="group" aria-label="Para quem é">' + op('para', 'pessoa', Q.para) + op('para', 'frente', Q.para, !frentes.length) + '</div>' +
         (frentes.length ? '' : '<span class="nota">Para pedir para uma frente, cadastre em Cadastros → Equipes / frentes.</span>') + '</div>' +
@@ -2845,7 +2881,7 @@
       '<div class="campo largo"><label for="sObs">Observação</label><input type="text" id="sObs" maxlength="500" value="' + esc(Q.obs || '') + '"></div></div>' +
       '<h4 class="doc-tit">Itens</h4>' + dlMateriais(m => !m.ent) + '<div class="itens-add2"><div class="campo mat"><label for="sMat">Material</label><input type="text" id="sMat" list="dlMat" placeholder="Digite código ou descrição"></div>' +
       '<div class="campo"><label for="sQ">Quantidade</label><input type="number" id="sQ" min="0" step="any" inputmode="decimal"></div><button class="btn" type="button" id="sAdd">Adicionar</button></div><div class="info-saldo" id="sInfo"></div>' +
-      '<div class="req-itens">' + (linhas || '<div class="vazio">Nenhum item.</div>') + '</div>' + (/ pendente/.test(linhas) ? '<p class="nota">O pendente fica aberto e é reservado sozinho quando o material chegar.</p>' : '') +
+      '<div class="req-itens">' + (linhas || '<div class="vazio">Nenhum item.</div>') + '</div>' + (/ em falta</.test(linhas) ? '<p class="nota">' + (geraReqFalta() ? 'O que não tem saldo fica em falta e entra na fila sozinho quando o material chegar.' : 'O que não tem saldo fica só no registro de faltas.') + '</p>' : '') +
       '<div class="rodape-form ficha-rodape"><button class="btn prim" type="button" id="sEnviar">Enviar requisição</button></div></div>';
     const guarda = () => { const x = (k, id) => { if ($(id)) Q[k] = $(id).value; }; x('pessoa', '#sPessoa'); x('frente', '#sFrente'); x('dest', '#sDest'); x('prazo', '#sPrazo'); x('hora', '#sHora'); x('motUrg', '#sUrg'); x('obs', '#sObs'); };
     const redes = () => { guarda(); renderReqNova(el, V); };
@@ -2870,11 +2906,11 @@
       const falta = [Q.para === 'frente' ? (!Q.frente && 'a frente') : (!Q.pessoa && 'a pessoa'), !Q.dest && 'o centro de custo', !Q.prazo && 'até quando precisa', Q.prioridade === 'Urgente' && !String(Q.motUrg || '').trim() && 'o motivo da urgência', !Q.itens.length && 'pelo menos um item'].filter(Boolean);
       if (falta.length) { toast('Informe ' + falta.join(', ') + '.', 'erro'); return; }
       const r = await gravar('solicitar', { pessoa: Q.para === 'pessoa' ? Q.pessoa : '', frente: Q.para === 'frente' ? Q.frente : '', destino: Q.dest, prazo: Q.prazo + (Q.hora ? 'T' + Q.hora : ''), prioridade: Q.prioridade, motivoUrgencia: Q.motUrg || '', observacao: Q.obs || '', itens: Q.itens }, e.target,
-        r => { UI.solic = { itens: [] }; V.nova = false; V.hist = false; V.etapa = ''; V.num = r.numero; return 'Requisição ' + r.numero + (r.aprovacao ? ' enviada para aprovação.' : ' na fila de separação.') + (r.pendentes ? ' ' + r.pendentes + (r.pendentes > 1 ? ' itens com pendência.' : ' item com pendência.') : ''); });
+        r => { UI.solic = { itens: [] }; V.nova = false; V.vista = r.etapa === 'Cancelada' ? 'hist' : ''; V.busca = ''; V.fila = r.etapa === 'Em falta' ? 'falta' : 'atender'; V.num = r.numero; return 'Requisição ' + r.numero + (r.aprovacao ? ' enviada para aprovação.' : r.etapa === 'Em falta' ? ' em falta: entra na fila quando o material chegar.' : r.etapa === 'Cancelada' ? ' encerrada: sem saldo, falta registrada.' : ' na fila Atender.') + (r.pendentes && r.etapa === 'Pedida' ? ' ' + r.pendentes + (r.pendentes > 1 ? ' itens sem saldo.' : ' item sem saldo.') : ''); });
       if (r) window.scrollTo(0, 0);
     };
   }
-  /** aprovação: mostra o que tem saldo e o que é pendente; ao reduzir, a pendência sai primeiro */
+  /** aprovação: mostra o que tem saldo e o que falta; ao reduzir, o que falta sai primeiro */
   function analisarReq(s) {
     abrirModal('Analisar requisição ' + s.num, '<p>Pedida por <strong>' + esc(s.solicitante) + '</strong> · para ' + esc(s.para) + ' · ' + esc(s.dest) + ' · prazo ' + esc(fmtPrazo(s.prazo)) + seloPrazo(s) + (s.motUrg ? '<br><span class="nota">Urgente: ' + esc(s.motUrg) + '</span>' : '') + (s.obs ? '<br><span class="nota">' + esc(s.obs) + '</span>' : '') + '</p>' +
       s.itens.map((i, k) => '<div class="req-item"><div><span><strong>' + esc(i.desc) + '</strong><br><span class="nota">' + esc(i.codigo) + '</span></span><b>' + qtd(i.q) + ' ' + esc(i.un) + '</b></div><div class="req-selos">' + (i.res > 0 ? '<span class="selo ok">' + qtd(i.res) + ' com saldo</span> ' : '') + (i.pend > 0 ? '<span class="selo repor">' + qtd(i.pend) + ' sem saldo</span>' : '') +
@@ -2883,7 +2919,7 @@
       '<div class="rodape-form"><button class="btn" type="button" id="dCanc">Fechar</button><button class="btn perigo" type="button" id="dRej">Rejeitar</button><button class="btn prim" type="button" id="dApr">Aprovar</button></div>');
     $('#dCanc').onclick = fecharModal;
     $('#dRej').onclick = async e => { if (await gravar('decidirSolicitacao', { numero: s.num, aprovar: false, motivo: $('#dMot').value.trim() }, e.target, 'Requisição ' + s.num + ' rejeitada.')) fecharModal(); };
-    $('#dApr').onclick = async e => { if (await gravar('decidirSolicitacao', { numero: s.num, aprovar: true, motivo: $('#dMot').value.trim(), itens: s.itens.map((i, k) => ({ codigo: i.codigo, aprovada: num($('#apr' + k).value) })) }, e.target, 'Requisição ' + s.num + ' aprovada: já está na fila de separação.')) fecharModal(); };
+    $('#dApr').onclick = async e => { if (await gravar('decidirSolicitacao', { numero: s.num, aprovar: true, motivo: $('#dMot').value.trim(), itens: s.itens.map((i, k) => ({ codigo: i.codigo, aprovada: num($('#apr' + k).value) })) }, e.target, 'Requisição ' + s.num + ' aprovada.')) fecharModal(); };
   }
   /** botões das posições de PRONTOS; mostra as que já têm outra requisição */
   function htmlPosicoes(rq, atual) {
@@ -2891,78 +2927,155 @@
     return '<div class="req-pos" role="group" aria-label="Posição em prontos">' + posicoesReq().map(p => '<button type="button" class="btn' + (p === atual ? ' prim' : '') + '" data-pos="' + esc(p) + '" aria-pressed="' + (p === atual) + '">' + esc(p) + (ocup[p] ? '<small>' + esc(ocup[p][0]) + '</small>' : '') + '</button>').join('') + '</div>' +
       '<div class="campo"><label for="rqPos">Ou leia o QR da posição</label><input type="text" id="rqPos" data-scan="1" value="' + esc(atual || '') + '" autocomplete="off" placeholder="' + esc(posicoesReq()[0] || '') + '"></div>';
   }
-  function ligarPosicoes(mudou) {
-    const i = $('#rqPos'), marca = () => { const v = i.value.trim().toUpperCase(); $$('#modal [data-pos]').forEach(b => { b.classList.toggle('prim', b.dataset.pos === v); b.setAttribute('aria-pressed', b.dataset.pos === v); }); if (mudou) mudou(v); };
+  function ligarPosicoes() {
+    const i = $('#rqPos'), marca = () => { const v = i.value.trim().toUpperCase(); $$('#modal [data-pos]').forEach(b => { b.classList.toggle('prim', b.dataset.pos === v); b.setAttribute('aria-pressed', b.dataset.pos === v); }); };
     i.addEventListener('input', marca); i.addEventListener('change', marca);
     $$('#modal [data-pos]').forEach(b => b.onclick = () => { i.value = i.value.trim().toUpperCase() === b.dataset.pos ? '' : b.dataset.pos; marca(); });
     marca();
   }
-  function posicaoReqUI(s) {
-    abrirModal('Onde está o material de ' + s.num + '?', htmlPosicoes(s.num, '') + '<div class="rodape-form"><button class="btn" type="button" id="rpNao">Voltar</button><button class="btn prim" type="button" id="rpSim">Pronta para retirar</button></div>', 'peq');
-    ligarPosicoes(); $('#rpNao').onclick = fecharModal;
-    $('#rpSim').onclick = async e => { const p = $('#rqPos').value.trim().toUpperCase(); if (!p) { toast('Escolha a posição.', 'erro'); return; } if (await gravar('posicaoRequisicao', { numero: s.num, posicao: p }, e.target, s.num + ' pronta para retirar em ' + p + '.')) fecharModal(); };
+  /** quem retira e a assinatura: usado na entrega na hora e na das prontas */
+  function htmlAceite(s) {
+    const soEla = s.pessoa && !sim(cfgReq('outra pessoa pode retirar'));
+    return '<div class="campo"><label for="rePes">Quem está retirando <span class="obr">*</span></label>' + (soEla ? '<input type="text" id="rePes" readonly value="' + esc(s.pessoa) + '"><span class="nota">Só a pessoa do pedido pode retirar.</span>' : selPessoas('rePes', s.pessoa)) + '</div>' +
+      (sim(cfgReq('assinatura na retirada')) ? '<div class="campo"><label>Assinatura</label><div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha">Assine aqui</span></div><button class="btn peq" type="button" id="assLimpar">Limpar</button></div>' : '') +
+      '<p class="nota">Recebi os materiais nas quantidades indicadas.</p>';
   }
-  /** entrega no balcão: quantidade, quem retira e assinatura; aqui sai a baixa do estoque */
-  function entregarReqUI(s) {
-    const its = s.itens.filter(i => i.pronto > 0), assina = sim(cfgReq('assinatura na retirada')), soEla = s.pessoa && !sim(cfgReq('outra pessoa pode retirar'));
-    if (!its.length) return;
-    abrirModal('Entregar ' + s.num, '<div class="req-entrega"><div><div class="req-posicao"><b>' + esc(s.pos || 'Sem posição') + '</b><span>' + esc(s.para) + '<br><span class="nota">Pedida por ' + esc(s.solicitante) + '</span></span></div>' +
-      its.map((i, k) => '<div class="req-item"><div><span><strong>' + esc(i.desc) + '</strong><br><span class="nota">' + esc(i.codigo) + '</span></span><b>' + qtd(i.pronto) + ' ' + esc(i.un) + '</b></div><div class="campo"><label for="reQ' + k + '">Entregar</label><input type="number" id="reQ' + k + '" min="0" max="' + i.pronto + '" step="any" inputmode="decimal" value="' + i.pronto + '"></div>' +
-        (i.pend + i.res > 0 ? '<span class="nota">' + qtd(i.pend + i.res) + ' continua' + (i.pend + i.res > 1 ? 'm' : '') + ' em aberto</span>' : '') + '</div>').join('') + '<p class="nota">Se entregar menos, o resto continua pronto. Depois dá para devolver à prateleira.</p></div>' +
-      '<div><div class="campo"><label for="rePes">Quem está retirando <span class="obr">*</span></label>' + (soEla ? '<input type="text" id="rePes" readonly value="' + esc(s.pessoa) + '"><span class="nota">Só a pessoa do pedido pode retirar.</span>' : selPessoas('rePes', s.pessoa)) + '</div>' +
-      (assina ? '<div class="campo"><label>Assinatura</label><div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha" id="reLinha">Assine aqui</span></div><button class="btn peq" type="button" id="assLimpar">Limpar</button></div>' : '') +
-      '<p class="nota">Recebi os materiais nas quantidades indicadas.</p></div></div>' +
-      '<div class="rodape-form"><button class="btn" type="button" id="reNao">Voltar</button><button class="btn prim" type="button" id="reSim">Entregar e baixar do estoque</button></div>');
-    const A = assina ? quadroAssinatura($('#assCanvas')) : null; if (A) $('#assLimpar').onclick = A.limpar;
-    $('#reNao').onclick = fecharModal;
-    $('#reSim').onclick = async e => {
-      const quem = $('#rePes').value, itens = its.map((i, k) => ({ codigo: i.codigo, quantidade: num($('#reQ' + k).value), i })), ruim = itens.find(x => !(x.quantidade >= 0) || x.quantidade > x.i.pronto + 1e-9);
-      if (ruim) { toast(ruim.i.desc + ': de 0 a ' + qtd(ruim.i.pronto) + ' ' + ruim.i.un + '.', 'erro'); return; }
-      const vai = itens.filter(x => x.quantidade > 0);
-      if (!vai.length) { toast('Informe a quantidade entregue.', 'erro'); return; }
-      if (!quem) { toast('Informe quem está retirando.', 'erro'); return; }
-      const d = { numero: s.num, pessoa: quem, itens: vai.map(x => ({ codigo: x.codigo, quantidade: x.quantidade })) };
-      if (A) { const img = A.imagem(); if (!img) return; Object.assign(d, { assinatura: img, dispositivo: navigator.userAgent, declaracao: 'Eu, ' + quem + ', recebi em ' + fmtD(hojeStr()) + ' os materiais da requisição ' + s.num + ': ' + vai.map(x => x.i.desc + ' ' + qtd(x.quantidade) + ' ' + x.i.un).join('; ') + '.' }); }
-      const r = await gravar('entregarRequisicao', d, e.target, r => 'Entregue para ' + quem + '. Saída ' + r.documento + ' gravada.' + (r.falta ? ' A requisição continua aberta com o que falta.' : ''));
-      if (r) fecharModal();
+  /** devolve a função que lê o aceite: linhas = [{ desc, q, un }] → campos para o servidor, ou null */
+  function ligarAceite(s) {
+    const A = $('#assCanvas') ? quadroAssinatura($('#assCanvas')) : null; if (A) $('#assLimpar').onclick = A.limpar;
+    return linhas => {
+      const quem = $('#rePes').value; if (!quem) { toast('Informe quem está retirando.', 'erro'); return null; }
+      const d = { pessoa: quem };
+      if (A) { const img = A.imagem(); if (!img) return null; Object.assign(d, { assinatura: img, dispositivo: navigator.userAgent, declaracao: 'Eu, ' + quem + ', recebi em ' + fmtD(hojeStr()) + ' os materiais da requisição ' + s.num + ': ' + linhas.map(x => x.desc + ' ' + qtd(x.q) + ' ' + x.un).join('; ') + '.' }); }
+      return d;
     };
   }
-  /** devolver à prateleira o que ninguém retirou */
-  function devolverReqUI(s) {
-    const ts = tarProntas(s.num); if (!ts.length) return;
-    abrirModal('Devolver à prateleira · ' + s.num, '<p><strong>' + esc(s.para) + '</strong>' + (s.pos ? ' · ' + esc(s.pos) : '') + ' · em prontos ' + (diasPronta(s) ? 'há ' + diasPronta(s) + (diasPronta(s) > 1 ? ' dias' : ' dia') : 'desde hoje') + '</p>' +
-      ts.map((t, k) => '<div class="req-item"><div><span><strong>' + esc(t.desc) + '</strong><br><span class="nota">' + esc(t.cod) + esc(textoLoteTar(t)) + '</span></span><b>' + qtd(t.pronto) + ' ' + esc(t.un) + '</b></div><div class="form-grade"><div class="campo"><label for="dvE' + k + '">Guardar em</label><input type="text" id="dvE' + k + '" data-scan="1" autocomplete="off" value="' + esc(t.loc) + '"></div>' +
-        '<div class="campo"><label for="dvQ' + k + '">Quantidade</label><input type="number" id="dvQ' + k + '" min="0" max="' + t.pronto + '" step="any" value="' + t.pronto + '"></div></div><label class="check oculto" id="dvB' + k + '"><input type="checkbox" id="dvF' + k + '"> Não achei o resto em prontos (o endereço fica bloqueado para contagem)</label></div>').join('') +
-      '<h4>E a requisição?</h4><label class="check req-op"><input type="radio" name="dvD" value="fila" checked> <span><b>Volta para a fila</b><br><span class="nota">O saldo continua reservado para ela.</span></span></label><label class="check req-op"><input type="radio" name="dvD" value="encerra"> <span><b>Sai do pedido</b><br><span class="nota">O saldo fica livre para outros pedidos.</span></span></label>' +
-      '<div class="campo"><label for="dvM">Motivo <span class="obr">*</span></label><input type="text" id="dvM" maxlength="300"></div><div class="rodape-form"><button class="btn" type="button" id="dvNao">Voltar</button><button class="btn prim" type="button" id="dvSim">Guardei no lugar</button></div>');
-    ts.forEach((t, k) => $('#dvQ' + k).oninput = () => $('#dvB' + k).classList.toggle('oculto', !(num($('#dvQ' + k).value) < t.pronto - 1e-9)));
-    $('#dvNao').onclick = fecharModal;
-    $('#dvSim').onclick = async e => {
-      const motivo = $('#dvM').value.trim(), itens = ts.map((t, k) => ({ numero: t.num, quantidade: num($('#dvQ' + k).value), destino: $('#dvE' + k).value.trim().toUpperCase(), falta: $('#dvF' + k).checked }));
-      const semEnd = itens.find(i => !C.mapaLoc[i.destino]); if (semEnd) { toast('Endereço não cadastrado: ' + (semEnd.destino || '(vazio)') + '.', 'erro'); return; }
-      if (!motivo) { toast('Informe o motivo.', 'erro'); return; }
-      const r = await gravar('devolverProntos', { numero: s.num, motivo, depois: ($('[name="dvD"]:checked') || {}).value, itens }, e.target, r => 'Devolvido à prateleira (' + r.documento + ').' + (r.bloqueados.length ? ' Bloqueado para contagem: ' + r.bloqueados.join(', ') + '.' : ''));
+  /** onde mais há saldo disponível do material (fora dos endereços da requisição que falharam), na ordem da sugestão */
+  function outrosEnderecos(cod, fora) {
+    const m = C.mapa[cod], out = []; if (!m) return out;
+    Object.keys(locsD(m)).forEach(loc => {
+      const lc = C.mapaLoc[loc]; if (!(locsD(m)[loc] > 1e-9) || LOC_FORA_SAIDA.includes(loc) || fora.has(loc) || !lc || lc.blSai || invTrava(m, loc) || C.retidas.has(cod + '|' + loc)) return;
+      if (!loteLig()) { out.push({ loc, q: locsD(m)[loc] }); return; }
+      (lotesD(m)[loc] || []).forEach(l => { if (l.q > 1e-9 && !(l.val && l.val < C.hoje && modoVenc() !== 'Liberar')) out.push(Object.assign({ loc }, l)); });
+    });
+    return out.sort(ordemSaida(ctlSaida(m))).slice(0, 4);
+  }
+  /** Atender: 1) confere as quantidades; 2) entrega na hora (quem retira e assinatura) ou deixa pronta (posição, se usar) */
+  function atenderReqUI(s) {
+    const ts = tarSeparar(s.num).sort((a, b) => a.loc.localeCompare(b.loc, 'pt-BR', { numeric: true })), semSaldo = s.itens.filter(i => i.pend > 0);
+    if (!ts.length) return;
+    const r3 = x => Math.round(x * 1000) / 1000, est = ts.map(t => ({ q: t.q, mot: '', extra: {} }));
+    let modo = '', aceite = null;
+    abrirModal('Atender ' + s.num, '<p class="req-para"><strong>' + esc(s.para) + '</strong> · ' + esc(s.dest) + ' · prazo ' + esc(fmtPrazo(s.prazo)) + seloPrazo(s) + (s.obs ? '<br><span class="nota">' + esc(s.obs) + '</span>' : '') + '</p>' +
+      '<div id="atItens">' + ts.map((t, k) => '<div class="req-item" id="atL' + k + '"><div><span><strong>' + esc(t.desc) + '</strong><br><span class="nota">' + esc(t.cod) + esc(textoLoteTar(t)) + '</span></span><b class="req-end">' + esc(t.loc) + '</b></div>' +
+        '<div class="req-qtd"><button class="btn" type="button" data-men="' + k + '" aria-label="Diminuir">−</button><input type="number" id="atQ' + k + '" min="0" max="' + t.q + '" step="any" inputmode="decimal" value="' + t.q + '" aria-label="Quantidade separada de ' + esc(t.desc) + '"><button class="btn" type="button" data-mai="' + k + '" aria-label="Aumentar">+</button><span>de ' + qtd(t.q) + ' ' + esc(t.un) + '</span></div>' +
+        '<div class="req-porque oculto" id="atP' + k + '"></div></div>').join('') +
+      (semSaldo.length ? '<div class="req-item falta"><strong>Sem saldo</strong><span class="nota">' + semSaldo.map(i => esc(i.desc) + ' ' + qtd(i.pend) + ' ' + esc(i.un)).join(' · ') + '. ' + (geraReqFalta() ? 'Fica em falta, em outra requisição.' : 'Fica só o registro da falta.') + '</span></div>' : '') + '</div>' +
+      '<div id="atPasso2" class="oculto"></div><div class="rodape-form req-acoes" id="atBot"></div>');
+    const total = () => r3(est.reduce((a, x) => a + x.q + Object.values(x.extra).reduce((b, y) => b + y.q, 0), 0));
+    const confere = () => { for (let k = 0; k < ts.length; k++) { const t = ts[k], x = est[k];
+      if (!(x.q >= 0) || x.q > t.q + 1e-9) return t.desc + ': de 0 a ' + qtd(t.q) + ' ' + t.un + '.';
+      if (x.q < t.q - 1e-9 && !x.mot) return t.desc + ': diga por que separou ' + qtd(x.q) + ' de ' + qtd(t.q) + '.';
+      const ex = r3(Object.values(x.extra).reduce((b, y) => b + y.q, 0)); if (ex > r3(t.q - x.q) + 1e-9) return t.desc + ': do outro endereço, no máximo ' + qtd(r3(t.q - x.q)) + ' ' + t.un + '.';
+      const passou = Object.values(x.extra).find(y => y.q > y.o.q + 1e-9 || y.q < 0); if (passou) return t.desc + ': em ' + passou.o.loc + ' há ' + qtd(passou.o.q) + ' ' + t.un + '.'; } return ''; };
+    const botoes = () => {
+      const T = total(), bt = $('#atBot');
+      bt.innerHTML = modo ? '<button class="btn" type="button" id="atVolta">Voltar</button><button class="btn prim" type="button" id="atOk">' + (modo === 'entregar' ? 'Confirmar entrega' : 'Pronta para retirar') + '</button>' :
+        T > 0 ? (pode('saida') ? '<button class="btn prim" type="button" data-modo="entregar">Entregar agora</button>' : '') + '<button class="btn" type="button" data-modo="pronta">Deixar pronta para depois</button>' :
+          '<button class="btn prim" type="button" id="atOk">Encerrar sem entregar</button>';
+      $$('[data-modo]', bt).forEach(b => b.onclick = () => passo2(b.dataset.modo, b));
+      if ($('#atVolta')) $('#atVolta').onclick = () => { modo = ''; aceite = null; $('#atPasso2').classList.add('oculto'); $('#atItens').classList.remove('oculto'); botoes(); };
+      if ($('#atOk')) $('#atOk').onclick = e => salvar(e.target);
+    };
+    // motivo de ter separado menos e, na falta, os outros endereços com saldo
+    const porque = k => {
+      const t = ts[k], x = est[k], p = $('#atP' + k), menos = r3(t.q - x.q);
+      if (!(menos > 1e-9)) { x.mot = ''; x.extra = {}; p.classList.add('oculto'); p.innerHTML = ''; return; }
+      if (x.mot !== MOT_FALTA) x.extra = {};
+      const fora = new Set(ts.filter((y, j) => y.cod === t.cod && (j === k || est[j].mot === MOT_FALTA)).map(y => y.loc)), O = x.mot === MOT_FALTA ? outrosEnderecos(t.cod, fora) : [];
+      p.classList.remove('oculto');
+      p.innerHTML = '<b>Por que ' + (menos === t.q ? 'nenhum' : 'só ' + qtd(x.q)) + '?</b><div class="op-botoes req-2" role="group" aria-label="Motivo">' + [MOT_FALTA, MOT_MENOS].map(m => '<button type="button" class="btn' + (x.mot === m ? ' prim' : '') + '" data-mot="' + m + '" aria-pressed="' + (x.mot === m) + '">' + m + '</button>').join('') + '</div>' +
+        (O.length ? '<span class="nota">Tem em outro endereço. Se pegar de lá, informe quanto:</span>' + O.map((o, j) => '<label class="req-outro"><span><b>' + esc(o.loc) + '</b> · ' + qtd(o.q) + ' ' + esc(t.un) + (o.lote || o.val ? ' · lote ' + esc(o.lote || 's/ lote') : '') + '</span><input type="number" min="0" max="' + Math.min(o.q, menos) + '" step="any" inputmode="decimal" placeholder="0" data-ex="' + j + '" value="' + ((x.extra[o.loc + '|' + (o.lote || '') + '|' + (o.ent || '')] || {}).q || '') + '"></label>').join('') : '') +
+        (x.mot === MOT_FALTA ? '<span class="nota">A falta fica registrada' + (sim(cfgReq('divergência pede inventário')) ? ' e a contagem deste material em ' + esc(t.loc) + ' é pedida sozinha.' : '.') + '</span>' : '');
+      $$('[data-mot]', p).forEach(b => b.onclick = () => { x.mot = b.dataset.mot; porque(k); botoes(); });
+      $$('[data-ex]', p).forEach(i => i.oninput = () => { const o = O[+i.dataset.ex], c = o.loc + '|' + (o.lote || '') + '|' + (o.ent || ''), q = num(i.value); if (q) x.extra[c] = { o, q }; else delete x.extra[c]; botoes(); });
+    };
+    ts.forEach((t, k) => { const i = $('#atQ' + k), ler = () => { est[k].q = i.value === '' ? NaN : r3(num(i.value)); porque(k); botoes(); };
+      i.oninput = ler;
+      $('#atL' + k + ' [data-men]').onclick = () => { i.value = Math.max(r3((num(i.value) || 0) - 1), 0); ler(); };
+      $('#atL' + k + ' [data-mai]').onclick = () => { i.value = Math.min(r3((num(i.value) || 0) + 1), t.q); ler(); }; });
+    const linhas = () => { const L = {}; ts.forEach((t, k) => { const q = r3(est[k].q + Object.values(est[k].extra).reduce((b, y) => b + y.q, 0)); if (!(q > 0)) return; const l = L[t.cod] = L[t.cod] || { desc: t.desc, un: t.un, q: 0 }; l.q = r3(l.q + q); }); return Object.values(L); };
+    const passo2 = (m, b) => {
+      const er = confere(); if (er) { toast(er, 'erro'); return; }
+      if (m === 'pronta' && !usaPosicao()) { modo = m; salvar(b); return; }
+      modo = m; const p = $('#atPasso2');
+      p.innerHTML = '<div class="req-item"><div><strong>' + (m === 'entregar' ? 'Vai levar' : 'Separado') + '</strong></div>' + linhas().map(l => '<div class="req-linha"><span>' + esc(l.desc) + '</span><b>' + qtd(l.q) + ' ' + esc(l.un) + '</b></div>').join('') + '</div>' + (m === 'entregar' ? htmlAceite(s) : '<h4>Onde você deixou?</h4>' + htmlPosicoes(s.num, ''));
+      $('#atItens').classList.add('oculto'); p.classList.remove('oculto');
+      if (m === 'entregar') aceite = ligarAceite(s); else ligarPosicoes();
+      botoes();
+    };
+    const salvar = async b => {
+      const er = confere(); if (er) { modo = ''; toast(er, 'erro'); return; }
+      const d = { numero: s.num, modo: modo || 'entregar', itens: ts.map((t, k) => ({ numero: t.num, quantidade: est[k].q, motivo: est[k].mot })), extras: [] };
+      ts.forEach((t, k) => Object.values(est[k].extra).forEach(y => d.extras.push({ codigo: t.cod, local: y.o.loc, quantidade: y.q, lote: y.o.lote || '', validade: y.o.val || '', entradaLote: loteLig() ? y.o.ent || '' : '' })));
+      if (modo === 'entregar') { const a = aceite(linhas()); if (!a) return; Object.assign(d, a); }
+      if (modo === 'pronta' && usaPosicao()) { d.posicao = $('#rqPos').value.trim().toUpperCase(); if (!d.posicao) { toast('Escolha a posição.', 'erro'); return; } }
+      const r = await gravar('atenderRequisicao', d, b, r => r.etapa === 'Pronta' ? s.num + ' pronta para retirar.' : r.documento ? s.num + ' entregue para ' + d.pessoa + '.' : s.num + (r.etapa === 'Em falta' ? ' ficou em falta.' : ' encerrada.'));
+      if (!r) { if (modo === 'pronta' && !usaPosicao()) modo = ''; return; }
+      fecharModal();
+      // resumo só quando houve falta
+      if (!r.nova && !r.faltas.length) return;
+      const F = C.faltas.filter(f => r.faltas.includes(f.num)), N = r.nova ? reqDe(r.nova) : null, foi = N ? filaReq(N) : '';
+      const bl = (tit, txt) => '<div class="req-item"><strong>' + tit + '</strong><span class="nota">' + txt + '</span></div>';
+      abrirModal(s.num + (r.etapa === 'Pronta' ? ' pronta' : r.documento ? ' entregue' : r.etapa === 'Em falta' ? ' em falta' : ' encerrada'),
+        F.map(f => bl('Falta registrada', esc(f.desc) + ': ' + qtd(f.q) + ' ' + esc(f.un) + ' em ' + esc(f.loc) + (f.sit === 'Em contagem' ? '. Contagem aberta: ' + esc(f.inv) + '.' : f.sit === 'Aguardando contagem' ? '. A contagem abre quando a outra requisição deste endereço for atendida.' : '.'))).join('') +
+        (N ? bl(esc(N.num) + (foi === 'atender' ? ' já na fila Atender' : ' em falta'), N.itens.map(i => esc(i.desc) + ' ' + qtd(i.q) + ' ' + esc(i.un)).join(' · ') + ' para ' + esc(N.para) + (foi === 'atender' ? '. Já há saldo para separar.' : ', esperando saldo.')) : '') +
+        '<div class="rodape-form"><button class="btn prim" type="button" id="atFim">Entendi</button></div>', 'peq');
+      $('#atFim').onclick = fecharModal;
+    };
+    botoes();
+  }
+  /** entrega do que ficou pronto; se levar menos, o resto volta ao endereço e a requisição conclui */
+  function entregarReqUI(s) {
+    const its = s.itens.filter(i => i.pronto > 0), ts = tarProntas(s.num).sort((a, b) => a.num.localeCompare(b.num)), onde = {}; if (!its.length) return;
+    abrirModal('Entregar ' + s.num, '<div class="req-entrega"><div><p class="req-para">' + (s.pos ? '<b class="req-end">' + esc(s.pos) + '</b> ' : '') + '<strong>' + esc(s.para) + '</strong> · ' + esc(s.dest) + '</p>' +
+      its.map((i, k) => '<div class="req-item"><div><span><strong>' + esc(i.desc) + '</strong><br><span class="nota">' + esc(i.codigo) + '</span></span></div><div class="req-qtd"><input type="number" id="reQ' + k + '" min="0" max="' + i.pronto + '" step="any" inputmode="decimal" value="' + i.pronto + '" aria-label="Quantidade entregue de ' + esc(i.desc) + '"><span>de ' + qtd(i.pronto) + ' ' + esc(i.un) + '</span></div></div>').join('') + '<div id="reVolta"></div></div>' +
+      '<div>' + htmlAceite(s) + '</div></div><div class="rodape-form"><button class="btn" type="button" id="reNao">Voltar</button><button class="btn prim" type="button" id="reSim">Confirmar entrega</button></div>');
+    const aceite = ligarAceite(s), le = () => its.map((i, k) => ({ i, codigo: i.codigo, quantidade: num($('#reQ' + k).value) }));
+    const volta = () => { // mesma divisão do servidor: a entrega consome as separações na ordem do número
+      const resta = {}; le().forEach(x => { resta[x.codigo] = x.quantidade; });
+      const V = ts.map(t => { const q = Math.min(t.pronto, Math.max(resta[t.cod] || 0, 0)); resta[t.cod] = (resta[t.cod] || 0) - q; return [t, Math.round((t.pronto - q) * 1000) / 1000]; }).filter(x => x[1] > 1e-9);
+      $('#reVolta').innerHTML = V.length ? '<h4>O que não vai volta para o endereço</h4>' + V.map(x => htmlVolta(x[0], x[1], 'rv' + x[0].num)).join('') : '';
+      V.forEach(x => { const i = document.getElementById('rv' + x[0].num); if (onde[x[0].num]) i.value = onde[x[0].num]; const g = () => { onde[x[0].num] = i.value.trim().toUpperCase(); }; i.addEventListener('input', g); i.addEventListener('change', g); });
+    };
+    its.forEach((i, k) => { $('#reQ' + k).oninput = volta; });
+    $('#reNao').onclick = fecharModal;
+    $('#reSim').onclick = async e => {
+      const L = le(), ruim = L.find(x => !(x.quantidade >= 0) || x.quantidade > x.i.pronto + 1e-9), vai = L.filter(x => x.quantidade > 0);
+      if (ruim) { toast(ruim.i.desc + ': de 0 a ' + qtd(ruim.i.pronto) + ' ' + ruim.i.un + '.', 'erro'); return; }
+      if (!vai.length) { toast('Se ninguém vai retirar, cancele a requisição.', 'erro'); return; }
+      const a = aceite(vai.map(x => ({ desc: x.i.desc, q: x.quantidade, un: x.i.un }))); if (!a) return;
+      const r = await gravar('entregarRequisicao', Object.assign({ numero: s.num, itens: vai.map(x => ({ codigo: x.codigo, quantidade: x.quantidade })), destinos: onde }, a), e.target, r => s.num + ' entregue para ' + a.pessoa + '.' + (r.voltou ? ' O resto voltou ao endereço.' : ''));
       if (r) fecharModal();
     };
   }
 
   // ------------------------------------------------------------------ TAREFAS DE ESTOQUE (WMS → Tarefas)
-  // Separação (S01, da requisição), entrega de EPI (S02/S03) e armazenagem (T01, da entrada no RECEBIMENTO). A tarefa reserva o saldo;
+  // Entrega de EPI (S02/S03) e armazenagem (T01, da entrada no RECEBIMENTO). A requisição (S01) se atende na tela Requisição. A tarefa reserva o saldo;
   // o almoxarife pega e confirma (pode fazer menos, com motivo) e a confirmação grava o movimento.
   // Servidor: pegarTarefas / confirmarTarefas (módulo tarefas) e cancelarTarefas (especial cancelarTarefa).
   const TAR_VISTAS = [['abertas', 'Abertas', t => t.status === 'Aberta' || t.status === 'Em execução'], ['minhas', 'Comigo', t => t.status === 'Em execução' && t.resp === C.eu.nome],
     ['aprov', 'Aguardando aprovação', t => t.status === 'Aguardando aprovação'], ['feitas', 'Concluídas', t => t.status === 'Concluída'], ['canc', 'Canceladas', t => t.status === 'Cancelada']];
-  const TAR_TIPOS = [['', 'Todos os tipos'], ['sep', 'Separação (requisição)'], ['epi', 'Entrega de EPI'], ['arm', 'Armazenagem (entrada)'], ['dev', 'Devolução de prontos']];
-  const tipoTar = t => t.mov === 'T01' ? (t.dados.devolve ? 'dev' : 'arm') : t.mov === 'S02' || t.mov === 'S03' ? 'epi' : 'sep';
+  const TAR_TIPOS = [['', 'Todos os tipos'], ['arm', 'Armazenagem (entrada)'], ['epi', 'Entrega de EPI']];
+  const tipoTar = t => t.mov === 'T01' ? 'arm' : t.mov === 'S02' || t.mov === 'S03' ? 'epi' : 'sep';
   const TAR_COR = { 'Aberta': 'maximo', 'Em execução': 'repor', 'Aguardando aprovação': 'inativo', 'Concluída': 'ok', 'Cancelada': 'zerado' };
-  const levaPara = t => ['arm', 'dev'].includes(tipoTar(t)); // tarefa que guarda num endereço de destino
-  const TAR_MOTIVOS = { sep: [['Falta no endereço', 'Falta no endereço (procura outro ou fica pendente)'], ['Não precisa mais', 'Não precisa mais (sai do pedido)']],
+  const levaPara = t => tipoTar(t) === 'arm'; // tarefa que guarda num endereço de destino
+  const TAR_MOTIVOS = {
     epi: [['Pedido menor', 'Pedido menor (volta ao disponível)'], ['Falta no endereço', 'Falta no endereço (bloqueia para inventário)']],
-    dev: [['Armazenar o resto depois', 'Guardar o resto depois (nova tarefa)'], ['Falta em prontos', 'Não achei em prontos (bloqueia o endereço para contagem)']],
     arm: [['Armazenar o resto depois', 'Armazenar o resto depois (nova tarefa)'], ['Falta no recebimento', 'Falta no recebimento (o resto fica no RECEBIMENTO)']] };
   const hm = s => { const t = String(s || ''); return t ? fmtD(t) + ' ' + t.slice(11, 16) : ''; };
   const textoLoteTar = t => t.lote || t.val ? ' · lote ' + (t.lote || 's/ lote') + (t.val ? ' · vence ' + fmtCurto(t.val) : '') : '';
-  const seloTar = t => tipoTar(t) === 'dev' ? '<span class="selo repor">Devolver à prateleira</span>' : tipoTar(t) === 'arm' ? '<span class="selo t-entrada">Armazenagem · ' + esc(t.dados.entrada || 'E') + '</span>'
+  const seloTar = t => tipoTar(t) === 'arm' ? '<span class="selo t-entrada">Armazenagem · ' + esc(t.dados.entrada || 'E') + '</span>'
     : tipoTar(t) === 'epi' ? '<span class="selo repor">Entrega EPI · ' + esc(t.mov) + '</span>' : '<span class="selo t-saida">Separação · ' + esc(t.mov) + '</span>';
   /** cabeçalho do grupo: requisição (pessoa · centro de custo), entrega de EPI (pessoa · motivo) ou entrada (NF · fornecedor) */
   const cabTar = t0 => tipoTar(t0) === 'arm' ? 'Entrada ' + (t0.dados.entrada || '') + (t0.dados.nf ? ' · NF ' + t0.dados.nf : '') + (t0.dados.fornecedor ? ' · ' + t0.dados.fornecedor : '')
@@ -2973,7 +3086,7 @@
     const grava = gravaMod('tarefas'), cancela = pode('cancelarTarefa');
     const vis = TAR_VISTAS.find(x => x[0] === V.vista) || TAR_VISTAS[0];
     const b = norm(V.busca), doTipo = t => !V.tipo || tipoTar(t) === V.tipo;
-    const lista = C.tarefas.filter(vis[2]).filter(doTipo).filter(t => !b || norm([t.rq, t.num, t.cod, t.desc, t.loc, t.para, t.pessoa, t.dest, t.resp, t.lote, t.dados.nf, t.dados.fornecedor].join(' ')).includes(b));
+    const lista = C.tarefas.filter(t => tipoTar(t) !== 'sep').filter(vis[2]).filter(doTipo).filter(t => !b || norm([t.rq, t.num, t.cod, t.desc, t.loc, t.para, t.pessoa, t.dest, t.resp, t.lote, t.dados.nf, t.dados.fornecedor].join(' ')).includes(b));
     const grupos = {}; lista.forEach(t => { (grupos[t.rq] = grupos[t.rq] || []).push(t); });
     // fila: urgente, prazo mais próximo, quem pediu antes; os outros documentos vêm depois, pelo número
     const ordemRq = (a, b2) => { const x = reqDe(a), y = reqDe(b2); return x && y ? ordemFila(x, y) : x ? -1 : y ? 1 : a.localeCompare(b2); };
@@ -2990,12 +3103,12 @@
         (t.status === 'Concluída' ? ' · confirmada ' + esc(hm(t.confEm)) + ' por ' + esc(t.confPor) + (t.doc ? ' · ' + esc(t.doc) : '') : t.status === 'Cancelada' ? ' · cancelada por ' + esc(t.cancPor) + ': ' + esc(t.motCanc) : '') + '</div>' +
       (grava && exec(t) ? '<div class="tar-acoes">' + (t.status === 'Em execução' && t.resp === C.eu.nome ? '<button class="btn peq" type="button" data-tsolta="' + esc(t.num) + '">Devolver à fila</button>' :
         t.status === 'Aberta' ? '<button class="btn peq" type="button" data-tpega="' + esc(t.num) + '">Pegar</button>' : '') +
-        '<button class="btn peq prim" type="button" data-tconf="' + esc(t.num) + '">' + (tipoTar(t) === 'sep' ? 'Separar' : 'Confirmar') + '</button></div>' : '') + '</div>'; };
-    const ligadas = [tarefasLig() ? 'requisição' : '', tarefasEpiLig() ? 'entrega de EPI' : '', tarefasEntLig() ? 'entrada' : ''].filter(Boolean);
+        '<button class="btn peq prim" type="button" data-tconf="' + esc(t.num) + '">' + 'Confirmar' + '</button></div>' : '') + '</div>'; };
+    const ligadas = [tarefasEpiLig() ? 'entrega de EPI' : '', tarefasEntLig() ? 'entrada' : ''].filter(Boolean);
     el.innerHTML = '<h2 class="secao">WMS · Tarefas de estoque</h2>' +
       (!ligadas.length ? '<p class="msg erro" style="box-shadow:none">As tarefas estão desligadas (WMS → Estratégia). Ainda dá para concluir ou cancelar as que ficaram abertas.</p>' :
-        '<p class="nota">Tarefas ligadas: ' + ligadas.join(', ') + '. Cada tarefa reserva o saldo. Pegue a tarefa, faça o serviço e confirme.' + (tarefasLig() ? ' Na requisição, o material separado vai para PRONTOS e a baixa sai na entrega.' : '') + '</p>') +
-      '<div class="tar-barra"><div class="lay-modo tar-vistas" role="group" aria-label="Filtro">' + TAR_VISTAS.map(x => { const n = C.tarefas.filter(x[2]).filter(doTipo).length;
+        '<p class="nota">Tarefas ligadas: ' + ligadas.join(', ') + '. Pegue a tarefa, faça o serviço e confirme.' + (tarefasLig() ? ' As requisições são atendidas em Lançar → Requisição.' : '') + '</p>') +
+      '<div class="tar-barra"><div class="lay-modo tar-vistas" role="group" aria-label="Filtro">' + TAR_VISTAS.map(x => { const n = C.tarefas.filter(t => tipoTar(t) !== 'sep').filter(x[2]).filter(doTipo).length;
         return '<button type="button" data-tvista="' + x[0] + '" class="' + (x[0] === vis[0] ? 'ativo' : '') + '" aria-pressed="' + (x[0] === vis[0]) + '">' + x[1] + ' <span class="tar-n">' + n + '</span></button>'; }).join('') + '</div>' +
       '<select id="tTipo" aria-label="Tipo de tarefa">' + TAR_TIPOS.map(x => '<option value="' + x[0] + '"' + (x[0] === V.tipo ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' +
       '<input type="search" id="tBusca" placeholder="Buscar documento, material, endereço, pessoa…" value="' + esc(V.busca) + '"></div>' +
@@ -3006,8 +3119,8 @@
           '<br><span class="nota">criada ' + esc(hm(t0.criada)) + ' por ' + esc(t0.criadaPor) + (s && s.obs ? ' · ' + esc(s.obs) : '') + ' · ' + ts.length + (ts.length > 1 ? ' tarefas' : ' tarefa') + '</span></div>' +
           '<div class="tar-acoes">' + (ab.length ? '<button class="btn peq" type="button" data-timp="' + esc(rq) + '">Imprimir</button>' : '') +
           (grava && ab.some(t => t.status === 'Aberta') ? '<button class="btn peq" type="button" data-tpega="' + esc(ab.filter(t => t.status === 'Aberta').map(t => t.num).join(',')) + '">Pegar todas</button>' : '') +
-          (grava && ab.length > 1 ? '<button class="btn peq prim" type="button" data-tconf="' + esc(abNum) + '">' + (tipoTar(t0) === 'sep' ? 'Separar tudo' : 'Confirmar todas') + '</button>' : '') +
-          (cancela && tipoTar(t0) !== 'dev' && ts.some(t => t.aberta) ? '<button class="btn peq perigo" type="button" data-tcanc="' + esc(ts.filter(t => t.aberta).map(t => t.num).join(',')) + '">Cancelar</button>' : '') + '</div></div>' +
+          (grava && ab.length > 1 ? '<button class="btn peq prim" type="button" data-tconf="' + esc(abNum) + '">' + 'Confirmar todas' + '</button>' : '') +
+          (cancela && ts.some(t => t.aberta) ? '<button class="btn peq perigo" type="button" data-tcanc="' + esc(ts.filter(t => t.aberta).map(t => t.num).join(',')) + '">Cancelar</button>' : '') + '</div></div>' +
           '<div class="tar-grade">' + ts.map(card).join('') + '</div></div>';
       }).join('') : '<div class="vazio">Nenhuma tarefa ' + (vis[0] === 'abertas' ? 'aberta' : 'nesta lista') + (b || V.tipo ? ' com esse filtro' : '') + '.</div>');
     $$('[data-tvista]', el).forEach(x => x.onclick = () => { V.vista = x.dataset.tvista; renderTarefas(); });
@@ -3018,8 +3131,8 @@
     $$('[data-tsolta]', el).forEach(x => x.onclick = () => gravar('pegarTarefas', { numeros: nums(x.dataset.tsolta), soltar: true }, x, 'Tarefa devolvida à fila.'));
     $$('[data-tconf]', el).forEach(x => x.onclick = () => confirmarTarefasUI(nums(x.dataset.tconf).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean)));
     $$('[data-tcanc]', el).forEach(x => x.onclick = async () => {
-      const ts = nums(x.dataset.tcanc).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean), arm = ts.some(t => tipoTar(t) === 'arm'), sepC = ts.some(t => tipoTar(t) === 'sep');
-      const motivo = window.prompt('Cancelar ' + ts.length + ' tarefa(s)? ' + (arm ? 'O material continua no RECEBIMENTO (transfira manualmente).' : sepC ? 'A quantidade sai do pedido da requisição.' : 'O saldo reservado volta a ficar disponível.') + ' Motivo:', '');
+      const ts = nums(x.dataset.tcanc).map(n => C.tarefas.find(t => t.num === n)).filter(Boolean), arm = ts.some(t => tipoTar(t) === 'arm');
+      const motivo = window.prompt('Cancelar ' + ts.length + ' tarefa(s)? ' + (arm ? 'O material continua no RECEBIMENTO (transfira manualmente).' : 'O saldo reservado volta a ficar disponível.') + ' Motivo:', '');
       if (motivo === null) return;
       if (!motivo.trim()) { toast('Informe o motivo do cancelamento.', 'erro'); return; }
       await gravar('cancelarTarefas', { numeros: ts.map(t => t.num), motivo: motivo.trim() }, x, 'Tarefa(s) cancelada(s).');
@@ -3033,29 +3146,24 @@
   /** confirmação de tarefas do mesmo documento: quantidade, motivo da diferença, leitura do endereço; armazenagem: destino; EPI: assinatura */
   function confirmarTarefasUI(ts) {
     if (!ts.length) return;
-    const tp = tipoTar(ts[0]), dev = tp === 'dev', arm = tp === 'arm' || dev, epi = tp === 'epi', sep = tp === 'sep', rq = ts[0].rq, S = sep ? reqDe(rq) : null;
+    const tp = tipoTar(ts[0]), arm = tp === 'arm', epi = tp === 'epi', rq = ts[0].rq;
     ts = ts.filter(t => tipoTar(t) === tp);
-    // a posição só é pedida quando esta confirmação termina a separação
-    const fecha = sep && C.tarefas.filter(t => t.rq === rq && t.mov === 'S01' && t.aberta).length === ts.length;
     ts = ts.slice().sort((a, b) => (a.para || a.loc).localeCompare(b.para || b.loc, 'pt-BR', { numeric: true }));
     const movTxt = arm ? 'a transferência <strong>T01</strong> do RECEBIMENTO para o destino' : 'a saída <strong>' + esc(ts[0].mov) + ' · ' + esc(rq) + '</strong>';
-    abrirModal(sep ? 'Separar ' + rq : dev ? 'Guardar na prateleira · ' + rq : 'Confirmar ' + (ts.length > 1 ? ts.length + ' tarefas' : 'tarefa ' + ts[0].num) + ' · ' + rq,
-      (sep ? '<p>Para <strong>' + esc(S ? S.para : ts[0].pessoa) + '</strong>' + (S ? ' · prazo ' + esc(fmtPrazo(S.prazo)) + seloPrazo(S) : '') + '</p>' : dev ? '<p>Guardar de volta o material da requisição <strong>' + esc(rq) + '</strong>, que foi cancelada.</p>' : '<p>' + (arm ? 'Armazenar a entrada <strong>' + esc(rq) + '</strong>' : 'Entregar para <strong>' + esc(ts[0].pessoa) + '</strong>' + (epi ? '' : ' · ' + esc(ts[0].dest))) + '. A confirmação grava ' + movTxt + ' com a data de hoje' +
-        (epi && assinaEPI() ? ' e pede a assinatura de ' + esc(ts[0].pessoa) : '') + '.</p>') +
+    abrirModal('Confirmar ' + (ts.length > 1 ? ts.length + ' tarefas' : 'tarefa ' + ts[0].num) + ' · ' + rq,
+      '<p>' + (arm ? 'Armazenar a entrada <strong>' + esc(rq) + '</strong>' : 'Entregar para <strong>' + esc(ts[0].pessoa) + '</strong>' + (epi ? '' : ' · ' + esc(ts[0].dest))) + '. A confirmação grava ' + movTxt + ' com a data de hoje' +
+        (epi && assinaEPI() ? ' e pede a assinatura de ' + esc(ts[0].pessoa) : '') + '.</p>' +
       ts.map((t, k) => '<div class="tar-conf"><div><strong>' + esc(t.num) + '</strong> · <strong>' + esc(t.cod) + '</strong> ' + esc(t.desc) + '<br><span class="nota">De ' + esc(t.loc) + (arm ? ' → para ' + esc(t.para) : '') + esc(textoLoteTar(t)) + ' · tarefa de ' + qtd(t.q) + ' ' + esc(t.un) + '</span></div>' +
         '<div class="form-grade"><div class="campo"><label for="tcEnd' + k + '">' + (arm ? 'Endereço de destino' : 'Endereço lido (opcional)') + '</label><input type="text" id="tcEnd' + k + '" data-scan="1" ' + (arm ? 'value="' + esc(t.para) + '"' : 'placeholder="' + esc(t.loc) + '"') + ' autocomplete="off"></div>' +
         '<div class="campo"><label for="tcQ' + k + '">Qtd ' + (arm ? 'armazenada' : 'separada') + ' (' + esc(t.un) + ')</label><input type="number" id="tcQ' + k + '" min="0" max="' + t.q + '" step="any" value="' + t.q + '"></div>' +
         '<div class="campo oculto" id="tcMb' + k + '"><label for="tcM' + k + '">Motivo da diferença</label><select id="tcM' + k + '"><option value="">Selecione…</option>' +
           TAR_MOTIVOS[tp].map(x => '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>').join('') + '</select></div></div>' +
         '<p class="nota tar-err" id="tcE' + k + '" aria-live="polite"></p></div>').join('') +
-      (sep && S && nPend(S) ? '<div class="req-item falta"><strong>Ainda faltam</strong><span class="nota">' + S.itens.filter(i => i.pend > 0).map(i => esc(i.desc) + ' ' + qtd(i.pend) + ' ' + esc(i.un)).join(' · ') + '. Ficam pendentes na requisição.</span></div>' : '') +
-      (fecha ? '<h4>Onde você deixou?</h4>' + htmlPosicoes(rq, S ? S.pos : '') : '') +
       '<div class="campo" style="margin-top:10px"><label for="tcObs">Observação</label><input type="text" id="tcObs" maxlength="500"></div>' +
-      '<div class="rodape-form"><button class="btn" type="button" id="tcCanc">Cancelar</button><button class="btn prim" type="button" id="tcOk">' + (sep ? (fecha ? 'Pronta para retirar' : 'Confirmar separação') : dev ? 'Guardei no lugar' : arm ? 'Confirmar e gerar T01' : epi && assinaEPI() ? 'Assinar e confirmar' : 'Confirmar e gerar ' + esc(ts[0].mov)) + '</button></div>');
+      '<div class="rodape-form"><button class="btn" type="button" id="tcCanc">Cancelar</button><button class="btn prim" type="button" id="tcOk">' + (arm ? 'Confirmar e gerar T01' : epi && assinaEPI() ? 'Assinar e confirmar' : 'Confirmar e gerar ' + esc(ts[0].mov)) + '</button></div>');
     const ajusta = k => { const q = num($('#tcQ' + k).value); $('#tcMb' + k).classList.toggle('oculto', !(q < ts[k].q - 1e-9)); $('#tcE' + k).textContent = ''; };
     ts.forEach((t, k) => { $('#tcQ' + k).oninput = () => ajusta(k); $('#tcEnd' + k).oninput = () => { $('#tcE' + k).textContent = ''; }; $('#tcM' + k).onchange = () => { $('#tcE' + k).textContent = ''; }; });
     $('#tcCanc').onclick = fecharModal;
-    if (fecha) ligarPosicoes(p => { $('#tcOk').textContent = p ? 'Pronta para retirar' : 'Confirmar sem posição'; });
     $('#tcOk').onclick = async e => {
       let ruim = false;
       const itens = ts.map((t, k) => {
@@ -3070,14 +3178,13 @@
       });
       if (ruim) return;
       const dados = { itens, observacao: $('#tcObs').value.trim() };
-      if (fecha && $('#rqPos').value.trim()) dados.posicao = $('#rqPos').value.trim().toUpperCase();
       if (epi && assinaEPI() && itens.some(i => i.quantidade > 0)) {
         const ass = await coletarAssinatura(ts[0].pessoa, itens.filter(i => i.quantidade > 0).map(i => { const t = ts.find(x => x.num === i.numero); return { codigo: t.cod, quantidade: i.quantidade, ca: t.ca || '—' }; }), C.hoje, ts[0].dados.motivo || '');
         if (!ass) return;
         Object.assign(dados, { assinatura: ass.imagem, declaracao: ass.declaracao, dispositivo: navigator.userAgent });
       }
       const r = await gravar('confirmarTarefas', dados, e.target && document.body.contains(e.target) ? e.target : null,
-        r => (sep ? (r.etapa === 'Pronta' ? rq + ' pronta para retirar em ' + (dados.posicao || S.pos) + '.' : r.documento ? 'Separado: material em PRONTOS.' : 'Tarefa encerrada sem material.') : r.documento ? 'Confirmado. ' + (arm ? 'Transferência ' : 'Saída ') + r.documento + ' gravada.' : 'Tarefa(s) encerrada(s) sem movimento.') +
+        r => (r.documento ? 'Confirmado. ' + (arm ? 'Transferência ' : 'Saída ') + r.documento + ' gravada.' : 'Tarefa(s) encerrada(s) sem movimento.') +
           (r.restos ? ' Criada tarefa com o resto.' : '') + (r.bloqueados && r.bloqueados.length ? ' Endereço bloqueado para inventário: ' + r.bloqueados.join(', ') + '.' : ''));
       if (r) fecharModal();
     };
@@ -6482,7 +6589,7 @@
     ['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)', 'Não', 'Na saída, sugere o lote e o endereço pelo controle de saída do material'],
     ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
     ['Armazenagem: estratégia de entrada', 'Não', 'Na entrada e na transferência, sugere o endereço pela estratégia de cada material'],
-    ['Armazenagem: tarefas na requisição (S01)', 'Não', 'A requisição reserva o saldo e gera tarefas de separação; o material separado fica em PRONTOS e a baixa (S01) sai na entrega'],
+    ['Armazenagem: tarefas na requisição (S01)', 'Não', 'A requisição reserva o saldo e é atendida na fila de Requisição; a baixa (S01) sai na entrega'],
     ['Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Não', 'A entrega de EPI reserva o saldo e vira tarefa; a pessoa assina e a saída sai na confirmação'],
     ['Armazenagem: tarefas na entrada (E01/E02/E05)', 'Não', 'A entrada vai para o RECEBIMENTO e gera a tarefa de armazenagem; a confirmação faz a transferência (T01)']
   ];
@@ -6494,7 +6601,7 @@
   const ARMZ_NOTAS = {
     'Armazenagem: tarefas na entrega de EPI (S02/S03)': 'Sim: a tela Entrega de EPI cria a tarefa (sem assinar) e reserva o saldo; na confirmação (WMS → Tarefas) a pessoa assina e a saída S02/S03 é gravada. Só desliga sem tarefa de EPI aberta.',
     'Armazenagem: tarefas na entrada (E01/E02/E05)': 'Sim: a entrada grava o saldo no RECEBIMENTO (não sai daí) e a tarefa leva para o endereço escolhido ou sugerido; na confirmação dá para trocar o destino. Armazenou menos: "Armazenar o resto depois" cria outra tarefa; "Falta no recebimento" deixa o resto no RECEBIMENTO. Devolução (E03/E04) e importação continuam diretas.',
-    'Armazenagem: tarefas na requisição (S01)': 'Sim: a requisição é por etapas (Pedida, Separada, Pronta, Entregue). O que não tem saldo fica pendente e é reservado quando o material chega. Assinatura, posições e limite de dias em prontos ficam em Administração → Configurações. Só desliga sem requisição em aberto.',
+    'Armazenagem: tarefas na requisição (S01)': 'Sim: a requisição reserva o saldo e é atendida em Lançar → Requisição (Atender, Entregar, Em falta). O que não tem saldo fica em falta e entra na fila quando o material chega. As opções ficam em Administração → Configurações. Só desliga sem requisição em aberto.',
     'Armazenagem: estratégia de entrada': 'Sim: o endereço vem sugerido e a quantidade é dividida quando não cabe num só; o operador pode trocar.',
     'Armazenagem: saldo por lote e validade': 'Sim: na saída e na transferência escolhe-se o lote (sugere o que vence primeiro; sem validade, o que entrou antes) e a quantidade é dividida entre lotes. Inventário conta por lote.',
     'Armazenagem: saída de lote vencido': 'Bloquear: não sai (só descarte e transferência). Avisar: mostra e deixa lançar (fica na observação). Liberar: sem conferência. Vale com o saldo por lote ligado.',
@@ -7456,7 +7563,10 @@
         ['Requisição: assinatura na retirada', 'simnao', 'Com as tarefas na requisição ligadas. Sim = quem retira assina na tela. Não = fica só o nome'],
         ['Requisição: outra pessoa pode retirar', 'simnao', 'Requisição para uma pessoa: Sim = outra pode retirar no lugar dela, com aceite no próprio nome. Não = só a pessoa do pedido'],
         ['Requisição: limite de dias em prontos', 'number', 'Material pronto e não retirado há mais dias que isto aparece no sino'],
-        ['Requisição: posições de prontos', 'text', 'Onde fica o material separado, separado por vírgula. Ex.: P-01, P-02, P-03'],
+        ['Requisição: depois da falta', 'opcoes:Nova requisição|Encerrar', 'Nova requisição = o que faltou vira outra requisição, que espera o saldo. Encerrar = o atendimento encerra e fica só o registro'],
+        ['Requisição: divergência pede inventário', 'simnao', 'Quem separa não achou o material. Sim = abre sozinha a contagem dele naquele endereço. Não = a contagem se pede em Requisição → Faltas'],
+        ['Requisição: posição em prontos', 'simnao', 'Sim = ao deixar pronta, informa a posição (P-01…). Não = só Pronta, com o nome da pessoa'],
+        ['Requisição: posições de prontos', 'text', 'Só com a posição ligada. Separadas por vírgula. Ex.: P-01, P-02, P-03'],
         ['Prazo padrão de empréstimo (dias)', 'number', 'Devolução prevista sugerida no empréstimo de ferramenta'],
         ['Assinatura no empréstimo de ferramentas', 'simnao', 'Sim = o funcionário assina o termo de responsabilidade na tela ao retirar a ferramenta'],
         ['Assinatura na entrega de EPI', 'simnao', 'Sim = o funcionário assina na tela ao receber o EPI (aceite da ficha NR-6). Não = a entrega é registrada sem assinatura; o aceite fica na ficha física'],
@@ -7474,7 +7584,7 @@
         '<div class="campo' + (c[1] === 'text' ? ' largo' : '') + '"><label>' + esc(c[0]) + '</label>' +
         (c[1].startsWith('opcoes:') ? '<select data-cfg="' + esc(c[0]) + '">' + c[1].slice(7).split('|').map(o => '<option' + (String(C.cfg[c[0]] || c[1].slice(7).split('|')[0]) === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>' :
           c[1] === 'number0' ? '<input type="number" min="0" step="0.01" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? (/^Inspeção/.test(c[0]) ? 30 : 0) : C.cfg[c[0]]) + '">' :
-        c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? c[0] !== 'Requisição exige aprovação' : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
+        c[1] === 'simnao' ? '<select data-cfg="' + esc(c[0]) + '">' + ['Sim', 'Não'].map(o => '<option' + (((C.cfg[c[0]] == null || C.cfg[c[0]] === '' ? !['Requisição exige aprovação', 'Requisição: posição em prontos'].includes(c[0]) : sim(C.cfg[c[0]])) ? 'Sim' : 'Não') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>'
           : '<input type="' + c[1] + '" data-cfg="' + esc(c[0]) + '" value="' + esc(C.cfg[c[0]] == null || (C.cfg[c[0]] === '' && c[0].startsWith('Requisição: ')) ? (c[0].startsWith('Requisição: ') ? cfgReq(c[0].slice(12)) : '') : C.cfg[c[0]]) + '"' + (c[1] === 'number' ? ' min="1" step="1"' : '') + '>') +
         '<span class="nota">' + esc(c[2]) + '</span></div>').join('') +
         '</div><div class="rodape-form"><button class="btn prim" type="button" id="aSalvar">Salvar configurações</button></div></div>';
