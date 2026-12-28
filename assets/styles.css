@@ -758,6 +758,15 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-entrega { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; }
 .req-posicao { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .req-posicao > b { font-size: 26px; color: var(--blue-2728); }
 .req-tit { margin: 14px 0 6px; }
+.req-trilha { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
+.req-trilha > * { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; box-sizing: border-box; background: var(--white); border: 1px solid #b9c6da; color: var(--ink-700); font: inherit; font-size: 14px; }
+.req-trilha button { cursor: pointer; } .req-trilha button:hover { border-color: var(--blue-2728); }
+.req-trilha .atual { border-color: var(--blue-2728); background: var(--blue-2728); color: #fff; }
+.req-trilha i { font-style: normal; font-weight: 700; } .req-trilha em { font-style: normal; font-weight: 700; margin-left: auto; }
+.req-pedir { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+.req-meus .req-card, .com-ficha .req-card { grid-template-columns: minmax(0, 1fr); } .req-meus .req-tit { margin-top: 0; }
+.req-sozinha .req-ficha { max-width: 640px; flex: none; } .req-sozinha .req-ficha [data-lf="voltar"] { display: inline-flex; }
+.req-end2 { color: var(--blue-2728); } .req-abas { flex-wrap: wrap; }
 .req-cards { display: grid; gap: 8px; }
 .req-card { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.2fr) minmax(0, 1.6fr) 120px; gap: 6px 14px; align-items: center; background: var(--white); border: 1px solid #b9c6da; padding: 10px 12px; cursor: pointer; font-size: 14px; }
 .req-card:hover { border-color: var(--blue-2728); } .req-card.ativa { border-color: var(--blue-2728); box-shadow: inset 4px 0 0 var(--blue-2728); }
@@ -772,6 +781,7 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-outro { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .req-outro input { width: 92px; height: 40px; text-align: center; font: inherit; border: 1px solid #b9c6da; border-radius: 0; box-sizing: border-box; }
 .req-linha { display: flex; justify-content: space-between; gap: 10px; }
 @media (max-width: 900px) {
+  .req-pedir { grid-template-columns: minmax(0, 1fr); } .req-trilha { gap: 4px; } .req-trilha > * { padding: 6px 8px; gap: 5px; font-size: 13px; }
   .req-tela { display: block; } .req-tela.com-ficha .req-lista { display: none; }
   .req-ficha [data-lf="voltar"] { display: inline-flex; }
   .req-entrega { grid-template-columns: minmax(0, 1fr); gap: 8px; }
