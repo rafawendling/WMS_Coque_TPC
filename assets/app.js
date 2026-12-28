@@ -632,7 +632,7 @@
       cert: i['Certificado'] || '', exec: i['Executante'] || '', prox: dataStr(i['Próxima']), obs: i['Observação'] || '', por: i['Registrado por'] || '' })).sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.id).localeCompare(String(a.id)));
     mats.sort((x, y) => String(x.cod).localeCompare(String(y.cod), 'pt-BR', { numeric: true })); // listas de material sempre em ordem de código
     const tamEtq = (DB.tamanhosEtiqueta || []).map(x => { let cp = []; try { cp = JSON.parse(x['Campos'] || '[]'); } catch (e) { cp = []; }
-      return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não' }; }).filter(t => t.id && t.w > 0 && t.h > 0);
+      return { id: String(x['ID'] || ''), nome: String(x['Nome'] || ''), tipo: String(x['Tipo'] || ''), w: num(x['Largura']), h: num(x['Altura']), midia: String(x['Mídia'] || 'a4'), dpi: Number(x['DPI']) || 203, campos: Array.isArray(cp) ? cp : [], padrao: sim(x['Padrão']), ativo: x['Ativo'] !== 'Não', formato: String(x['Formato'] || '') }; }).filter(t => t.id && t.w > 0 && t.h > 0);
     // faltas na requisição; retidas = divergência ainda não contada (o material não sai daquele endereço)
     const faltas = (DB.faltas || []).map(f => ({ num: f['Nº'], em: f['Registrada em'], por: f['Registrada por'], rq: f['Requisição'], tipo: f['Tipo'], cod: f['Código'], desc: f['Material'], un: f['Unidade'], loc: String(f['Local'] || '').trim().toUpperCase(),
       q: num(f['Quantidade']), nova: f['Nova requisição'] || '', inv: f['Inventário'] || '', sit: f['Situação'] || '' })).sort((a, b) => String(b.num).localeCompare(String(a.num)));
@@ -4082,13 +4082,14 @@
     if (!linhas.length) { toast('Nada para etiquetar no filtro.', 'erro'); return; }
     const mat = tipo === 'material';
     UI.etq = { tipo, linhas, i: 0 };
-    const chave = 'almox_etq_' + tipo;
     const tams = tamanhosEtq(tipo);
-    let sel = ''; try { sel = localStorage.getItem(chave) || ''; } catch (e) { sel = ''; }
-    if (sel !== 'folha' && sel !== 'outro' && !tams.some(t => t.id === sel)) sel = (tams.find(t => t.padrao) || tams[0] || { id: 'folha' }).id;
-    const ult = (() => { try { return localStorage.getItem(chave + '_ult') || ''; } catch (e) { return ''; } })();
-    const opcoes = tams.map(t => '<option value="' + esc(t.id) + '"' + (t.id === sel ? ' selected' : '') + '>' + (t.padrao ? '★ ' : '') + esc(t.nome) + (new RegExp(t.midia === 'a4' ? 'A4' : t.midia, 'i').test(t.nome) ? '' : ' · ' + MIDIA_ETQ[t.midia].replace(' (PDF)', '').replace(' (arquivo ZPL)', '')) + (t.midia === 'zebra' ? ' · ' + (t.dpi || 203) + ' dpi' : '') + (t.padrao ? ' · padrão' : t.id === ult ? ' · último usado' : '') + '</option>').join('') +
-      '<option value="folha"' + (sel === 'folha' ? ' selected' : '') + '>Folha adesiva · ' + esc(UI.folhaRotulo || 'A4354 (22 × 99 × 25,4 mm)') + '</option><option value="outro"' + (sel === 'outro' ? ' selected' : '') + '>+ Outro tamanho (só desta vez)…</option>';
+    const idPadrao = (tams.find(t => t.padrao) || tams[0] || { id: 'outro' }).id;
+    const preferido = () => { const p = (UI.tamPref || {})[tipo]; return tams.some(t => t.id === p) ? p : idPadrao; }; // último usado pelo usuário (vale em todos os aparelhos)
+    const opcoesHtml = sel => tams.map(t => '<option value="' + esc(t.id) + '"' + (t.id === sel ? ' selected' : '') + '>' + (t.padrao ? '★ ' : '') + esc(t.nome) +
+      (t.midia === 'folha' ? ' · ' + esc(UI.folhaRotulo || 'A4354 (22 × 99 × 25,4 mm)') + (medidaFolha(t).corte ? ' · sai ' + nmmEtq(medidaFolha(t).w) + ' × ' + nmmEtq(medidaFolha(t).h) + ' mm' : '') : new RegExp(t.midia === 'a4' ? 'A4' : t.midia, 'i').test(t.nome) ? '' : ' · ' + MIDIA_ETQ[t.midia].replace(' (PDF)', '').replace(' (arquivo ZPL)', '')) +
+      (t.midia === 'zebra' ? ' · ' + (t.dpi || 203) + ' dpi' : '') + (t.padrao ? ' · padrão' : t.id === (UI.tamPref || {})[tipo] ? ' · último usado' : '') + '</option>').join('') +
+      '<option value="outro"' + (sel === 'outro' ? ' selected' : '') + '>+ Outro tamanho (só desta vez)…</option>';
+    const opcoes = opcoesHtml(preferido());
     abrirModal(titulo || 'Etiquetas', '<p class="nota">Ajuste as cópias (0 = não imprime), escolha o tamanho e confira a prévia.</p>' +
       '<div class="linha-acoes" style="margin:0 0 6px"><span class="nota" id="etqTot"></span><span><button class="btn peq" type="button" data-etqtodas="1">Todas = 1</button> <button class="btn peq" type="button" data-etqtodas="0">Todas = 0</button></span></div>' +
       '<div class="tab-wrap" style="max-height:30vh;overflow:auto"><table><thead><tr><th class="sem-ordem">' + (mat ? 'Material' : tipo === 'endereco' ? 'Endereço' : 'Patrimônio') + '</th>' +
@@ -4108,9 +4109,8 @@
     const copias = () => UI.etq.linhas.map((l, i) => Math.max(0, Math.min(500, Math.floor(num($('[data-etqc="' + i + '"]').value)))));
     const tamAtual = () => {
       const v = $('#etqTam').value;
-      if (v === 'folha') { const g = UI.folhaGeo || { w: 99, h: 25.4 }; return { id: 'folha', nome: 'Folha adesiva', w: g.w, h: g.h, midia: 'folha', campos: [] }; }
       if (v === 'outro') { const w = num($('#etqW').value), h = num($('#etqH').value); return { id: 'outro', nome: 'Outro tamanho', w, h, midia: $('#etqM').value, dpi: Number($('#etqD').value), campos: [], avulso: true }; }
-      return tams.find(t => t.id === v);
+      return medidaFolha(tams.find(t => t.id === v));
     };
     const atualizar = () => {
       const T = tamAtual(), cp = copias(), tot = cp.reduce((s, n) => s + n, 0);
@@ -4138,13 +4138,15 @@
     $('#etqAnt').onclick = () => { UI.etq.i--; atualizar(); };
     $('#etqProx').onclick = () => { UI.etq.i++; atualizar(); };
     if ($('#etqGer')) $('#etqGer').onclick = () => { fecharModal(); UI.adm = 'etiquetas'; UI.edit = null; irPara('administracao'); };
-    lerFolha().then(() => { const o = $('#etqTam option[value="folha"]'); if (o) { o.textContent = 'Folha adesiva · ' + UI.folhaRotulo; if ($('#etqTam').value === 'folha') atualizar(); } });
+    let mexeu = false; $('#etqTam').addEventListener('change', () => { mexeu = true; });
+    const selEl = $('#etqTam');
+    lerFolha().then(() => { if ($('#etqTam') !== selEl) return; selEl.innerHTML = opcoesHtml(mexeu ? selEl.value : preferido()); atualizar(); });
     $('#etqImp').onclick = async () => {
       const T = tamAtual(), cp = copias();
       const lista = []; UI.etq.linhas.forEach((l, i) => { if (cp[i]) lista.push(Object.assign({}, l, { copias: cp[i] })); });
       if (!lista.length) { toast('Todas as cópias estão em 0.', 'erro'); return; }
-      try { localStorage.setItem(chave, T.id); if (!T.avulso && T.id !== 'folha') localStorage.setItem(chave + '_ult', T.id); } catch (e) { /* sem armazenamento */ }
-      if (T.midia === 'folha') abrirFolhaEtiquetas(UI.etq.tipo, lista);
+      if (!T.avulso) guardarTamPref(tipo, T.id);
+      if (T.midia === 'folha') abrirFolhaEtiquetas(UI.etq.tipo, lista, T);
       else await imprimirEtqLivre(UI.etq.tipo, lista, T);
     };
     atualizar();
@@ -4169,8 +4171,28 @@
     { id: 'P-' + x[0] + '-a4', nome: 'A4 para recortar · ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'a4', dpi: '', campos: [], padrao: true, ativo: true, fabrica: true },
     { id: 'P-' + x[0] + '-rolo', nome: 'Rolo ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'rolo', dpi: '', campos: [], padrao: false, ativo: true, fabrica: true },
     { id: 'P-' + x[0] + '-zebra', nome: 'Zebra ' + x[1] + ' × ' + x[2], tipo: x[0], w: x[1], h: x[2], midia: 'zebra', dpi: 203, campos: [], padrao: false, ativo: true, fabrica: true }]), []);
-  const tamanhosEtq = tipo => { const s = (C.tamEtq || []).filter(t => t.tipo === tipo); const l = (s.length ? s : TAM_PADRAO.filter(t => t.tipo === tipo)).filter(t => t.ativo);
-    return l.sort((a, b) => (b.padrao - a.padrao) || a.nome.localeCompare(b.nome, 'pt-BR')); };
+  // folha adesiva de fábrica: é o padrão até alguém gravar um tamanho do tipo (aí o servidor cria o cadastro com os mesmos IDs)
+  const FOLHA_PADRAO = ['material', 'patrimonio', 'endereco'].reduce((a, tp) => a.concat(
+    [{ id: 'P-' + tp + '-folha', nome: 'Folha adesiva', tipo: tp, w: 99, h: 25.4, midia: 'folha', formato: 'inteira', dpi: '', campos: [], padrao: true, ativo: true }],
+    tp === 'patrimonio' ? [{ id: 'P-' + tp + '-folha-compacta', nome: 'Folha adesiva compacta', tipo: tp, w: 49.5, h: 25.4, midia: 'folha', formato: 'compacta', dpi: '', campos: [], padrao: false, ativo: true },
+      { id: 'P-' + tp + '-folha-micro', nome: 'Folha adesiva micro', tipo: tp, w: 30, h: 20, midia: 'folha', formato: 'micro', dpi: '', campos: [], padrao: false, ativo: true }] : []), []);
+  /** todos os tamanhos de um tipo (inclusive inativos): cadastrados ou, na falta, os de fábrica */
+  const tamanhosTodos = tipo => {
+    const s = (C.tamEtq || []).filter(t => t.tipo === tipo), f = s.filter(t => t.midia === 'folha'), o = s.filter(t => t.midia !== 'folha');
+    const folhas = f.length ? f : FOLHA_PADRAO.filter(t => t.tipo === tipo), outros = o.length ? o : TAM_PADRAO.filter(t => t.tipo === tipo);
+    return folhas.concat(folhas.some(t => t.padrao) ? outros.map(t => Object.assign({}, t, { padrao: false })) : outros);
+  };
+  const tamanhosEtq = tipo => tamanhosTodos(tipo).filter(t => t.ativo).sort((a, b) => (b.padrao - a.padrao) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  // formatos na folha adesiva: compacta = metade da largura (etiqueta com 80 mm ou mais); micro = 30 × 20 mm. Saem no canto de cima à esquerda, com linha de recorte.
+  const FORMATOS_FOLHA = { inteira: 'Inteira (uma por etiqueta)', compacta: 'Compacta (metade da etiqueta)', micro: 'Micro (30 × 20 mm)' };
+  const corteFolha = (formato, g) => formato === 'compacta' && g.w >= 80 ? { w: g.w / 2, h: g.h } : formato === 'micro' && g.w >= 30 && g.h >= 20 ? { w: 30, h: 20 } : null;
+  /** folha adesiva: a medida vem do modelo da folha do usuário e do formato; corte = sai menor que a etiqueta */
+  const medidaFolha = t => { if (!t || t.midia !== 'folha') return t; const g = UI.folhaGeo || { w: 99, h: 25.4 }, c = corteFolha(t.formato, g); return Object.assign({}, t, { w: (c || g).w, h: (c || g).h, corte: !!c }); };
+  function guardarTamPref(tipo, id) {
+    UI.tamPref = Object.assign({}, UI.tamPref, { [tipo]: id });
+    if (DEMO) { try { localStorage.setItem('almox_tam_etq', JSON.stringify(UI.tamPref)); } catch (e) { /* sem armazenamento */ } return; }
+    chamar('salvarPrefs', { tamEtq: { [tipo]: id } }).catch(() => {});
+  }
   const nmmEtq = v => String(Math.round(v * 10) / 10).replace('.', ',');
   const camposOn = t => { const s = new Set(t && t.campos || []); return k => !s.size || s.has(k); };
   const lhEtq = pt => pt * PT * 1.18;
@@ -4379,8 +4401,8 @@
   const rotuloFolha = (mod, g) => (mod === 'pers' ? 'Personalizada' : MODELOS_FOLHA[mod].nome.replace('Maxprint ', '')) + ' (' + g.n + ' × ' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm)';
   async function lerFolha() {
     let F = {};
-    if (DEMO) { try { F = JSON.parse(localStorage.getItem('almox_folha') || '{}'); } catch (e) { F = {}; } }
-    else { try { const r = await chamar('lerPrefs', {}); F = (r && r.ok && r.prefs && r.prefs.etiquetas) || {}; } catch (e) { F = {}; } }
+    if (DEMO) { try { F = JSON.parse(localStorage.getItem('almox_folha') || '{}'); UI.tamPref = JSON.parse(localStorage.getItem('almox_tam_etq') || '{}'); } catch (e) { F = {}; } }
+    else { try { const r = await chamar('lerPrefs', {}); F = (r && r.ok && r.prefs && r.prefs.etiquetas) || {}; if (r && r.ok) UI.tamPref = (r.prefs && r.prefs.tamEtq) || {}; } catch (e) { F = {}; } }
     if (!F.modelos) F = { modelo: 'a4354', modelos: { a4354: { usadas: F.usadas || [], top: F.top, left: F.left, gap: F.gap } } };
     if (!MODELOS_FOLHA[F.modelo]) F.modelo = 'a4354';
     UI.folhaGeo = geoFolha(F.modelo, F.modelos[F.modelo]);
@@ -4403,11 +4425,14 @@
     }
     return out;
   }
-  async function abrirFolhaEtiquetas(tipo, lista) {
+  /** T = tamanho escolhido (formato e campos). Sem lista: só ajusta a folha (modelo, margens e posições usadas). */
+  async function abrirFolhaEtiquetas(tipo, lista, T) {
+    const soAjuste = !lista.length, usa = camposOn(T);
+    let formato = T && FORMATOS_FOLHA[T.formato] ? T.formato : 'inteira';
     const total = lista.reduce((s, l) => s + l.copias, 0);
     abrirModal('Folha adesiva A4', '<p class="nota">Carregando a folha em uso…</p>');
     const F = await lerFolha();
-    let abertoCfg = false;
+    let abertoCfg = soAjuste;
     const cfgDe = m => (F.modelos[m] = F.modelos[m] || { usadas: [] });
     const salvar = () => gravarFolha(F);
     const desenhar = () => {
@@ -4419,13 +4444,13 @@
       let mapa = '';
       for (let i = 0; i < N; i++) mapa += '<button type="button" class="fp ' + (u.has(i) ? 'usada' : nestas.has(i) ? 'vai' : '') + '" data-fp="' + i + '" style="font-size:' + (cw < 40 ? 9 : 12) + 'px" title="Posição ' + (i + 1) + (u.has(i) ? ' · já usada (clique para liberar)' : ' · livre (clique para marcar como usada)') + '">' + (u.has(i) ? '' : nestas.has(i) ? (plano.findIndex(p => p.folha === 0 && p.pos === i) + 1) : '') + '</button>';
       const campo = (k, rot, step, ed) => '<div class="campo"><label>' + rot + '</label><input type="number" step="' + step + '" min="0" data-fcfg="' + k + '" value="' + g[k] + '"' + (ed ? '' : ' disabled') + '></div>';
-      const pers = mod === 'pers', comp = tipo === 'patrimonio' && g.w >= 80, compacta = comp && F.patFormato === 'compacta';
-      const fmt = comp ? '<div class="campo" style="max-width:420px;margin-bottom:8px"><label>Formato da etiqueta de patrimônio</label><select id="fpFmt">' +
-        '<option value="inteira"' + (compacta ? '' : ' selected') + '>Inteira · ' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</option>' +
-        '<option value="compacta"' + (compacta ? ' selected' : '') + '>Compacta · ' + nmm(g.w / 2) + ' × ' + nmm(g.h) + ' mm (metade da etiqueta)</option></select>' +
-        (compacta ? '<p class="nota" style="margin-top:4px">Sai na metade esquerda de cada etiqueta; a outra metade fica em branco (recorte na linha clara). A etiqueta inteira conta como usada.</p>' : '') + '</div>' : '';
-      const html = fmt + '<p class="nota">Marque na folha as posições que <strong>já foram usadas</strong> (cinza). As ' + total + ' etiqueta(s) saem nas posições livres, na ordem dos números' +
-        (novas ? ', e o restante continua em <strong>' + novas + ' folha(s) nova(s)</strong>' : '') + '. Depois de imprimir, confirme para o sistema guardar quais posições foram usadas.</p>' +
+      const pers = mod === 'pers', fmts = ['compacta', 'micro'].filter(k => corteFolha(k, g)), comp = !soAjuste && fmts.length > 0, corte = comp ? corteFolha(formato, g) : null;
+      const fmt = comp ? '<div class="campo" style="max-width:420px;margin-bottom:8px"><label>Formato da etiqueta</label><select id="fpFmt">' +
+        '<option value="inteira"' + (corte ? '' : ' selected') + '>Inteira · ' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</option>' +
+        fmts.map(k => { const c = corteFolha(k, g); return '<option value="' + k + '"' + (corte && formato === k ? ' selected' : '') + '>' + (k === 'micro' ? 'Micro' : 'Compacta') + ' · ' + nmm(c.w) + ' × ' + nmm(c.h) + ' mm' + (k === 'compacta' ? ' (metade da etiqueta)' : '') + '</option>'; }).join('') + '</select>' +
+        (corte ? '<p class="nota" style="margin-top:4px">' + (formato === 'micro' ? 'Sai no canto de cima, à esquerda, de cada etiqueta; o resto' : 'Sai na metade esquerda de cada etiqueta; a outra metade') + ' fica em branco (recorte na linha clara). A etiqueta inteira conta como usada.</p>' : '') + '</div>' : '';
+      const html = fmt + '<p class="nota">Marque na folha as posições que <strong>já foram usadas</strong> (cinza). ' + (soAjuste ? 'Modelo e margens valem para as suas impressões, em qualquer computador.</p>' : 'As ' + total + ' etiqueta(s) saem nas posições livres, na ordem dos números' +
+        (novas ? ', e o restante continua em <strong>' + novas + ' folha(s) nova(s)</strong>' : '') + '. Depois de imprimir, confirme para o sistema guardar quais posições foram usadas.</p>') +
         '<div class="folha-wrap"><div class="folha-mapa" style="grid-template-columns:repeat(' + g.cols + ',' + cw + 'px);grid-auto-rows:' + ch + 'px">' + mapa + '</div><div class="folha-leg">' +
         '<p><strong>' + esc(rotuloFolha(mod, g)) + '</strong></p>' +
         '<p><span class="fp usada"></span> já usada</p><p><span class="fp vai">1</span> vai imprimir aqui</p><p><span class="fp"></span> continua livre</p>' +
@@ -4437,20 +4462,21 @@
         '<p class="nota" style="margin:8px 0 2px">Margens (mm)</p><div class="form-grade grade4">' + campo('top', 'Superior', 0.1, true) + campo('left', 'Esquerda', 0.1, true) + campo('gap', 'Entre colunas', 0.1, true) + campo('gapY', 'Entre linhas', 0.1, true) + '</div>' +
         '<p class="nota">' + (pers ? 'Meça a folha com régua (margens a partir da borda do papel até a 1ª etiqueta). ' : 'Padrão Maxprint A4354: superior ' + nmm(MODELOS_FOLHA.a4354.top) + ', esquerda ' + nmm(MODELOS_FOLHA.a4354.left) + ', entre colunas ' + nmm(MODELOS_FOLHA.a4354.gap) + ' mm. ') + 'Imprima a folha de teste numa folha comum, coloque contra a luz sobre a folha de etiquetas e ajuste se precisar.</p>' +
         '<div class="linha-acoes" style="margin:6px 0;justify-content:flex-start;gap:6px"><button class="btn peq" type="button" id="fpTeste">Imprimir folha de teste</button><button class="btn peq" type="button" id="fpPadrao">Voltar ao padrão</button></div></details></div></div>' +
-        '<div class="rodape-form"><button class="btn" type="button" id="fpCanc">Cancelar</button><button class="btn prim" type="button" id="fpImp">Imprimir ' + total + ' etiqueta(s)</button></div>';
+        '<div class="rodape-form"><button class="btn" type="button" id="fpCanc">Cancelar</button><button class="btn prim" type="button" id="fpImp">' + (soAjuste ? 'Guardar folha' : 'Imprimir ' + total + ' etiqueta(s)') + '</button></div>';
       abrirModal('Folha adesiva A4 · ' + rotuloFolha(mod, g), html);
       $('#modal details').ontoggle = e => { abertoCfg = e.target.open; };
       $$('[data-fp]').forEach(b => b.onclick = () => { const i = +b.dataset.fp; cfg.usadas = u.has(i) ? cfg.usadas.filter(x => x !== i) : cfg.usadas.concat(i); desenhar(); });
       $('#fpNova').onclick = () => { cfg.usadas = []; desenhar(); };
       $('#fpTodas').onclick = () => { cfg.usadas = Array.from({ length: N }, (_, i) => i); desenhar(); };
-      if ($('#fpFmt')) $('#fpFmt').onchange = () => { F.patFormato = $('#fpFmt').value; salvar(); setTimeout(desenhar, 0); };
+      if ($('#fpFmt')) $('#fpFmt').onchange = () => { formato = $('#fpFmt').value; setTimeout(desenhar, 0); };
       $('#fpMod').onchange = () => { F.modelo = $('#fpMod').value; salvar(); setTimeout(desenhar, 0); };
       $$('[data-fcfg]').forEach(x => x.onchange = () => { const v = num(x.value); if (x.value !== '' && v >= 0) { cfg[x.dataset.fcfg] = v; salvar(); } setTimeout(desenhar, 0); });
       $('#fpPadrao').onclick = () => { (pers ? CAMPOS_TAM.concat(CAMPOS_MG) : CAMPOS_MG).forEach(k => { delete cfg[k]; }); salvar(); desenhar(); };
       $('#fpTeste').onclick = () => imprimirFolhaEtiquetas(tipo, [], [], g, true);
       $('#fpCanc').onclick = fecharModal;
-      $('#fpImp').onclick = () => {
-        if (!imprimirFolhaEtiquetas(tipo, lista, plano, g, false, compacta)) return;
+      $('#fpImp').onclick = async () => {
+        if (soAjuste) { const ok = await salvar(); if (ok) fecharModal(); toast(ok ? 'Folha guardada.' : 'Não consegui guardar a folha. Tente de novo.', ok ? 'ok' : 'erro'); return; }
+        if (!imprimirFolhaEtiquetas(tipo, lista, plano, g, false, corte, usa)) return;
         const ult = novas ? plano.filter(p => p.folha === novas).map(p => p.pos) : cfg.usadas.concat([...nestas]);
         const depois = ult.length >= N ? [] : ult;
         abrirModal('A impressão saiu certa?', '<p>Se as etiquetas saíram nas posições certas, confirme para o sistema guardar a folha' + (novas ? ' (a última folha impressa)' : '') + ' com <strong>' + depois.length + ' posição(ões) usada(s)</strong>' +
@@ -4465,19 +4491,19 @@
     };
     desenhar();
   }
-  function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste, compacta) {
+  function imprimirFolhaEtiquetas(tipo, lista, plano, g, teste, corte, usa) {
     const w = window.open('', '_blank');
     if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return false; }
     const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
-    const todas = []; const gE = compacta ? Object.assign({}, g, { w: g.w / 2 }) : g;
-    lista.forEach(l => { const h = htmlLayout(layoutEtq(tipo, l, gE.w, gE.h), gE.w, gE.h, logo); for (let i = 0; i < l.copias; i++) todas.push(h); });
+    const todas = []; const gE = corte ? Object.assign({}, g, corte) : g;
+    lista.forEach(l => { const h = htmlLayout(layoutEtq(tipo, l, gE.w, gE.h, usa), gE.w, gE.h, logo); for (let i = 0; i < l.copias; i++) todas.push(h); });
     const folhas = [];
     plano.forEach((p, k) => { (folhas[p.folha] = folhas[p.folha] || []).push({ pos: p.pos, h: todas[k] }); });
     if (teste) folhas[0] = Array.from({ length: g.n }, (_, i) => ({ pos: i, h: '<div class="tst">' + (i + 1) + (g.h >= 15 ? '<br><small>' + nmm(g.w) + ' × ' + nmm(g.h) + ' mm</small>' : '') + '</div>' }));
     const pag = (itens) => '<div class="pg">' + itens.map(it => {
       const c = it.pos % g.cols, r = Math.floor(it.pos / g.cols);
       const x = g.left + c * (g.w + g.gap), y = g.top + r * (g.h + g.gapY);
-      return '<div class="e' + (teste ? ' borda' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm' + (compacta && !teste ? ';width:' + gE.w.toFixed(2) + 'mm;border-right:.15mm dashed #c8c8c8' : '') + '">' + it.h + '</div>';
+      return '<div class="e' + (teste ? ' borda' : '') + '" style="left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm' + (corte && !teste ? ';width:' + gE.w.toFixed(2) + 'mm;height:' + gE.h.toFixed(2) + 'mm;border-right:.15mm dashed #c8c8c8' + (gE.h < g.h ? ';border-bottom:.15mm dashed #c8c8c8' : '') : '') + '">' + it.h + '</div>';
     }).join('') + '</div>';
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas · folha adesiva A4 · TPC</title><style>' +
       '@page{size:A4;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#111}' +
@@ -7689,29 +7715,31 @@
   function htmlAdmTamanhos() {
     const E = UI.edit && UI.edit.tipo === 'adm-etiquetas' ? UI.edit.reg : null;
     const salvos = (C.tamEtq || []).length;
-    const lista = ['material', 'patrimonio', 'endereco'].reduce((a, tp) => a.concat((C.tamEtq || []).filter(t => t.tipo === tp).length ? (C.tamEtq || []).filter(t => t.tipo === tp) : TAM_PADRAO.filter(t => t.tipo === tp)), []);
+    const lista = ['material', 'patrimonio', 'endereco'].reduce((a, tp) => a.concat(tamanhosTodos(tp).map(medidaFolha)), []);
     const NT = { material: 'Material', patrimonio: 'Patrimônio', endereco: 'Endereço' };
     const t = tabela('admTam', [
       { t: 'Nome', k: r => r.nome, h: r => '<strong>' + esc(r.nome) + '</strong>' + (r.fabrica ? ' <span class="nota">(de fábrica)</span>' : '') },
       { t: 'Tipo', k: r => NT[r.tipo], h: r => NT[r.tipo] },
       { t: 'Tamanho', k: r => r.w * 1000 + r.h, h: r => nmmEtq(r.w) + ' × ' + nmmEtq(r.h) + ' mm' },
-      { t: 'Onde imprimir', k: r => r.midia, h: r => esc(MIDIA_ETQ[r.midia]) + (r.midia === 'zebra' ? ' · ' + (r.dpi || 203) + ' dpi' : '') },
+      { t: 'Onde imprimir', k: r => r.midia, h: r => esc(MIDIA_ETQ[r.midia]) + (r.midia === 'zebra' ? ' · ' + (r.dpi || 203) + ' dpi' : r.midia === 'folha' ? ' · ' + (FORMATOS_FOLHA[r.formato] ? r.formato : 'inteira') : '') },
       { t: 'Padrão', k: r => r.padrao, h: r => r.padrao ? '<span class="selo ok">★ Padrão</span>' : '' },
       { t: 'Situação', k: r => r.ativo, h: r => r.ativo ? 'Ativo' : seloSit('Inativo') }
     ], lista, { ordem: { c: 1, d: 1 }, clique: r => { UI.edit = { tipo: 'adm-etiquetas', reg: r }; renderAdmin(); } });
     const R = E || { nome: '', tipo: 'material', w: 80, h: 50, midia: 'a4', dpi: 203, campos: [], padrao: false, ativo: true };
     const novo = !E || E.fabrica;
-    const html = '<p class="nota">Cada tamanho vira uma opção na hora de imprimir etiquetas. O desenho se ajusta à largura × altura; se faltar espaço, sai primeiro o que é menos importante (código e QR ficam sempre). A folha adesiva continua configurada na própria janela da folha.</p>' +
-      (salvos ? '' : '<p class="nota">Ainda não há tamanhos cadastrados: valem os tamanhos de fábrica abaixo. Ao salvar o primeiro de um tipo, os de fábrica desse tipo deixam de aparecer.</p>') +
+    const html = '<p class="nota">Cada tamanho vira uma opção na hora de imprimir etiquetas. O desenho se ajusta à largura × altura; se faltar espaço, sai primeiro o que é menos importante (código e QR ficam sempre).</p>' +
+      (salvos ? '' : '<p class="nota">Ainda não há tamanhos cadastrados: valem os tamanhos de fábrica abaixo. Ao salvar o primeiro A4, rolo ou Zebra de um tipo, os de fábrica desse tipo deixam de aparecer.</p>') +
       '<div class="painel"><h3>' + (novo ? (E ? 'Novo tamanho a partir de “' + esc(E.nome) + '”' : 'Novo tamanho') : 'Editar ' + esc(E.nome)) + '</h3>' +
       '<div class="te-grade"><div><div class="form-grade">' +
       '<div class="campo"><label>Nome <span class="obr">*</span></label><input type="text" id="teNome" maxlength="60" value="' + esc(R.nome) + '" placeholder="ex.: Zebra 100 × 50"></div>' +
       '<div class="campo"><label>Tipo de etiqueta</label><select id="teTipo">' + Object.keys(NT).map(k => '<option value="' + k + '"' + (R.tipo === k ? ' selected' : '') + '>' + NT[k] + '</option>').join('') + '</select></div>' +
-      '<div class="campo"><label>Largura (mm)</label><input type="number" id="teW" min="15" max="200" step="0.1" value="' + R.w + '"></div>' +
-      '<div class="campo"><label>Altura (mm)</label><input type="number" id="teH" min="10" max="150" step="0.1" value="' + R.h + '"></div>' +
-      '<div class="campo"><label>Onde imprimir</label><select id="teM">' + ['a4', 'rolo', 'zebra'].map(k => '<option value="' + k + '"' + (R.midia === k ? ' selected' : '') + '>' + MIDIA_ETQ[k] + '</option>').join('') + '</select></div>' +
+      '<div class="campo te-livre"><label>Largura (mm)</label><input type="number" id="teW" min="15" max="200" step="0.1" value="' + R.w + '"></div>' +
+      '<div class="campo te-livre"><label>Altura (mm)</label><input type="number" id="teH" min="10" max="150" step="0.1" value="' + R.h + '"></div>' +
+      '<div class="campo"><label>Onde imprimir</label><select id="teM">' + ['folha', 'a4', 'rolo', 'zebra'].map(k => '<option value="' + k + '"' + (R.midia === k ? ' selected' : '') + '>' + MIDIA_ETQ[k] + '</option>').join('') + '</select></div>' +
       '<div class="campo" id="teDw"><label>Resolução da Zebra</label><select id="teD"><option value="203"' + (Number(R.dpi) !== 300 ? ' selected' : '') + '>203 dpi</option><option value="300"' + (Number(R.dpi) === 300 ? ' selected' : '') + '>300 dpi</option></select></div>' +
-      '</div><div class="campo"><label>Campos que entram (código e QR sempre entram)</label><div id="teCampos" class="te-campos"></div></div>' +
+      '<div class="campo te-folha"><label>Formato</label><select id="teF">' + Object.keys(FORMATOS_FOLHA).map(k => '<option value="' + k + '"' + (R.formato === k ? ' selected' : '') + '>' + FORMATOS_FOLHA[k] + '</option>').join('') + '</select></div>' +
+      '<div class="campo te-folha"><label>Folha em uso</label><button class="btn" type="button" id="teFolha">Modelo e margens…</button></div>' +
+      '</div><p class="nota te-folha" id="teFolhaTx"></p><div class="campo"><label>Campos que entram (código e QR sempre entram)</label><div id="teCampos" class="te-campos"></div></div>' +
       '<label class="check"><input type="checkbox" id="tePad"' + (R.padrao && !novo ? ' checked' : '') + '> Usar como padrão deste tipo</label>' +
       (novo ? '' : ' <label class="check"><input type="checkbox" id="teAtivo"' + (R.ativo ? ' checked' : '') + '> Ativo</label>') +
       '</div><div class="te-prev"><div class="nota" style="font-weight:700;color:#3a5dae" id="tePvT">Prévia</div><div id="tePv"></div><div id="teAv"></div></div></div>' +
@@ -7722,14 +7750,16 @@
     const logo = new URL('assets/tpc-logo-azul.png', location.href).href;
     let marcados = null;
     const T = () => ({ nome: $('#teNome').value.trim(), tipo: $('#teTipo').value, w: num($('#teW').value), h: num($('#teH').value), midia: $('#teM').value, dpi: Number($('#teD').value),
-      campos: ['x'].concat($$('[data-tec]').filter(c => c.checked).map(c => c.dataset.tec)) });
+      formato: $('#teM').value === 'folha' ? $('#teF').value : '', campos: ['x'].concat($$('[data-tec]').filter(c => c.checked).map(c => c.dataset.tec)) });
     const desenharCampos = () => {
       const tp = $('#teTipo').value, on = marcados || camposOn(X.R);
       $('#teCampos').innerHTML = CAMPOS_ETQ[tp].map(c => '<label class="check"><input type="checkbox" data-tec="' + c[0] + '"' + (on(c[0]) ? ' checked' : '') + '> ' + c[1] + '</label>').join('');
       $$('[data-tec]').forEach(c => c.onchange = () => { const s = new Set($$('[data-tec]').filter(x => x.checked).map(x => x.dataset.tec)); marcados = k => s.has(k); prev(); });
     };
     const prev = () => {
-      const t = T(); $('#teDw').style.display = t.midia === 'zebra' ? '' : 'none';
+      const t = medidaFolha(T()), fl = t.midia === 'folha'; $('#teDw').style.display = t.midia === 'zebra' ? '' : 'none';
+      $$('.te-livre').forEach(x => { x.style.display = fl ? 'none' : ''; }); $$('.te-folha').forEach(x => { x.style.display = fl ? '' : 'none'; });
+      if (fl) $('#teFolhaTx').textContent = (UI.folhaRotulo || 'A4354 (22 × 99 × 25,4 mm)') + ' · a medida vem do modelo da folha.' + (t.formato === 'inteira' ? '' : !t.corte ? ' Este formato não cabe nesta folha: sai inteira.' : (t.formato === 'micro' ? ' Sai no canto de cima, à esquerda' : ' Sai na metade esquerda') + '; a etiqueta inteira conta como usada.');
       if (!(t.w >= 15 && t.w <= 200 && t.h >= 10 && t.h <= 150)) { $('#tePv').innerHTML = '<p class="nota">Largura entre 15 e 200 mm e altura entre 10 e 150 mm.</p>'; $('#teAv').innerHTML = ''; return; }
       const usa = camposOn(t), am = amostrasEtq(t.tipo), esc1 = Math.min(1.8, 420 / (t.w * 3.78), 220 / (t.h * 3.78));
       $('#tePvT').textContent = 'Prévia ao vivo · ' + nmmEtq(t.w) + ' × ' + nmmEtq(t.h) + ' mm';
@@ -7739,12 +7769,14 @@
       $('#teAv').innerHTML = om.size ? '<div class="aviso-etq">⚠ Neste tamanho fica de fora: ' + esc([...om].join(', ')) + '.' + (t.tipo === 'material' && om.has('2º QR da FDS') ? ' Para produtos químicos, use 60 mm ou mais de largura.' : '') + '</div>' : '<p class="ok-etq">✓ Tudo coube.</p>';
     };
     $('#teTipo').onchange = () => { marcados = null; desenharCampos(); prev(); };
-    ['#teW', '#teH', '#teM', '#teD', '#teNome'].forEach(s => { $(s).oninput = prev; $(s).onchange = prev; });
-    $('#teTeste').onclick = () => { const t = T(); if (!(t.w >= 15 && t.h >= 10)) { toast('Confira largura e altura.', 'erro'); return; } imprimirEtqLivre(t.tipo, [Object.assign({}, amostrasEtq(t.tipo)[0], { copias: 1 })], t); };
+    ['#teW', '#teH', '#teM', '#teF', '#teD', '#teNome'].forEach(s => { $(s).oninput = prev; $(s).onchange = prev; });
+    $('#teFolha').onclick = () => { UI.aoFecharModal = () => { if ($('#teM')) prev(); }; abrirFolhaEtiquetas($('#teTipo').value, []); };
+    lerFolha().then(() => { if ($('#teM')) prev(); });
+    $('#teTeste').onclick = () => { const t = medidaFolha(T()); if (t.midia === 'folha') { abrirFolhaEtiquetas(t.tipo, [Object.assign({}, amostrasEtq(t.tipo)[0], { copias: 1 })], t); return; } if (!(t.w >= 15 && t.h >= 10)) { toast('Confira largura e altura.', 'erro'); return; } imprimirEtqLivre(t.tipo, [Object.assign({}, amostrasEtq(t.tipo)[0], { copias: 1 })], t); };
     $('#teSalvar').onclick = async e => {
-      const t = T();
+      const t = medidaFolha(T());
       if (!t.nome) { toast('Informe o nome do tamanho.', 'erro'); return; }
-      const d = { id: X.novo ? '' : X.E.id, nome: t.nome, tipo: t.tipo, largura: t.w, altura: t.h, midia: t.midia, dpi: t.dpi, campos: t.campos, padrao: $('#tePad').checked, ativo: X.novo ? true : $('#teAtivo').checked };
+      const d = { id: X.novo ? '' : X.E.id, nome: t.nome, tipo: t.tipo, largura: t.w, altura: t.h, midia: t.midia, dpi: t.dpi, formato: t.formato, campos: t.campos, padrao: $('#tePad').checked, ativo: X.novo ? true : $('#teAtivo').checked };
       const r = await gravar('salvarTamanhoEtiqueta', d, e.target, 'Tamanho ' + t.nome + ' salvo.');
       if (r) { UI.edit = null; renderAdmin(); }
     };
