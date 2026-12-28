@@ -156,7 +156,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - A01/A02 só pelo inventário: `validarGrupos_` recusa sem `g.inventario`, e `movimentar_` (não interno) e a importação apagam esse campo do pedido.
 - Estorno recusa tirar saldo ou lote reservado em tarefa aberta. Cadastro de patrimônio com entrada lança direto no endereço (`opc.direto`, sem RECEBIMENTO) e só cria as unidades se a entrada for gravada.
 
-## Atendimento da requisição S01 (só em testes, ramo `interface`)
+## Atendimento da requisição S01
 Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada, a S01 direta continua como antes. Cada requisição está em **uma fila só** e tem um próximo passo.
 - **Uma tela para cada tarefa**: Pedir material (Lançar, `renderReqEtapas`: formulário + meus pedidos), Separar (`renderSeparar`) e Entregar (`renderEntregar`), abertas pelo painel WMS → Tarefas, e Consultar → Requisições (`renderRequisicoes`, sub-rotas abertas/aprovar/falta/encerradas/faltas). `filaReq`: atender (Pedida ou Aguardando aprovação), entregar (Pronta), falta (Em falta). Encerradas: Entregue, Cancelada, Estornada, Rejeitada; não reabrem.
 - `recalcularReq_` refaz tudo a partir das tarefas e grava por item, no JSON de `Itens`: `res, pronto, ent, canc, falta, pend` (e `est`). O site só lê. `Status` continua Pendente/Aprovada/Rejeitada/Atendida/Cancelada.
