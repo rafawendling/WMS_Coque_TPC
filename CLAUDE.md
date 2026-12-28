@@ -39,7 +39,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/conjuntos.js` | Fotos e composição de conjuntos de ferramentas, faltas de peças |
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (tamanhos de etiqueta e folha adesiva), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -160,9 +160,16 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   `UPDATE Controle SET valor = CAST(CAST(valor AS INTEGER)+1 AS TEXT) WHERE chave = 'versao'`. Não fica no histórico do sistema.
   Nunca mexer em período já fechado.
 
+## Etiquetas: tamanhos e folha adesiva
+- `TamanhosEtiqueta.Mídia` = a4 / rolo / zebra / **folha**; na folha, `Formato` = inteira ou compacta (metade da largura) e a medida vem do modelo
+  da folha do usuário (`medidaFolha`), não de Largura/Altura. `tamanhosTodos(tipo)` junta cadastrados e de fábrica.
+- Folha de fábrica (`FOLHA_PADRAO`, IDs `P-<tipo>-folha`): é o padrão do tipo enquanto ele não tiver folha cadastrada, mesmo com outro tamanho marcado
+  como padrão. A 1ª gravação do tipo (`salvarTamanhoEtiqueta_`) cria o cadastro dela com os mesmos IDs.
+- Por usuário em `lerPrefs`/`salvarPrefs`: `etiquetas` (modelo, margens e posições usadas) e `tamEtq` (último tamanho por tipo).
+
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs` (Node 22+).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs && node cloudflare/teste/teste10.mjs` (Node 22+).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.

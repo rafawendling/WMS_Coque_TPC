@@ -180,7 +180,7 @@ const CAB = {
   // checklist digital do empréstimo: modelos editáveis (perguntas em JSON) e respostas na entrega / devolução
   ChecklistModelos: ['Modelo', 'Usar em', 'Obrigatório', 'Perguntas', 'Ativo', 'Alterado em', 'Alterado por'],
   ChecklistRespostas: ['ID', 'Registrado em', 'Documento', 'Patrimônio', 'Código', 'Momento', 'Modelo', 'Respostas', 'Resultado', 'Registrado por'],
-  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por']
+  TamanhosEtiqueta: ['ID', 'Nome', 'Tipo', 'Largura', 'Altura', 'Mídia', 'DPI', 'Campos', 'Padrão', 'Ativo', 'Alterado em', 'Alterado por', 'Formato']
 };
 
 // ---------------------------------------------------------------------------
@@ -2644,25 +2644,34 @@ function salvarChecklistModelo_(d, eu) {
   return { ok: true };
 }
 
-/** Tamanho de etiqueta (gerador único): { id?, nome, tipo, largura, altura, midia, dpi, campos[], padrao, ativo } */
+/** Tamanho de etiqueta (gerador único): { id?, nome, tipo, largura, altura, midia, dpi, campos[], padrao, ativo, formato (folha adesiva: inteira | compacta) } */
 function salvarTamanhoEtiqueta_(d, eu) {
   const nome = String(d.nome || '').trim().slice(0, 60);
   if (!nome) erro_('Informe o nome do tamanho.');
   const tipo = ['material', 'patrimonio', 'endereco'].indexOf(d.tipo) >= 0 ? d.tipo : erro_('Tipo de etiqueta inválido.');
-  const midia = ['a4', 'rolo', 'zebra'].indexOf(d.midia) >= 0 ? d.midia : erro_('Escolha onde imprimir.');
+  const midia = ['a4', 'rolo', 'zebra', 'folha'].indexOf(d.midia) >= 0 ? d.midia : erro_('Escolha onde imprimir.');
   const w = Number(d.largura), h = Number(d.altura);
   if (!(w >= 15 && w <= 200) || !(h >= 10 && h <= 150)) erro_('Largura entre 15 e 200 mm e altura entre 10 e 150 mm.');
   if (midia === 'a4' && (w > 194 || h > 281)) erro_('No A4 a etiqueta cabe até 194 × 281 mm.');
+  const formato = midia !== 'folha' ? '' : d.formato === 'compacta' ? 'compacta' : 'inteira';
   const dpi = midia === 'zebra' ? (Number(d.dpi) === 300 ? 300 : 203) : '';
   const campos = (Array.isArray(d.campos) ? d.campos : []).map(String).filter(function (c) { return /^[a-z0-9]{1,12}$/.test(c); }).slice(0, 12);
   garantirColunas_(ABA.TAM_ETQ);
   const sh = SpreadsheetApp.getActive().getSheetByName(ABA.TAM_ETQ);
-  const v = sh.getDataRange().getValues();
+  let v = sh.getDataRange().getValues();
+  // folha adesiva de fábrica: só existe no site até a 1ª gravação do tipo; aqui vira cadastro (mesmos IDs do site) e é o padrão
+  if (!v.some(function (l, k) { return k > 0 && String(l[2]) === tipo && String(l[5]) === 'folha'; })) {
+    v.forEach(function (l, k) { if (k > 0 && String(l[2]) === tipo && String(l[8]) === 'Sim') sh.getRange(k + 1, 9).setValue('Não'); });
+    const fab = [['P-' + tipo + '-folha', 'Folha adesiva', 99, 'Sim', 'inteira']];
+    if (tipo === 'patrimonio') fab.push(['P-' + tipo + '-folha-compacta', 'Folha adesiva compacta', 49.5, 'Não', 'compacta']);
+    fab.forEach(function (f) { sh.appendRow([f[0], f[1], tipo, f[2], 25.4, 'folha', '', '[]', f[3], 'Sim', new Date(), 'Sistema (tamanhos de fábrica)', f[4]]); });
+    v = sh.getDataRange().getValues();
+  }
   let i = d.id ? v.findIndex(function (l, k) { return k > 0 && String(l[0]) === String(d.id); }) : -1;
   if (v.some(function (l, k) { return k > 0 && k !== i && String(l[2]) === tipo && String(l[1]).trim().toLowerCase() === nome.toLowerCase() && String(l[9]) !== 'Não'; })) erro_('Já existe um tamanho chamado ' + nome + ' para este tipo.');
   const id = i > 0 ? String(v[i][0]) : 'TE-' + ('000' + (v.length)).slice(-4) + '-' + Utilities.getUuid().slice(0, 4);
   const padrao = d.padrao === true && d.ativo !== false;
-  const linha = [id, nome, tipo, Math.round(w * 10) / 10, Math.round(h * 10) / 10, midia, dpi, JSON.stringify(campos), padrao ? 'Sim' : 'Não', d.ativo === false ? 'Não' : 'Sim', new Date(), eu.nome];
+  const linha = [id, nome, tipo, Math.round(w * 10) / 10, Math.round(h * 10) / 10, midia, dpi, JSON.stringify(campos), padrao ? 'Sim' : 'Não', d.ativo === false ? 'Não' : 'Sim', new Date(), eu.nome, formato];
   if (padrao) v.forEach(function (l, k) { if (k > 0 && k !== i && String(l[2]) === tipo && String(l[8]) === 'Sim') sh.getRange(k + 1, 9).setValue('Não'); });
   if (i > 0) sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]); else sh.appendRow(linha);
   return { ok: true, id: id };

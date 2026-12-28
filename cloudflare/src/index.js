@@ -164,6 +164,12 @@ export default {
             });
             prefs.etiquetas = { modelo: et.modelo === 'pers' ? 'pers' : 'a4354', modelos, patFormato: et.patFormato === 'compacta' ? 'compacta' : 'inteira' };
           }
+          // último tamanho de etiqueta escolhido, por tipo
+          const te = pedido.dados && pedido.dados.tamEtq;
+          if (te && typeof te === 'object') {
+            prefs.tamEtq = prefs.tamEtq || {};
+            ['material', 'patrimonio', 'endereco'].forEach(k => { if (te[k]) prefs.tamEtq[k] = String(te[k]).slice(0, 40); });
+          }
           const pn = pedido.dados && pedido.dados.paineis;
           if (Array.isArray(pn)) {
             const curto = (v, n) => String(v == null ? '' : v).slice(0, n);
