@@ -712,18 +712,6 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 /* ---------- WMS · Tarefas de estoque ---------- */
 .tar-barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 6px; }
 .tar-barra input[type=search] { flex: 1 1 240px; max-width: 420px; }
-.tar-vistas { flex-wrap: wrap; }
-.tar-vistas button { padding: 7px 12px; }
-.tar-n { font-weight: 400; opacity: .8; }
-.tar-grupo { background: var(--white); border: 1px solid #d7dfee; margin-top: 14px; }
-.tar-cab { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: flex-start; padding: 10px 12px; background: var(--wave); border-bottom: 1px solid #d7dfee; }
-.tar-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 10px 12px 12px; }
-.tar-card { border: 1px solid #d7dfee; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.tar-card.minha { border-color: var(--blue-2728); box-shadow: inset 3px 0 0 var(--blue-2728); }
-.tar-l1 { display: flex; justify-content: space-between; gap: 6px; }
-.tar-mat { font-size: 14px; }
-.tar-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.tar-cab .tar-acoes { margin-top: 0; }
 .tar-conf { border: 1px solid #d7dfee; padding: 10px 12px; margin-top: 10px; }
 .tar-conf .form-grade { margin-top: 8px; }
 .tar-err { color: var(--red); margin: 4px 0 0; min-height: 0; }
@@ -758,11 +746,6 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-entrega { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; }
 .req-posicao { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .req-posicao > b { font-size: 26px; color: var(--blue-2728); }
 .req-tit { margin: 14px 0 6px; }
-.req-trilha { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
-.req-trilha > * { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; box-sizing: border-box; background: var(--white); border: 1px solid #b9c6da; color: var(--ink-700); font: inherit; font-size: 14px; }
-.req-trilha button { cursor: pointer; } .req-trilha button:hover { border-color: var(--blue-2728); }
-.req-trilha .atual { border-color: var(--blue-2728); background: var(--blue-2728); color: #fff; }
-.req-trilha i { font-style: normal; font-weight: 700; } .req-trilha em { font-style: normal; font-weight: 700; margin-left: auto; }
 .req-pedir { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 .req-meus .req-card, .com-ficha .req-card { grid-template-columns: minmax(0, 1fr); } .req-meus .req-tit { margin-top: 0; }
 .req-sozinha .req-ficha { max-width: 640px; flex: none; } .req-sozinha .req-ficha [data-lf="voltar"] { display: inline-flex; }
@@ -781,17 +764,16 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .req-outro { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .req-outro input { width: 92px; height: 40px; text-align: center; font: inherit; border: 1px solid #b9c6da; border-radius: 0; box-sizing: border-box; }
 .req-linha { display: flex; justify-content: space-between; gap: 10px; }
 @media (max-width: 900px) {
-  .req-pedir { grid-template-columns: minmax(0, 1fr); } .req-trilha { gap: 4px; } .req-trilha > * { padding: 6px 8px; gap: 5px; font-size: 13px; }
+  .req-pedir { grid-template-columns: minmax(0, 1fr); }
   .req-tela { display: block; } .req-tela.com-ficha .req-lista { display: none; }
   .req-ficha [data-lf="voltar"] { display: inline-flex; }
   .req-entrega { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .op-botoes.req-2 { max-width: none; }
   .req-card, .com-ficha .req-card { grid-template-columns: minmax(0, 1fr); gap: 6px; } .req-card > .btn { grid-column: auto; width: 100%; min-height: 48px; }
-  #atBot { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; } #atBot .btn { width: 100%; min-height: 48px; }
+  #atBot { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; } #atBot .btn { width: 100%; min-height: 48px; } #atBot .btn.perigo { order: 1; }
   .req-ficha .req-acoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .req-ficha .req-acoes .btn { width: 100%; min-height: 48px; white-space: normal; padding: 6px 8px; }
 }
-@media (max-width: 600px) { .tar-grade { grid-template-columns: 1fr; padding: 8px; } .tar-cab { padding: 8px; } }
 
 /* ---------- Início: itens com subitens ---------- */
 .cg-pai summary { list-style: none; display: flex; justify-content: space-between; align-items: center; }
@@ -879,3 +861,17 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
   .epi-enxuta .doc-rodape .btn.prim { min-height: 58px; font-size: 17px; }
   .epi-enxuta .op-botoes .btn { flex: 1 1 calc(50% - 8px); }
 }
+
+/* ---------- WMS › Tarefas: painel com um cartão por tipo ---------- */
+.tar-painel { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
+.tar-tipo { display: flex; flex-direction: column; background: var(--white); border: 1px solid #b9c6da; border-top: 4px solid #b9c6da; }
+.tar-tipo.tem { border-top-color: var(--blue-2728); }
+.tar-abre { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; align-content: start; flex: 1; width: 100%; padding: 14px; background: none; border: 0; font: inherit; text-align: left; color: var(--ink-900); cursor: pointer; }
+.tar-abre:hover { background: var(--wave); }
+.tar-abre .ico { color: var(--blue-2728); } .tar-abre b { font-size: 16px; }
+.tar-abre strong { grid-column: 1 / -1; font-size: 34px; line-height: 1.15; } .tar-tipo:not(.tem) .tar-abre strong { color: var(--gray-500); }
+.tar-abre small { grid-column: 1 / -1; font-size: 13px; color: var(--gray-500); } .tar-abre small.alerta { color: var(--red); font-weight: 700; }
+.tar-tipo > .btn { margin: 0 14px 14px; min-height: 42px; }
+.fila-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; } .fila-cab h2.secao { margin: 0; flex: 1; }
+.tar-dest { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .tar-dest input { flex: 1; max-width: 240px; min-height: 44px; font: inherit; font-weight: 700; border: 1px solid #b9c6da; border-radius: 0; padding: 0 10px; box-sizing: border-box; }
+@media (max-width: 600px) { .tar-painel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .tar-abre { padding: 12px; } .tar-tipo > .btn { margin: 0 8px 10px; padding: 0 6px; } }

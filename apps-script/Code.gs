@@ -553,7 +553,7 @@ const CONFIG_PADRAO = [
   ['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)', 'Desligado', 'Desligado, Avisar ou Bloquear: requisição (S01) e entrega de EPI (S02/S03) que não seguem a sugestão de saída'],
   ['Armazenagem: estratégia de entrada', 'Não', 'Sim = na entrada e na transferência, o sistema sugere o endereço pela estratégia de cada material (sem estratégia: SEM_ESTRATEGIA; sem espaço: TRANSITORIO)'],
   ['Armazenagem: tarefas na requisição (S01)', 'Não', 'Sim = a requisição reserva o saldo e gera tarefas de separação; o material separado fica em PRONTOS e a baixa (S01) acontece na entrega, com o aceite de quem retira'],
-  ['Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Não', 'Sim = a entrega de EPI reserva o saldo e vira tarefa; a pessoa assina e a saída sai quando o almoxarife confirma a tarefa'],
+  ['Armazenagem: tarefas na entrega de EPI (S02/S03)', 'Não', 'Sim = a tela Entrega EPI ganha a opção Deixar para depois, que reserva o saldo e põe na fila (WMS → Tarefas → EPI); a entrega na hora continua direta'],
   ['Armazenagem: tarefas na entrada (E01/E02/E05)', 'Não', 'Sim = a entrada vai para o RECEBIMENTO (bloqueado para saída) e gera a tarefa de armazenagem para o endereço sugerido; a confirmação faz a transferência (T01)'],
   ['Armazenagem: desempate da estratégia', 'Mais cheia', 'Mais cheia, Mais vazia ou Ordem do endereço: qual endereço escolher quando vários servem no mesmo nível']
 ];
@@ -1918,8 +1918,9 @@ function movimentar_(d, eu, token, interno, opc) {
   if (!interno) delete d.inventario; // só o próprio inventário lança ajuste (A01/A02)
   const ctx = contexto_({ ignorar: (opc || {}).ignorar });
   const c = resolverMov_(d, ctx);
-  // tarefas de estoque: a entrega de EPI vira tarefa (assina na confirmação); a entrada vai para o RECEBIMENTO e gera a armazenagem
-  const tarEpi = !interno && (c === 'S02' || c === 'S03') && tarefasEpiLig_(ctx.cfg);
+  // tarefas de estoque: a entrega de EPI só vira tarefa quando pedida para depois (entregarDepois; assina na confirmação); a entrada vai para o RECEBIMENTO e gera a armazenagem
+  const tarEpi = !interno && (c === 'S02' || c === 'S03') && d.entregarDepois === true;
+  if (tarEpi && !tarefasEpiLig_(ctx.cfg)) erro_('A fila de entrega de EPI está desligada (WMS → Estratégia). Entregue agora.');
   // opc.direto: cadastro de patrimônio (a unidade já nasce no endereço, não passa pelo RECEBIMENTO)
   const tarEnt = !interno && !(opc || {}).direto && TAR_ENTRADAS.indexOf(c) >= 0 && tarefasEntLig_(ctx.cfg);
   delete d._assinaNaTarefa; // só o servidor liga (a pessoa assina na confirmação da tarefa)
@@ -2310,10 +2311,10 @@ function atenderSolicitacao_(d, eu) {
 // ---------------------------------------------------------------------------
 // Tarefas de estoque (modelo EWM, etapa 1: requisição S01)
 // Requisição → tarefas de separação (uma por endereço/lote) que reservam o saldo (disponível = saldo − reservado)
-// → o almoxarife atende a requisição de uma vez (seção "Atendimento da requisição"). WMS → Tarefas fica com EPI e armazenagem. Status: Aguardando aprovação | Aberta | Em execução | Concluída | Cancelada
+// → o almoxarife atende a requisição de uma vez (seção "Atendimento da requisição"). O painel WMS → Tarefas abre uma fila por tipo. Status: Aguardando aprovação | Aberta | Em execução | Concluída | Cancelada
 // ---------------------------------------------------------------------------
 const TAREFA_ABERTA = ['Aguardando aprovação', 'Aberta', 'Em execução'];
-const MOTIVOS_DIF = ['Pedido menor', 'Falta no endereço'];              // entrega de EPI
+const MOTIVOS_DIF = ['Não achei no endereço', 'Não precisa de tudo']; // entrega de EPI: os mesmos da requisição
 const MOTIVOS_DIF_ARM = ['Armazenar o resto depois', 'Falta no recebimento'];
 const TAR_ENTRADAS = ['E01', 'E02', 'E05'];
 function tarefasReqLig_(cfg) { return String((cfg || config_())['Armazenagem: tarefas na requisição (S01)'] || 'Não') === 'Sim'; }
@@ -2476,7 +2477,7 @@ function pegarTarefas_(d, eu) {
 /**
  * dados: { itens: [{ numero, quantidade, motivo, destino }], observacao, confirmarArmz, assinatura, declaracao, dispositivo }
  * Todas do mesmo documento. S02/S03: grava a saída (documento = nº da tarefa), com o endereço e o lote da tarefa, na data de hoje;
- * menos que a tarefa exige motivo (Pedido menor | Falta no endereço). EPI com assinatura ligada: a pessoa assina aqui.
+ * menos que a tarefa exige motivo (Não achei no endereço = registra a falta, como na requisição | Não precisa de tudo). EPI com assinatura ligada: a pessoa assina aqui.
  * T01 (armazenagem): transfere do RECEBIMENTO para o destino (pode trocar o destino); menos exige motivo
  * (Armazenar o resto depois = nova tarefa com o resto | Falta no recebimento = o resto fica no RECEBIMENTO).
  */
@@ -2484,7 +2485,7 @@ function confirmarTarefas_(d, eu) {
   const pedidos = d.itens || [];
   const ts = tarefasPorNum_(pedidos.map(function (i) { return i.numero; }));
   const rq = String(ts[0]['Requisição']), mov = String(ts[0]['Movimento'] || 'S01'), arm = mov === 'T01';
-  if (mov === 'S01') erro_('A requisição ' + rq + ' é atendida em Lançar → Requisição.');
+  if (mov === 'S01') erro_('A requisição ' + rq + ' é separada em WMS → Tarefas → Separar.');
   const motivos = arm ? MOTIVOS_DIF_ARM : MOTIVOS_DIF;
   const porNum = {}; pedidos.forEach(function (i) { porNum[String(i.numero).trim().toUpperCase()] = i; });
   const itensMov = [], fim = [];
@@ -2528,26 +2529,35 @@ function confirmarTarefas_(d, eu) {
     r = movimentar_(g, euT, null, !arm, opc);
     if (!r.ok) return r; // avisos (lote vencido / fora da ordem / capacidade): o site confirma e reenvia
   }
-  const agora = new Date(), bloquear = {}, restos = [];
+  const agora = new Date(), faltas = [], restos = [];
   fim.forEach(function (f) {
     const destOrig = String(f.t['Local destino'] || '').trim().toUpperCase();
     f.t.gravar({ 'Status': 'Concluída', 'Qtd confirmada': f.qc, 'Confirmada em': agora, 'Confirmada por': eu.nome, 'Motivo da diferença': f.mot,
       'Documento': f.qc > 0 ? (arm ? r.documento : rq) : '', 'Responsável': f.t['Responsável'] || eu.nome, 'Local destino': arm ? (f.dest || f.t['Local destino']) : f.t['Local destino'] || '' });
     const loc = String(f.t['Local']).trim().toUpperCase();
-    if (f.mot === 'Falta no endereço') bloquear[loc] = (bloquear[loc] || []).concat(f.t['Nº']);
+    if (f.mot === MOT_FALTA) faltas.push({ rq: rq, tipo: 'Divergência', codigo: f.t['Código'], local: loc, lote: f.t['Lote'] || '', q: arred_(num_(f.t['Quantidade']) - f.qc), ca: f.t['CA'] || '' });
     if (f.mot === 'Armazenar o resto depois') restos.push({ codigo: f.t['Código'], desc: f.t['Material'], un: f.t['Unidade'], local: loc, destino: destOrig,
       lote: f.t['Lote'] || '', val: dataStr_(f.t['Validade']), ent: dataStr_(f.t['Entrada do lote']), q: arred_(num_(f.t['Quantidade']) - f.qc), ca: f.t['CA'] || '' });
   });
   if (restos.length) criarTarefas_(restos, { requisicao: rq, movimento: 'T01', pessoa: '', destino: '', observacao: 'Resto da tarefa ' + fim.map(function (f) { return f.t['Nº']; }).join(', '), status: 'Aberta', dados: dd }, eu);
-  bloquearFalta_(bloquear, agora);
-  return { ok: true, documento: itensMov.length ? (arm ? r.documento : rq) : '', ids: r.ids, bloqueados: Object.keys(bloquear), restos: restos.length };
+  const nf = registrarFaltas_(faltas, eu);
+  return { ok: true, documento: itensMov.length ? (arm ? r.documento : rq) : '', ids: r.ids, faltas: nf, outras: faltas.length && faltaGeraReq_() ? outroEnderecoEpi_(faltas, t0, dd, eu) : [], restos: restos.length };
+}
+/** falta na entrega de EPI: o que não foi achado vira outra tarefa, nos endereços com saldo (o da falta está retido). Sem saldo, fica só o registro. Devolve [{ codigo, local, q }]. */
+function outroEnderecoEpi_(faltas, t0, dd, eu) {
+  const ctx = contexto_(), ca = {}; faltas.forEach(function (f) { ca[f.codigo] = f.ca; });
+  const plano = planejarTarefas_(faltas.map(function (f) { return { codigo: f.codigo, quantidade: f.q }; }), ctx, true);
+  if (!plano.length) return [];
+  plano.forEach(function (p) { p.ca = ca[p.codigo]; });
+  criarTarefas_(plano, { requisicao: t0['Requisição'], movimento: t0['Movimento'], pessoa: t0['Retirar por'], destino: t0['Destino'], observacao: 'Falta em ' + faltas.map(function (f) { return f.local; }).join(', '), status: 'Aberta', dados: dd }, eu);
+  return plano.map(function (p) { return { codigo: p.codigo, local: p.local, q: p.q }; });
 }
 /** dados: { numeros: [], motivo } — libera a reserva (entrega de EPI) ou desiste da armazenagem */
 function cancelarTarefas_(d, eu) {
   if (!String(d.motivo || '').trim()) erro_('Informe o motivo do cancelamento.');
   const ts = tarefasPorNum_(d.numeros);
   ts.forEach(function (t) { if (TAREFA_ABERTA.indexOf(t['Status']) < 0) erro_('A tarefa ' + t['Nº'] + ' está ' + String(t['Status']).toLowerCase() + '.'); });
-  if (ts.some(function (t) { return String(t['Movimento'] || 'S01') === 'S01'; })) erro_('A tarefa é de uma requisição: cancele em Lançar → Requisição.');
+  if (ts.some(function (t) { return String(t['Movimento'] || 'S01') === 'S01'; })) erro_('A tarefa é de uma requisição: cancele em Consultar → Requisições.');
   ts.forEach(function (t) { t.gravar({ 'Status': 'Cancelada', 'Cancelada em': new Date(), 'Cancelada por': eu.nome, 'Motivo do cancelamento': String(d.motivo).trim().slice(0, 300) }); });
   return { ok: true, n: ts.length };
 }
@@ -2733,7 +2743,7 @@ function tratarFalta_(d, eu) {
   if (['Aguardando contagem', 'Sem contagem'].indexOf(f['Situação']) < 0) erro_('A falta ' + f['Nº'] + ' está ' + String(f['Situação']).toLowerCase() + '.');
   if (d.acao === 'contar') { f.gravar({ 'Situação': 'Aguardando contagem' }); return { ok: true }; }
   if (d.acao === 'abrir') {
-    const id = abrirInventario_({ data: fmtData_(new Date()), tipo: 'Rotativo', locais: [f['Local']], materiais: [f['Código']], observacao: 'Falta ' + f['Nº'] + ' na requisição ' + f['Requisição'] }, eu).id;
+    const id = abrirInventario_({ data: fmtData_(new Date()), tipo: 'Rotativo', locais: [f['Local']], materiais: [f['Código']], observacao: 'Falta ' + f['Nº'] + ' · ' + f['Requisição'] }, eu).id;
     f.gravar({ 'Situação': 'Em contagem', 'Inventário': id });
     return { ok: true, id: id };
   }
@@ -2944,14 +2954,6 @@ function cancelarReqEtapas_(s, mot, d, eu) {
   const n0 = recalcularReq_(rq, eu), canc = {}; n0.itens.forEach(function (i) { canc[i.codigo] = i.pend; });
   return { ok: true, guardou: ts.length, etapa: recalcularReq_(rq, eu, { cancelar: canc })['Etapa'] };
 }
-/** falta no endereço na entrega de EPI: bloqueia a saída do endereço até o inventário conferir (WMS → Endereços libera) */
-function bloquearFalta_(bloquear, agora) {
-  Object.keys(bloquear).forEach(function (loc) {
-    const l = linhaDe_(ABA.LOCAIS, loc); if (!l) return;
-    l.gravar({ 'Bloqueio de saída': 'Sim', 'Motivo do bloqueio': ('Falta na tarefa ' + bloquear[loc].join(', ') + ' (' + dataBR_(fmtData_(agora)) + '): conferir no inventário. ' + (sim_(l['Bloqueio de saída']) ? String(l['Motivo do bloqueio'] || '') : '')).trim().slice(0, 300) });
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Ferramentas por unidade (patrimônio = código do material + nº sequencial, ex.: FEM-0001-01)
 // ---------------------------------------------------------------------------
