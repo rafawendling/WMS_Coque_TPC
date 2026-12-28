@@ -2644,7 +2644,7 @@ function salvarChecklistModelo_(d, eu) {
   return { ok: true };
 }
 
-/** Tamanho de etiqueta (gerador único): { id?, nome, tipo, largura, altura, midia, dpi, campos[], padrao, ativo, formato (folha adesiva: inteira | compacta) } */
+/** Tamanho de etiqueta (gerador único): { id?, nome, tipo, largura, altura, midia, dpi, campos[], padrao, ativo, formato (folha adesiva: inteira | compacta | micro) } */
 function salvarTamanhoEtiqueta_(d, eu) {
   const nome = String(d.nome || '').trim().slice(0, 60);
   if (!nome) erro_('Informe o nome do tamanho.');
@@ -2653,7 +2653,7 @@ function salvarTamanhoEtiqueta_(d, eu) {
   const w = Number(d.largura), h = Number(d.altura);
   if (!(w >= 15 && w <= 200) || !(h >= 10 && h <= 150)) erro_('Largura entre 15 e 200 mm e altura entre 10 e 150 mm.');
   if (midia === 'a4' && (w > 194 || h > 281)) erro_('No A4 a etiqueta cabe até 194 × 281 mm.');
-  const formato = midia !== 'folha' ? '' : d.formato === 'compacta' ? 'compacta' : 'inteira';
+  const formato = midia !== 'folha' ? '' : ['compacta', 'micro'].indexOf(d.formato) >= 0 ? d.formato : 'inteira';
   const dpi = midia === 'zebra' ? (Number(d.dpi) === 300 ? 300 : 203) : '';
   const campos = (Array.isArray(d.campos) ? d.campos : []).map(String).filter(function (c) { return /^[a-z0-9]{1,12}$/.test(c); }).slice(0, 12);
   garantirColunas_(ABA.TAM_ETQ);
@@ -2662,9 +2662,9 @@ function salvarTamanhoEtiqueta_(d, eu) {
   // folha adesiva de fábrica: só existe no site até a 1ª gravação do tipo; aqui vira cadastro (mesmos IDs do site) e é o padrão
   if (!v.some(function (l, k) { return k > 0 && String(l[2]) === tipo && String(l[5]) === 'folha'; })) {
     v.forEach(function (l, k) { if (k > 0 && String(l[2]) === tipo && String(l[8]) === 'Sim') sh.getRange(k + 1, 9).setValue('Não'); });
-    const fab = [['P-' + tipo + '-folha', 'Folha adesiva', 99, 'Sim', 'inteira']];
-    if (tipo === 'patrimonio') fab.push(['P-' + tipo + '-folha-compacta', 'Folha adesiva compacta', 49.5, 'Não', 'compacta']);
-    fab.forEach(function (f) { sh.appendRow([f[0], f[1], tipo, f[2], 25.4, 'folha', '', '[]', f[3], 'Sim', new Date(), 'Sistema (tamanhos de fábrica)', f[4]]); });
+    const fab = [['P-' + tipo + '-folha', 'Folha adesiva', 99, 'Sim', 'inteira', 25.4]];
+    if (tipo === 'patrimonio') fab.push(['P-' + tipo + '-folha-compacta', 'Folha adesiva compacta', 49.5, 'Não', 'compacta', 25.4], ['P-' + tipo + '-folha-micro', 'Folha adesiva micro', 30, 'Não', 'micro', 20]);
+    fab.forEach(function (f) { sh.appendRow([f[0], f[1], tipo, f[2], f[5], 'folha', '', '[]', f[3], 'Sim', new Date(), 'Sistema (tamanhos de fábrica)', f[4]]); });
     v = sh.getDataRange().getValues();
   }
   let i = d.id ? v.findIndex(function (l, k) { return k > 0 && String(l[0]) === String(d.id); }) : -1;

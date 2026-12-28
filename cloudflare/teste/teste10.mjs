@@ -17,8 +17,8 @@ let falhas = 0; const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'ok
 const lista = async tp => (await p('dados', {})).tamanhosEtiqueta.filter(t => t.Tipo === tp), pad = l => l.filter(t => t['Padrão'] === 'Sim').map(t => t.ID).join();
 let r = await p('salvarTamanhoEtiqueta', { id: 'P-patrimonio-folha-compacta', nome: 'Folha adesiva compacta', tipo: 'patrimonio', largura: 49.5, altura: 25.4, midia: 'folha', formato: 'compacta', campos: ['x', 'desc'], padrao: true, ativo: true });
 let l = await lista('patrimonio');
-ok('edita a compacta de fábrica', r.ok && l.length === 3, [r, l]); ok('compacta vira o único padrão', pad(l) === 'P-patrimonio-folha-compacta', l);
-ok('formatos gravados', l.filter(t => t['Mídia'] === 'folha').map(t => t.Formato).join() === 'inteira,compacta', l);
+ok('edita a compacta de fábrica', r.ok && l.length === 4, [r, l]); ok('compacta vira o único padrão', pad(l) === 'P-patrimonio-folha-compacta', l);
+ok('formatos gravados', l.filter(t => t['Mídia'] === 'folha').map(t => t.Formato).join() === 'inteira,compacta,micro', l);
 ok('A4 mantém os campos', l.find(t => t.ID === 'TE-0004-fab0').Campos === '["x","desc"]', l);
 ok('outro tipo não muda', pad(await lista('material')) === 'TE-0001-fab0');
 r = await p('salvarTamanhoEtiqueta', { id: 'TE-0001-fab0', nome: 'A4 80', tipo: 'material', largura: 80, altura: 50, midia: 'a4', campos: [], padrao: false, ativo: true }); l = await lista('material');

@@ -161,7 +161,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
   Nunca mexer em período já fechado.
 
 ## Etiquetas: tamanhos e folha adesiva
-- `TamanhosEtiqueta.Mídia` = a4 / rolo / zebra / **folha**; na folha, `Formato` = inteira ou compacta (metade da largura) e a medida vem do modelo
+- `TamanhosEtiqueta.Mídia` = a4 / rolo / zebra / **folha**; na folha, `Formato` = inteira, compacta (metade da largura) ou micro (30 × 20 mm; `corteFolha`) e a medida vem do modelo
   da folha do usuário (`medidaFolha`), não de Largura/Altura. `tamanhosTodos(tipo)` junta cadastrados e de fábrica.
 - Folha de fábrica (`FOLHA_PADRAO`, IDs `P-<tipo>-folha`): é o padrão do tipo enquanto ele não tiver folha cadastrada, mesmo com outro tamanho marcado
   como padrão. A 1ª gravação do tipo (`salvarTamanhoEtiqueta_`) cria o cadastro dela com os mesmos IDs.
