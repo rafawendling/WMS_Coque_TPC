@@ -1,0 +1,52 @@
+// Gestão → Arquivos: envio em partes, versões, restauração, permissão e limites (node cloudflare/teste/teste12.mjs, depois de gerar.mjs)
+import { readFileSync } from 'node:fs';
+import { d1Falso } from './d1fake.mjs';
+import worker from '../src/index.js';
+import { Planilha, esquema } from '../src/planilha.js';
+import { criarApp } from '../src/codigo.gen.js';
+import { ambienteGAS } from '../src/gas.js';
+const DB = d1Falso(); DB.raw.exec(readFileSync(new URL('../migrations/0001_esquema.sql', import.meta.url), 'utf8'));
+const env = { DB, AMBIENTE: 'Testes', ASSETS: { fetch: () => new Response('') } }, ctx = { waitUntil() {} };
+{ const pl = await Planilha.carregar(DB, {}); const app = criarApp(ambienteGAS(pl, pl.ctrl, [])); app.configurarPlanilha();
+  for (const [u, pf] of [['admin', 'Administrador'], ['ana', 'Consulta']]) app.salvarUsuario_({ usuario: u, nome: u, perfil: pf, senha: 'segredo1', ativo: true, novo: true, trocarSenha: false }, { usuario: 's', nome: 'S', perfil: 'Administrador' });
+  await pl.gravar(); }
+const post = async (acao, dados, token) => (await worker.fetch(new Request('https://x/api', { method: 'POST', body: JSON.stringify({ acao, dados, token }) }), env, ctx)).json();
+const T = (await post('login', { usuario: 'admin', senha: 'segredo1' })).token, U = (await post('login', { usuario: 'ana', senha: 'segredo1' })).token;
+const p = (a, d) => post(a, d, T), q = (a, d) => post(a, d, U);
+let falhas = 0; const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'ok   ' : 'FALHA') + ' ' + n + (c ? '' : ' ' + JSON.stringify(x))); };
+const enviar = async (d, buf, quem = p) => {
+  const i = await quem('arqIniciar', { tamanho: buf.length, ...d }); if (!i.ok) return i;
+  for (let n = 0; n < i.partes; n++) { const r = await quem('arqParte', { envio: i.envio, n, dados: buf.subarray(n * i.bytesParte, (n + 1) * i.bytesParte).toString('base64') }); if (!r.ok) return r; }
+  return quem('arqConcluir', { envio: i.envio });
+};
+const baixar = async (v, quem = q) => { const b = []; for (let n = 0; n < v.partes; n++) { const r = await quem('arqBaixar', { versao: v.id, n }); if (!r.ok) return r; b.push(Buffer.from(r.dados, 'base64')); } return Buffer.concat(b); };
+const conteudo = n => Buffer.from(Array.from({ length: n }, (_, i) => (i * 31 + n) % 256));
+const base = { nome: 'Instrução A', categoria: 'Instruções', descricao: 'teste', arquivo: 'a.PDF' };
+const g1 = conteudo(2500001);
+let r = await enviar(base, g1); ok('envia arquivo em 3 partes', r.ok && r.versao === 1, r);
+let l = await q('arqListar', {}); ok('consulta vê e não grava', l.ok && l.arquivos.length === 1 && !l.grava && l.arquivos[0].atual.partes === 3, l);
+ok('conteúdo baixado é idêntico', g1.equals(await baixar(l.arquivos[0].atual)));
+const id = l.arquivos[0].id;
+for (const n of [1125000, 1125001, 10]) await enviar({ id, arquivo: 'b.pptx', mudou: 'v' + n }, conteudo(n));
+l = (await p('arqListar', {})).arquivos[0]; ok('versão 4 atual, guarda 3 e 2', l.atual.versao === 4 && l.outras.map(v => v.versao).join() === '3,2', l);
+ok('partes da versão retirada saíram', DB.raw.prepare('SELECT COUNT(DISTINCT versao) n FROM RepoPartes').get().n === 3);
+ok('cada tamanho volta igual', conteudo(1125001).equals(await baixar(l.outras[0], p)) && conteudo(1125000).equals(await baixar(l.outras[1], p)) && conteudo(10).equals(await baixar(l.atual)));
+ok('consulta não baixa versão antiga', !(await q('arqBaixar', { versao: l.outras[0].id, n: 0 })).ok);
+ok('lista de consulta não traz as antigas', (await q('arqListar', {})).arquivos[0].outras.length === 0);
+await p('arqRestaurar', { id, versao: l.outras[1].id }); l = (await p('arqListar', {})).arquivos[0]; ok('volta para a versão 2', l.atual.versao === 2, l);
+r = await enviar({ id, arquivo: 'c.pdf' }, conteudo(20)); l = (await p('arqListar', {})).arquivos[0]; ok('depois de voltar, a nova é a 5', r.versao === 5 && l.outras.map(v => v.versao).join() === '4,3', l);
+ok('nome repetido (sem acento) recusado', !(await enviar({ ...base, nome: 'instrucao a' }, conteudo(5))).ok);
+ok('tipo recusado', !(await enviar({ ...base, nome: 'x', arquivo: 'x.html' }, conteudo(5))).ok);
+ok('mais de 25 MB recusado', !(await p('arqIniciar', { ...base, nome: 'x', tamanho: 25 * 1024 * 1024 + 1 })).ok);
+ok('categoria inválida recusada', !(await enviar({ ...base, nome: 'x', categoria: 'Z' }, conteudo(5))).ok);
+r = await p('arqIniciar', { ...base, nome: 'incompleto', tamanho: 50 }); ok('parte com tamanho errado recusada', !(await p('arqParte', { envio: r.envio, n: 0, dados: 'AAAA' })).ok);
+ok('envio incompleto não conclui nem aparece', !(await p('arqConcluir', { envio: r.envio })).ok && (await p('arqListar', {})).arquivos.length === 1);
+for (const a of ['arqIniciar', 'arqParte', 'arqConcluir', 'arqEditar', 'arqRestaurar', 'arqExcluir']) ok('consulta não pode ' + a, /perfil/.test((await q(a, { ...base, id, tamanho: 5 })).erro));
+ok('sem sessão não lista', (await post('arqListar', {}, 'x')).sessao === true);
+const pf = (await p('dados', {})); ok('admin tem a permissão', pf.ok && JSON.stringify(pf).includes('"arquivos"'), Object.keys(pf));
+r = await p('salvarPerfil', { perfil: 'Consulta', original: 'Consulta', modulos: { estoque: 1, arquivos: 2 }, especiais: [] });
+ok('perfil liberado passa a enviar', r.ok && (await enviar({ ...base, nome: 'Da Ana' }, conteudo(5), q)).ok, r);
+ok('editar', (await p('arqEditar', { id, nome: 'Instrução B', categoria: 'Outros' })).ok && !(await p('arqEditar', { id, nome: 'da ana', categoria: 'Outros' })).ok);
+ok('excluir apaga tudo', (await p('arqExcluir', { id })).ok && (await p('arqListar', {})).arquivos.length === 1);
+ok('tabelas fora da planilha', !Object.keys(await esquema(DB, true)).some(t => /^Repo/.test(t)));
+console.log(falhas ? falhas + ' FALHA(S)' : 'Tudo certo'); process.exit(falhas ? 1 : 0);

@@ -348,7 +348,9 @@ const MODULOS = [
   ['alertas', 'Gestão', 'Alertas por e-mail', [], ['alertas'], 'LG'],
   ['usuarios', 'Gestão', 'Usuários e perfis', [], ['usuarios'], 'LG'],
   ['config', 'Gestão', 'Configurações', [], ['config', 'historico', 'carga'], 'LG'],
-  ['importacao', 'Gestão', 'Importação de lançamentos', [], ['importar'], 'G']
+  ['importacao', 'Gestão', 'Importação de lançamentos', [], ['importar'], 'G'],
+  // baixar é livre para quem tem login; este módulo libera enviar, trocar e excluir (cloudflare/src/arquivos.js)
+  ['arquivos', 'Gestão', 'Arquivos (enviar e trocar)', [], ['arquivos'], 'G']
 ];
 const ESPECIAIS = [
   ['verCustos', 'Ver custos e valores (R$)'],

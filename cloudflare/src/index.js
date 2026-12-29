@@ -5,6 +5,7 @@ import { ambienteGAS, DESLOC_MS, formatarData } from './gas.js';
 import { consultarCA, prepararMaterial, usuarioSessao, soDigitos, baseInfo, perfilSessao, cargaCaepi } from './caepi.js';
 import { ehAcaoConjunto, acaoConjunto } from './conjuntos.js';
 import { ehAcaoFds, acaoFds, paginaFds } from './fds.js';
+import { ehAcaoArquivo, acaoArquivo } from './arquivos.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const resp = (o, status) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: status || 200, headers: JSON_H });
@@ -127,6 +128,8 @@ export default {
         if (ehAcaoConjunto(acao)) return resp(await acaoConjunto(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
         // produtos químicos: arquivos das FDS (tabela própria, em partes)
         if (ehAcaoFds(acao)) return resp(await acaoFds(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
+        // Gestão → Arquivos: última versão de PDFs, apresentações etc. (tabelas próprias, em partes)
+        if (ehAcaoArquivo(acao)) return resp(await acaoArquivo(env.DB, acao, Object.assign({}, pedido.dados || {}, { __token: pedido.token })));
         // CA: consulta na base do CAEPI (fora do Code.gs, porque a base é grande demais para a "planilha")
         if (acao === 'consultarCA') {
           if (!(await usuarioSessao(env.DB, pedido.token))) return resp({ ok: false, sessao: true, erro: 'Sessão expirada. Entre novamente.' });

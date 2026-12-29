@@ -7854,7 +7854,7 @@
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
       { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
-      { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
+      { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('arquivos', 'Arquivos'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
     ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
       .filter(g => g.itens ? g.itens.length : VISIVEL[g.r]());
   }
@@ -8293,6 +8293,116 @@
   const pedirAjusteListas = () => { cancelAnimationFrame(_ajL); _ajL = requestAnimationFrame(() => { cartoes(); ajustarListas(); }); };
   try { const ob = new MutationObserver(pedirAjusteListas); [document.querySelector('#app main'), $('#modal')].forEach(x => ob.observe(x, { childList: true, subtree: true })); } catch (e) { }
   window.addEventListener('resize', pedirAjusteListas);
+  // ------------------------------------------------------------------ ARQUIVOS (Gestão): última versão para baixar
+  const ARQ_ACEITA = '.pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp';
+  const ARQ_TIPO = { pdf: 'PDF', ppt: 'PowerPoint', pptx: 'PowerPoint', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel' };
+  const arqTipo = e => ARQ_TIPO[e] || 'Imagem';
+  const arqTam = b => (b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.ceil(b / 1024) + ' KB');
+  const arqData = s => new Date(s).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  async function arqCarregar() {
+    const A = UI.arq, us = chaveUs(); A.lendo = true;
+    const r = await enviar('arqListar', {}); A.lendo = false;
+    if (!C || chaveUs() !== us) return;
+    A.em = Date.now(); A.us = us; A.erro = r.ok ? '' : (r.erro || 'Não foi possível carregar os arquivos.'); if (r.ok) A.d = r;
+    if (UI.aba === 'arquivos') renderArquivos();
+  }
+  function renderArquivos() {
+    const el = $('#aba-arquivos'), A = UI.arq = UI.arq || { busca: '', cat: '' };
+    if (A.us !== chaveUs()) A.d = null;
+    if (!A.lendo && (!A.em || A.us !== chaveUs() || Date.now() - A.em > 30000)) arqCarregar();
+    const D = A.d;
+    if (!D) { el.innerHTML = '<h2 class="secao">Arquivos</h2><div class="vazio">' + (A.erro && !A.lendo ? esc(A.erro) : 'Carregando arquivos…') + '</div>'; return; }
+    const ps = norm(A.busca).split(/\s+/).filter(Boolean);
+    const lista = D.arquivos.filter(a => (!A.cat || a.categoria === A.cat) && ps.every(p => norm(a.nome + ' ' + a.descricao).includes(p)));
+    const t = tabela('tArq', [
+      { t: 'Arquivo', k: a => a.nome, h: a => '<strong>' + esc(a.nome) + '</strong><br><span class="nota">' + esc([a.descricao, arqTipo(a.atual.ext) + ' · ' + arqTam(a.atual.tamanho)].filter(Boolean).join(' · ')) + '</span>' },
+      { t: 'Categoria', k: a => a.categoria, h: a => esc(a.categoria) },
+      { t: 'Versão', num: 1, k: a => a.atual.versao, h: a => a.atual.versao },
+      { t: 'Atualizado', k: a => a.atual.em, h: a => arqData(a.atual.em) + ' <span class="nota">' + esc(a.atual.por) + '</span>' },
+      { t: '', h: a => '<button class="btn peq prim" type="button" data-arqb="' + a.id + '">Baixar</button>' + (D.grava ? ' <button class="btn peq" type="button" data-arqn="' + a.id + '">Nova versão</button> <button class="btn peq" type="button" data-arqe="' + a.id + '">Editar</button>' : '') }
+    ], lista, { ordem: { c: 0, d: 1 } });
+    el.innerHTML = '<h2 class="secao">Arquivos</h2>' +
+      '<div class="filtros"><div class="campo" style="flex:1;min-width:200px"><label for="arBusca">Buscar</label><input type="search" id="arBusca" value="' + esc(A.busca) + '" placeholder="Nome ou descrição…"></div>' +
+      '<div class="campo"><label for="arCat">Categoria</label><select id="arCat"><option value="">Todas</option>' + D.categorias.map(c => '<option' + (c === A.cat ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+      (D.grava ? '<button class="btn prim" type="button" id="arNovo">+ Novo arquivo</button>' : '') + '</div>' +
+      (lista.length ? t.html : '<div class="vazio">' + (D.arquivos.length ? 'Nenhum arquivo neste filtro.' : 'Nenhum arquivo cadastrado ainda.') + '</div>') +
+      (D.grava ? '<p class="nota">Espaço usado: ' + arqTam(D.usado) + ' de ' + arqTam(D.limite) + ', contando as versões anteriores.</p>' : '');
+    ligarTabela(el, t);
+    const b = $('#arBusca'), de = id => D.arquivos.find(a => a.id === +id);
+    b.oninput = () => { A.busca = b.value; const pos = b.selectionStart; renderArquivos(); const nb = $('#arBusca'); nb.focus(); nb.setSelectionRange(pos, pos); };
+    $('#arCat').onchange = e => { A.cat = e.target.value; renderArquivos(); };
+    if ($('#arNovo')) $('#arNovo').onclick = () => arqJanela(null);
+    $$('[data-arqb]', el).forEach(x => x.onclick = () => { const a = de(x.dataset.arqb); arqBaixar(a, a.atual, x); });
+    $$('[data-arqn]', el).forEach(x => x.onclick = () => arqJanela(de(x.dataset.arqn)));
+    $$('[data-arqe]', el).forEach(x => x.onclick = () => arqEditar(de(x.dataset.arqe)));
+  }
+  async function arqBaixar(a, v, bt) {
+    const txt0 = bt.textContent; bt.disabled = true;
+    try {
+      const partes = [];
+      for (let n = 0; n < v.partes; n++) {
+        bt.textContent = 'Baixando ' + Math.round(n / v.partes * 100) + '%';
+        const r = await enviar('arqBaixar', { versao: v.id, n });
+        if (!r.ok) { toast(r.erro || 'Não foi possível baixar.', 'erro'); if (!r.sessao) arqCarregar(); return; }
+        partes.push(Uint8Array.from(atob(r.dados), c => c.charCodeAt(0)));
+      }
+      const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(partes, { type: v.ext === 'pdf' ? 'application/pdf' : 'application/octet-stream' }));
+      l.download = a.nome.replace(/[\\/:*?"<>|]+/g, '-') + ' - v' + v.versao + '.' + v.ext;
+      document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(l.href), 60000);
+    } finally { bt.disabled = false; bt.textContent = txt0; }
+  }
+  const arqCampos = a => '<div class="campo largo"><label for="arNome">Nome <span class="obr">*</span></label><input type="text" id="arNome" maxlength="120" value="' + esc(a ? a.nome : '') + '" placeholder="Ex.: Como requisitar material"></div>' +
+    '<div class="campo"><label for="arCateg">Categoria <span class="obr">*</span></label><select id="arCateg"><option value="">Escolha…</option>' + UI.arq.d.categorias.map(c => '<option' + (a && a.categoria === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+    '<div class="campo largo"><label for="arDesc">Descrição</label><input type="text" id="arDesc" maxlength="300" value="' + esc(a ? a.descricao : '') + '"></div>';
+  const arqLer = () => ({ nome: $('#arNome').value.trim(), categoria: $('#arCateg').value, descricao: $('#arDesc').value.trim() });
+  /** a = null: arquivo novo; senão, nova versão do arquivo a */
+  function arqJanela(a) {
+    const prox = a && 1 + Math.max(a.atual.versao, ...a.outras.map(v => v.versao));
+    abrirModal(a ? 'Nova versão · ' + a.nome : 'Novo arquivo', (a ? '<p>Versão atual: <strong>' + a.atual.versao + '</strong>. A nova será a <strong>' + prox + '</strong>.</p>' : '') +
+      '<div class="form-grade">' + (a ? '' : arqCampos(null)) +
+      '<div class="campo largo"><label for="arFile">Arquivo <span class="obr">*</span></label><input type="file" id="arFile" accept="' + ARQ_ACEITA + '"></div>' +
+      (a ? '<div class="campo largo"><label for="arMudou">O que mudou</label><input type="text" id="arMudou" maxlength="200"></div>' : '') + '</div>' +
+      '<p class="nota">PDF, PowerPoint, Word, Excel ou imagem, até 25 MB.' + (a ? ' Ficam guardadas as 2 versões anteriores.' : '') + '</p>' +
+      '<div class="rodape-form"><button class="btn" type="button" id="arCanc">Cancelar</button><button class="btn prim" type="button" id="arOk">' + (a ? 'Enviar versão ' + prox : 'Enviar arquivo') + '</button></div>');
+    let parar = false; UI.aoFecharModal = () => { parar = true; };
+    $('#arCanc').onclick = fecharModal;
+    $('#arOk').onclick = async ev => {
+      const f = $('#arFile').files[0], d = a ? { id: a.id, mudou: $('#arMudou').value.trim() } : arqLer();
+      if (!a && !d.nome) { toast('Informe o nome do arquivo.', 'erro'); return; }
+      if (!a && !d.categoria) { toast('Escolha a categoria.', 'erro'); return; }
+      if (!f) { toast('Escolha o arquivo.', 'erro'); return; }
+      if (f.size > 25 * 1024 * 1024) { toast('Arquivo grande demais (máximo 25 MB).', 'erro'); return; }
+      const bt = ev.target, txt0 = bt.textContent; bt.disabled = true; bt.textContent = 'Enviando…';
+      try {
+        let r = await enviar('arqIniciar', Object.assign(d, { arquivo: f.name, tamanho: f.size }));
+        const ini = r;
+        for (let n = 0; r.ok && n < ini.partes; n++) {
+          if (parar) { toast('Envio cancelado.', 'erro'); return; }
+          bt.textContent = 'Enviando ' + Math.round(n / ini.partes * 100) + '%';
+          const dados = await new Promise((ok, erro) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).replace(/^[^,]*,/, '')); rd.onerror = () => erro(rd.error); rd.readAsDataURL(f.slice(n * ini.bytesParte, (n + 1) * ini.bytesParte)); });
+          r = await enviar('arqParte', { envio: ini.envio, n, dados });
+        }
+        if (parar) { toast('Envio cancelado.', 'erro'); return; }
+        if (r.ok) r = await enviar('arqConcluir', { envio: ini.envio });
+        if (!r.ok) { toast(r.erro || 'Não foi possível enviar.', 'erro'); return; }
+        toast((a ? a.nome : d.nome) + ': versão ' + r.versao + ' disponível.'); UI.aoFecharModal = null; if (!parar) fecharModal(); await arqCarregar();
+      } catch (e) { toast('Não foi possível ler o arquivo. Escolha-o de novo.', 'erro'); } finally { bt.disabled = false; bt.textContent = txt0; }
+    };
+  }
+  function arqEditar(a) {
+    abrirModal('Editar · ' + a.nome, '<div class="form-grade">' + arqCampos(a) + '</div>' +
+      '<h4 style="margin:14px 0 6px">Versões guardadas</h4><div class="tab-wrap"><table class="arq-vers"><tbody>' + [a.atual].concat(a.outras).map((v, i) =>
+        '<tr><td><strong>Versão ' + v.versao + '</strong>' + (i ? '' : ' <span class="selo ok">Atual</span>') + '<br><span class="nota">' + esc([arqData(v.em), v.por, arqTipo(v.ext) + ' ' + arqTam(v.tamanho), v.mudou].filter(Boolean).join(' · ')) + '</span></td>' +
+        '<td><button class="btn peq" type="button" data-arvb="' + i + '">Baixar</button>' + (i ? ' <button class="btn peq" type="button" data-arvr="' + v.id + '">Voltar a esta</button>' : '') + '</td></tr>').join('') + '</tbody></table></div>' +
+      '<div class="rodape-form"><button class="btn perigo" type="button" id="arExc">Excluir arquivo</button><button class="btn" type="button" id="arCanc">Cancelar</button><button class="btn prim" type="button" id="arOk">Salvar</button></div>');
+    const vs = [a.atual].concat(a.outras);
+    const fazer = async (bt, acao, d, msg) => { bt.disabled = true; const r = await enviar(acao, Object.assign({ id: a.id }, d)); bt.disabled = false; if (!r.ok) { toast(r.erro || 'Não foi possível gravar.', 'erro'); return; } toast(msg); fecharModal(); await arqCarregar(); };
+    $('#arCanc').onclick = fecharModal;
+    $('#arOk').onclick = ev => fazer(ev.target, 'arqEditar', arqLer(), 'Arquivo atualizado.');
+    $('#arExc').onclick = ev => { if (confirmar('Excluir "' + a.nome + '" e todas as versões? Não dá para desfazer.')) fazer(ev.target, 'arqExcluir', {}, 'Arquivo excluído.'); };
+    $$('[data-arvb]').forEach(x => x.onclick = () => arqBaixar(a, vs[+x.dataset.arvb], x));
+    $$('[data-arvr]').forEach(x => x.onclick = () => { const v = vs.find(y => y.id === +x.dataset.arvr); if (confirmar('Voltar "' + a.nome + '" para a versão ' + v.versao + '? Ela passa a ser a versão que todos baixam.')) fazer(x, 'arqRestaurar', { versao: v.id }, 'Versão ' + v.versao + ' é a atual.'); });
+  }
   // ------------------------------------------------------------------ INÍCIO (atalhos e recentes)
   function renderInicio() {
     const el = $('#aba-inicio'), L = folhas(), porR = {}; L.forEach(x => { porR[x.r] = x; });
@@ -8342,7 +8452,7 @@
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, separar: renderSeparar, entregar: renderEntregar, requisicoes: renderRequisicoes, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
     higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
-    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento,
+    inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento, arquivos: renderArquivos,
     wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout, wmsTarefas: renderTarefas,
     armazenar: () => renderFilaTar('arm'), epiPedidos: () => renderFilaTar('epi'), tarefasFeitas: renderTarefasFeitas
   };
@@ -8361,7 +8471,7 @@
     inventario: () => verMod('inventario') || verMod('contagem') || pode('aprovarInventario'),
     cadastros: () => ['cas', 'pessoas', 'frentes', 'checklists', 'destinos', 'familias'].some(k => verMod(CAD_MOD[k])),
     wmsMateriais: () => verMod('cad_materiais'), wmsEnderecos: () => verMod('cad_locais') || verMod('cad_armazenagem'), wmsEstrategia: () => verMod('cad_armazenagem'), wmsHistorico: () => verMod('movimentacoes') || verMod('estoque'), wmsLayout: () => verMod('estoque'),
-    fechamento: () => verMod('fechamento') || pode('fechar'),
+    fechamento: () => verMod('fechamento') || pode('fechar'), arquivos: () => true,
     administracao: () => ['usuarios', 'alertas', 'config', 'importacao'].some(verMod)
   };
   function montarNav() {

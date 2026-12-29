@@ -43,7 +43,7 @@ export async function esquema(db, recarregar) {
     await db.batch(Object.keys(NOVAS_TABELAS).map(t => db.prepare('CREATE TABLE IF NOT EXISTS ' + q(t) + ' (_id INTEGER PRIMARY KEY AUTOINCREMENT, ' + NOVAS_TABELAS[t].map(q).join(', ') + ')')));
     novasOk = true;
   }
-  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT IN ('Sessoes', 'Controle', 'FdsPartes')").all();
+  const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'Caepi%' AND name NOT LIKE 'Conj%' AND name NOT LIKE 'Repo%' AND name NOT IN ('Sessoes', 'Controle', 'FdsPartes')").all();
   const nomes = t.results.map(r => r.name);
   const info = nomes.length ? await db.batch(nomes.map(n => db.prepare('PRAGMA table_info(' + q(n) + ')'))) : [];
   ESQUEMA = {};
