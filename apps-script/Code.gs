@@ -3401,7 +3401,7 @@ function salvarMaterial_(d, eu) {
 
 /**
  * Cria o código do usado higienizado junto com o cadastro do novo e preenche valores['Volta como']. Confere tudo antes de gravar.
- * d.criarHig = { familia, descricao, tamanhos: 'todos' (um código só para o modelo) ou 'cada' (um por tamanho, no mesmo modelo higienizado) }
+ * O código é sempre o do material + -HIG. d.criarHig = { familia, descricao, tamanhos: 'todos' (BAL-002-HIG, um só para o modelo) ou 'cada' (MAC-001-G-HIG) }
  */
 function criarHigienizado_(d, codigo, valores, mats, eu) {
   const h = d.criarHig; if (!h || valores['Higienizável'] !== 'Sim') return '';
@@ -3413,16 +3413,9 @@ function criarHigienizado_(d, codigo, valores, mats, eu) {
   const fam = ler_(ABA.FAMILIAS).filter(function (f) { return f['Família'] === familia; })[0];
   if (!fam || !ehEPI_(familia) || !sim_(fam['Ativo'])) erro_(pre + 'escolha uma família de EPI ativa.');
   if (num_(d.custoHig) < 0) erro_(pre + 'custo inválido.');
-  const pf = String(fam['Prefixo']).trim().toUpperCase(), partes = codigo.split('-'), vari = h.tamanhos === 'cada' ? partes.slice(2).join('-') : '', modelo = modeloDe_(codigo);
-  // outro tamanho do mesmo modelo já tem higienizado por tamanho: entra no mesmo modelo dele
-  const irmao = vari ? mats.filter(function (m) { const v = voltaComo_(m); return m['Código'] !== codigo && modeloDe_(m['Código']) === modelo && v && v !== m['Código'] && v.split('-')[0] === pf && v.split('-').length > 2; })[0] : null;
-  let base = irmao ? modeloDe_(voltaComo_(irmao)) : '';
-  if (!base) {
-    let max = 0;
-    mats.concat([{ 'Código': codigo }]).forEach(function (m) { const p = String(m['Código']).split('-'); if (p[0] === pf) max = Math.max(max, parseInt(p[1], 10) || 0); });
-    base = pf + '-' + String(max + 1).padStart(3, '0');
-  }
-  const cod = base + (vari ? '-' + vari : '');
+  // código do higienizado = o do próprio item (ou o do modelo, quando é um só para todos os tamanhos) + -HIG
+  const partes = codigo.split('-'), vari = h.tamanhos === 'cada' ? partes.slice(2).join('-') : '', modelo = modeloDe_(codigo), cod = (vari ? codigo : modelo) + '-HIG';
+  if (partes[partes.length - 1] === 'HIG') erro_(pre + 'a variação HIG é reservada ao código do higienizado. Use outra no material novo.');
   if (mats.some(function (m) { return m['Código'] === cod; })) erro_(pre + 'já existe o código ' + cod + '. Escolha "Usar um já cadastrado".');
   const custo = Math.round(num_(d.custoHig) * 100) / 100, novo = {
     'Código': cod, 'Descrição': desc, 'Família': familia, 'Unidade': valores['Unidade'], 'Local': '', 'Estoque mínimo': 0, 'Estoque máximo': 0, 'Prazo de reposição (dias)': '',

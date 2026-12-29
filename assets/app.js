@@ -5789,7 +5789,7 @@
     if ($('#cModelo')) {
       const encheModelos = () => {
         const fam = $('#cFam').value, vistos = {};
-        C.mats.filter(m => m.fam === fam).forEach(m => { const mod = String(m.cod).split('-').slice(0, 2).join('-'); if (!vistos[mod]) vistos[mod] = m.desc; });
+        C.mats.filter(m => m.fam === fam).sort((a, b) => /-HIG$/.test(a.cod) - /-HIG$/.test(b.cod)).forEach(m => { const mod = String(m.cod).split('-').slice(0, 2).join('-'); if (!vistos[mod]) vistos[mod] = m.desc; });
         $('#cModelo').innerHTML = '<option value="">Novo modelo</option>' + Object.keys(vistos).sort().map(k => '<option value="' + esc(k) + '">' + esc(k + ' · ' + vistos[k]) + '</option>').join('');
       };
       // prévia do código: TIPO (prefixo da família) - MODELO (próximo número ou o escolhido) - VARIAÇÃO
@@ -5823,7 +5823,7 @@
       ['cFam', 'cModelo', 'cCA', 'cDesc', 'cVar'].forEach(id => ['input', 'change'].forEach(ev => $('#' + id).addEventListener(ev, avisoModelo)));
       $('#cModelo').onchange = () => {
         const mod = $('#cModelo').value; if (!mod) return;
-        const irmao = C.mats.find(m => String(m.cod).split('-').slice(0, 2).join('-') === mod);
+        const irmaos = C.mats.filter(m => String(m.cod).split('-').slice(0, 2).join('-') === mod), irmao = irmaos.find(m => !/-HIG$/.test(m.cod)) || irmaos[0];
         if (irmao) { if (!$('#cUn').value) $('#cUn').value = irmao.un || ''; if (!$('#cCA').value && irmao.caPadrao) $('#cCA').value = irmao.caPadrao; if (!$('#cDesc').value) $('#cDesc').value = String(irmao.desc || '').replace(/\s*TAM\.?\s*\S+\s*$/i, ' TAM '); }
         $('#cVar').focus();
       };
@@ -8358,7 +8358,7 @@
     const dados = () => { const fam = E ? E.fam : $('#cFam').value, mod = E ? modeloDe(E.cod) : $('#cModelo').value, vari = E ? E.cod.split('-').slice(2).join('-') : $('#cVar').value.trim().toUpperCase();
       return { fam, mod, vari, irmao: mod ? C.mats.find(m => m.cod !== (E || {}).cod && modeloDe(m.cod) === mod && m.volta && m.volta !== m.cod) : null }; };
     const ver = () => {
-      const D = dados(), epi = ehEPI(D.fam), h = epi && $('#cHig').checked, irV = D.irmao && D.irmao.volta, misto = irV && irV.split('-').length < 3;
+      const D = dados(), epi = ehEPI(D.fam), h = epi && $('#cHig').checked, irV = D.irmao && D.irmao.volta, misto = irV && !(D.irmao.cod.split('-').length > 2 && irV === D.irmao.cod + '-HIG'); // o do irmão serve para todos os tamanhos
       if (!tocou.cHigModo) { $('#cHigModo').value = E && E.volta ? (E.volta === E.cod ? 'mesmo' : 'usar') : usado ? 'mesmo' : misto ? 'usar' : 'criar'; if (!(E && E.volta) && misto && !tocou.cVolta) { $('#cVolta').value = irV; custo(); } }
       if (!tocou.cHigFam) { const o = irV ? D.irmao : C.mats.find(m => m.fam === D.fam && m.volta && m.volta !== m.cod); $('#cHigFam').value = o && C.mapa[o.volta] ? C.mapa[o.volta].fam : D.fam; }
       const modo = $('#cHigModo').value, cria = h && modo === 'criar', cada = D.vari && $('#cHigTam').value === 'cada';
@@ -8366,9 +8366,7 @@
       if (!tocou.cHigDesc) $('#cHigDesc').value = d0 ? (D.vari && !cada ? semTam : d0) + ' - USADO HIGIENIZADO' + (D.vari && !cada ? ' (TAMANHOS DIVERSOS)' : '') : '';
       const mostra = (a, v) => $$('[data-' + a + ']').forEach(x => x.classList.toggle('oculto', !v));
       mostra('hig', epi); mostra('higs', h); mostra('hign', cria); mostra('higt', cria && !!D.vari); mostra('higu', h && modo === 'usar'); mostra('higc', h && modo !== 'mesmo');
-      const pf = (C.familias.find(f => f.nome === $('#cHigFam').value) || {}).prefixo || '', n = l => l.reduce((a, c) => { const p = c.split('-'); return p[0] === pf ? Math.max(a, parseInt(p[1], 10) || 0) : a; }, 0);
-      const base = cada && irV && irV.split('-').length > 2 && irV.split('-')[0] === pf ? modeloDe(irV) : pf + '-' + String(n(C.mats.map(m => m.cod).concat($('#cPrev').textContent.trim())) + 1).padStart(3, '0');
-const cod = pf && D.fam ? base + (cada ? '-' + D.vari : '') : '', ja = cod && C.mapa[cod];
+      const novo = $('#cPrev') ? $('#cPrev').textContent.trim() : E ? E.cod : '', cod = /-/.test(novo) ? (cada ? novo : modeloDe(novo)) + '-HIG' : '', ja = cod && C.mapa[cod];
       $('#cHigPrev').textContent = cod || '—'; $('#cHigPrevQ').classList.toggle('erro', !!ja);
       $('#cHigPrevN').textContent = !cod ? 'Escolha a família' : ja ? 'Código já existe: ' + ja.desc : 'Criado ao salvar, com saldo zero e a mesma unidade e CA';
       $('#cHigNota').textContent = modo === 'criar' ? 'O usado não se mistura com o novo' : modo === 'usar' ? '' : 'O usado volta no mesmo código do novo, com o valor de novo';

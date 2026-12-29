@@ -81,10 +81,12 @@ ok('volta no código da marca B', v((await movs()).find(i => i['Doc. origem'] ==
 await p('salvarFamilia', { familia: 'EPI CORPO', prefixo: 'EPC', tipo: 'EPI' });
 const cria = (desc, x, h) => p('salvarMaterial', Object.assign({ descricao: desc, familia: 'EPI CORPO', unidade: 'UN', higienizavel: true, custoHig: 12.5, criarHig: Object.assign({ familia: 'EPI CORPO', descricao: desc + ' - HIG', tamanhos: 'cada' }, h) }, x));
 const reg = async c => (await dados()).materiais.find(i => i['Código'] === c);
-r = await cria('MACACÃO TAM G', { variacao: 'G' }); ok('cria o higienizado por tamanho', v(r.ok && r.codigo === 'EPC-001-G' && r.higienizado === 'EPC-002-G', r));
-{ const n = await reg('EPC-001-G'), h = await reg('EPC-002-G'); ok('dados do criado', v(n['Volta como'] === 'EPC-002-G' && h['Higienizável'] === 'Sim' && !h['Volta como'] && +h['Último custo'] === 12.5 && h['Unidade'] === 'UN', h)); }
-r = await cria('MACACÃO TAM M', { modelo: 'EPC-001', variacao: 'M' }); ok('outro tamanho entra no mesmo modelo', v(r.higienizado === 'EPC-002-M', r));
-r = await cria('LUVA C TAM 9', { variacao: '9', familia: 'EPI MÃOS' }, { tamanhos: 'todos' }); ok('um código só, em outra família', v(r.ok && r.higienizado === 'EPC-003', r));
+r = await cria('MACACÃO TAM G', { variacao: 'G' }); ok('cria o higienizado por tamanho', v(r.ok && r.codigo === 'EPC-001-G' && r.higienizado === 'EPC-001-G-HIG', r));
+{ const n = await reg('EPC-001-G'), h = await reg('EPC-001-G-HIG'); ok('dados do criado', v(n['Volta como'] === 'EPC-001-G-HIG' && h['Higienizável'] === 'Sim' && !h['Volta como'] && +h['Último custo'] === 12.5 && h['Unidade'] === 'UN', h)); }
+r = await cria('MACACÃO TAM M', { modelo: 'EPC-001', variacao: 'M' }); ok('outro tamanho, também com -HIG', v(r.higienizado === 'EPC-001-M-HIG', r));
+r = await cria('MACACÃO NOVO', {}); ok('sem tamanho; os -HIG não mexem na numeração', v(r.codigo === 'EPC-002' && r.higienizado === 'EPC-002-HIG', r));
+ok('variação HIG é do higienizado', await cria('MACACÃO X', { variacao: 'HIG' }), false, 'reservada');
+r = await cria('LUVA C TAM 9', { variacao: '9', familia: 'EPI MÃOS' }, { tamanhos: 'todos' }); ok('um código só, em outra família', v(r.ok && r.higienizado === r.codigo.replace(/-9$/, '-HIG'), r));
 const nMat = (await dados()).materiais.length;
 ok('descrição repetida não cria nada', await cria('CAPUZ', {}, { descricao: 'LUVA USADA' }), false, 'já existe material com essa descrição');
 ok('família que não é EPI', await cria('CAPUZ', {}, { familia: 'GERAL' }), false, 'família de EPI');
