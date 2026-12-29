@@ -891,3 +891,5 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .hig-tit { margin: 24px 0 6px; } .hig-rem { background: var(--white); border: 1px solid #b9c6da; padding: 0 14px; } .hig-rem > div:first-child { border-top: 0; }
 .hig-campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 6px; } .hig-campos .campo { min-width: 0; } .req-item .hig-campos .campo input[type=number] { max-width: none; width: 100%; }
 @media screen and (max-width: 760px) { .hig-cols { grid-template-columns: minmax(0, 1fr); } .hig-campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hig-campos .campo:nth-child(3) { grid-column: 1 / -1; } }
+.cod-quadro.hig-prev { margin-left: 0; align-items: flex-start; width: fit-content; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 600px) { .cod-quadro.hig-prev { width: 100%; } }

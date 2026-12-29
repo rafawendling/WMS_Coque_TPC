@@ -5620,6 +5620,7 @@
           C.chkModelos.filter(x => x.ativo || (E && E.chk === x.nome)).map(x => '<option' + (E && E.chk === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo' + (E && E.epi ? '' : ' oculto') + '" data-hig><label>Higienização</label><label class="check"><input type="checkbox" id="cHig"' + (E && E.volta ? ' checked' : '') + '> Pode ser higienizado</label><span class="nota">Na entrega, o sistema pergunta pela devolução do anterior</span></div>' +
         '<div class="campo largo oculto" data-higs><label>Item higienizado</label><select id="cHigModo" data-sem-busca="1"><option value="criar">Criar automaticamente</option><option value="usar">Usar um já cadastrado</option><option value="mesmo">Não criar: volta como ele mesmo</option></select><span class="nota" id="cHigNota"></span></div>' +
+        '<div class="campo largo oculto" data-hign><div class="cod-quadro hig-prev" id="cHigPrevQ"><span class="rot">Código do higienizado (prévia)</span><strong id="cHigPrev" aria-live="polite">—</strong><span class="nota-prev" id="cHigPrevN"></span></div></div>' +
         '<div class="campo largo oculto" data-hign><label>Descrição do higienizado</label><input type="text" id="cHigDesc" style="text-transform:uppercase"></div>' +
         '<div class="campo oculto" data-hign><label>Família do higienizado</label><select id="cHigFam">' + C.familias.filter(f => f.ativo && ehEPI(f.nome)).map(f => '<option>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo oculto" data-higt><label>Tamanhos</label><select id="cHigTam" data-sem-busca="1"><option value="cada">Um código para cada tamanho</option><option value="todos">Um código só, tamanhos misturados</option></select></div>' +
@@ -8367,13 +8368,17 @@
       mostra('hig', epi); mostra('higs', h); mostra('hign', cria); mostra('higt', cria && !!D.vari); mostra('higu', h && modo === 'usar'); mostra('higc', h && modo !== 'mesmo');
       const pf = (C.familias.find(f => f.nome === $('#cHigFam').value) || {}).prefixo || '', n = l => l.reduce((a, c) => { const p = c.split('-'); return p[0] === pf ? Math.max(a, parseInt(p[1], 10) || 0) : a; }, 0);
       const base = cada && irV && irV.split('-').length > 2 && irV.split('-')[0] === pf ? modeloDe(irV) : pf + '-' + String(n(C.mats.map(m => m.cod).concat($('#cPrev').textContent.trim())) + 1).padStart(3, '0');
-      $('#cHigNota').textContent = modo === 'criar' ? 'Ao salvar, cria o ' + base + (cada ? '-' + D.vari : '') + ' com a mesma unidade e o mesmo CA, saldo zero. O usado não se mistura com o novo' : modo === 'usar' ? '' : 'O usado volta no mesmo código do novo, com o valor de novo';
+const cod = pf && D.fam ? base + (cada ? '-' + D.vari : '') : '', ja = cod && C.mapa[cod];
+      $('#cHigPrev').textContent = cod || '—'; $('#cHigPrevQ').classList.toggle('erro', !!ja);
+      $('#cHigPrevN').textContent = !cod ? 'Escolha a família' : ja ? 'Código já existe: ' + ja.desc : 'Criado ao salvar, com saldo zero e a mesma unidade e CA';
+      $('#cHigNota').textContent = modo === 'criar' ? 'O usado não se mistura com o novo' : modo === 'usar' ? '' : 'O usado volta no mesmo código do novo, com o valor de novo';
     };
     const custo = () => { const m = C.mapa[$('#cVolta').value]; $('#cHigC').value = m && m.uc > 0 ? m.uc.toFixed(2) : ''; };
     ['cHigModo', 'cHigFam', 'cHigDesc', 'cVolta'].forEach(i => ['input', 'change'].forEach(ev => $('#' + i).addEventListener(ev, e => { if (e.isTrusted || i !== 'cHigDesc') tocou[i] = 1; })));
     $('#cVolta').addEventListener('change', custo); custo();
     ['cHig', 'cHigModo', 'cHigFam', 'cHigTam', 'cModelo'].forEach(i => { if ($('#' + i)) $('#' + i).addEventListener('change', ver); });
     ['cDesc', 'cVar'].forEach(i => { if ($('#' + i)) $('#' + i).addEventListener('input', () => setTimeout(ver, 0)); });
+    new MutationObserver(ver).observe($('#cPrev'), { childList: true, characterData: true, subtree: true }); // o código do novo mudou: o do higienizado pode mudar junto
     ver(); return ver;
   }
   /** seções com atalhos na ficha do material (move os campos que já existem, sem mudar ids nem eventos) */
@@ -8384,7 +8389,7 @@
     const SEC = [
       ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
       ['EPI / CA', ['cCA', 'caRes']],
-      ['Higienização', ['cHig', 'cHigModo', 'cHigDesc', 'cHigFam', 'cHigTam', 'cVolta', 'cHigC']],
+      ['Higienização', ['cHig', 'cHigModo', 'cHigPrev', 'cHigDesc', 'cHigFam', 'cHigTam', 'cVolta', 'cHigC']],
       ['Estoque e reposição', ['cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
       ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
     ];
