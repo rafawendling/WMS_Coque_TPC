@@ -71,6 +71,12 @@ ok('usuário do perfil', await p('salvarUsuario', { usuario: 'joao', nome: 'Joã
 { const TJ = (await post('login', { usuario: 'joao', senha: 'segredo2' })).token, d = { mov: 'S02', data: hoje, pessoa: 'Carlos', motivo: 'Troca por desgaste', assinatura: ASS, declaracao: 'x', itens: [{ codigo: HIG, quantidade: 1, local: A }], devolucoes: higi };
   ok('faz a troca com devolução', await post('movimentar', d, TJ));
   ok('não lança E04 avulsa', await post('movimentar', { mov: 'E04', data: hoje, pessoa: 'Carlos', itens: [{ codigo: HIG, quantidade: 1 }] }, TJ), false, 'não lança E04'); }
+// marcas diferentes do mesmo tipo se trocam: entrega a higienizada de uma e recebe a nova da outra, no código certo
+const HIG2 = (await mat('LUVA USADA B')).codigo, NOVA2 = (await mat('LUVA NOVA B', { higienizavel: true, voltaComo: HIG2, custoHig: 6.8 })).codigo;
+await mov('E02', { codigo: NOVA2, quantidade: 5, valorUnitario: 30, local: A }); await p('salvarPessoa', { nome: 'Davi', matricula: '4', funcao: 'operador' });
+ok('nova da marca B', await ent(NOVA2, 'Davi', []));
+r = await ent(HIG, 'Davi', [{ codigo: NOVA2, quantidade: 1, destino: 'higienizar' }]); ok('troca entre marcas', r);
+ok('volta no código da marca B', v((await movs()).find(i => i['Doc. origem'] === r.documento)['Código'] === HIG2));
 // deixar para depois: a devolução é informada na confirmação
 await p('salvarConfigArmazenagem', { parametros: { 'Armazenagem: tarefas na entrega de EPI (S02/S03)': 'Sim' } });
 ok('entrega à Bia', await ent(NOVA, 'Bia', []));

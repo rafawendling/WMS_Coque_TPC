@@ -842,6 +842,7 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .epi-enxuta .painel { margin-top: 12px; }
 .dev-ant + .dev-ant { margin-top: 14px; }
 .dev-ant .dev-q { margin-top: 10px; max-width: 240px; }
+.dev-ant .dev-o { margin-top: 10px; max-width: 640px; }
 .dev-ant p.nota { margin: 6px 0; }
 .op-botoes { display: flex; flex-wrap: wrap; gap: 8px; }
 .op-botoes .btn { flex: 1 1 130px; min-height: 48px; }

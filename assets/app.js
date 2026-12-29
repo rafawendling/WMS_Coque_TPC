@@ -2542,38 +2542,45 @@
   }
 
   // ---- Devolução do anterior na entrega de EPI higienizável (S02)
-  /** o que a pessoa tem em mãos do mesmo EPI, novo e higienizado juntos: { q, ult: última entrega { cod, q, data } } (mesma conta de pendenteEPI_ no Code.gs) */
-  function pendenteEPI(pessoa, volta) {
+  /** tipo do EPI higienizável = família do código de higienizado (igual a tipoHig_ no Code.gs) */
+  const tipoHig = cod => { const v = (C.mapa[cod] || {}).volta; return v ? (C.mapa[v] || {}).fam || v : ''; };
+  /** o que a pessoa tem em mãos do mesmo tipo, novo e higienizado juntos: { q, cods, ult: última entrega { cod, q, data } } (mesma conta de pendenteEPI_ no Code.gs) */
+  function pendenteEPI(pessoa, tipo) {
     let ult = null; const cods = {}, r3 = x => Math.round(x * 1000) / 1000;
-    const tira = (c, q) => [c].concat(Object.keys(cods)).forEach(k => { const x = Math.min(cods[k] || 0, q); if (x > 0) { cods[k] = r3(cods[k] - x); q = r3(q - x); } });
-    const ms = C.movs.filter(m => m.ativo && m.pessoa === pessoa && (C.mapa[m.cod] || {}).volta === volta), comDev = new Set(ms.map(m => m.docOrig).filter(Boolean));
+    const vol = k => (C.mapa[k] || {}).volta;
+    const tira = (c, q) => [c].concat(Object.keys(cods).filter(k => vol(k) === vol(c)), Object.keys(cods).filter(k => vol(k) !== vol(c))).forEach(k => { const x = Math.min(cods[k] || 0, q); if (x > 0) { cods[k] = r3(cods[k] - x); q = r3(q - x); } });
+    const ms = C.movs.filter(m => m.ativo && m.pessoa === pessoa && tipoHig(m.cod) === tipo), comDev = new Set(ms.map(m => m.docOrig).filter(Boolean));
     ms.sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id))).forEach(m => {
       if (['S01', 'S02', 'H01'].includes(m.mov)) { if (m.mov === 'S02' && m.motivo === 'Perda' && !comDev.has(m.doc)) tira(m.cod, m.q); cods[m.cod] = r3((cods[m.cod] || 0) + m.q); ult = m; }
       else if (['E03', 'E04', 'D02'].includes(m.mov)) tira(m.cod, m.q);
     });
     const q = r3(Object.values(cods).reduce((a, x) => a + x, 0));
-    return { q, ult: q > 0 ? ult : null };
+    return { q, cods, ult: q > 0 ? ult : null };
   }
   /** o que o motivo da entrega sugere */
   const DEV_SUG = { 'Troca por desgaste': 'higienizar', 'Dano': 'descartar', 'Perda': 'nao' };
   const DEV_ROT = { higienizar: 'Devolveu, vai higienizar', descartar: 'Devolveu, vai descartar', nao: 'Não devolveu' };
-  /** grupos higienizáveis da entrega, com a resposta de cada um. est guarda só o que a pessoa escolheu: { <volta como>: { dest, q } } */
+  /** grupos higienizáveis da entrega, com a resposta de cada um. est guarda só o que a pessoa escolheu: { <tipo>: { dest, q, cod } } */
   function gruposDev(est, x) {
     if (!x.pessoa || x.motivo === 'Kit de admissão') return [];
     const g = {};
-    x.itens.forEach(i => { const m = C.mapa[i.codigo]; if (!m || !m.volta || !(i.quantidade > 0)) return; (g[m.volta] = g[m.volta] || { volta: m.volta, cod: m.cod, un: m.un, desc: m.desc, q: 0 }).q += i.quantidade; });
-    return Object.values(g).map(o => { const p = pendenteEPI(x.pessoa, o.volta), e = est[o.volta] || {};
-      return Object.assign(o, { pend: p, dest: e.dest || (p.q > 0 ? DEV_SUG[x.motivo] || '' : 'nao'), qd: e.q != null ? e.q : Math.min(p.q || o.q, o.q) }); });
+    x.itens.forEach(i => { const m = C.mapa[i.codigo]; if (!m || !m.volta || !(i.quantidade > 0)) return; const t = tipoHig(m.cod); (g[t] = g[t] || { tipo: t, cod: m.cod, un: m.un, desc: m.desc, q: 0 }).q += i.quantidade; });
+    return Object.values(g).map(o => { const p = pendenteEPI(x.pessoa, o.tipo), e = est[o.tipo] || {}, tem = Object.keys(p.cods).filter(k => p.cods[k] > 1e-9);
+      // o que voltou: o último entregue que ainda está com a pessoa; dá para trocar por outro do mesmo tipo
+      const sug = p.ult && tem.includes(p.ult.cod) ? p.ult.cod : tem[0] || o.cod, dev = e.cod && C.mapa[e.cod] ? e.cod : sug;
+      const ops = [...new Set(tem.concat(o.cod, C.mats.filter(m => m.ativo && m.volta && tipoHig(m.cod) === o.tipo).map(m => m.cod)))];
+      return Object.assign(o, { pend: p, dev, ops, volta: C.mapa[dev].volta, dest: e.dest || (p.q > 0 ? DEV_SUG[x.motivo] || '' : 'nao'), qd: e.q != null ? e.q : Math.min(p.q || o.q, o.q) }); });
   }
   function desenharDev(box, est, x) {
     const gs = gruposDev(est, x); box.classList.toggle('oculto', !gs.length);
     box.innerHTML = gs.map((g, k) => '<div class="dev-ant"><h4 class="doc-tit">Devolução do anterior' + (gs.length > 1 ? ' · ' + esc(g.desc) : '') + ' <span class="obr">*</span></h4><p class="nota">' +
       (g.pend.ult ? 'Última entrega: ' + qtd(g.pend.ult.q) + ' ' + esc(g.un) + ' de ' + esc(g.pend.ult.cod) + ' em ' + fmtD(g.pend.ult.data) + ' · pendente com a pessoa: ' + qtd(g.pend.q) + ' ' + esc(g.un) : 'Nenhum anterior pendente com a pessoa.') + '</p>' +
       '<div class="op-botoes" role="group" aria-label="Devolução do anterior">' + Object.keys(DEV_ROT).map(d => '<button type="button" class="btn' + (g.dest === d ? ' prim' : '') + '" aria-pressed="' + (g.dest === d) + '" data-dv="' + k + '" data-dd="' + d + '">' + DEV_ROT[d] + '</button>').join('') + '</div>' +
-      (g.dest && g.dest !== 'nao' ? '<div class="campo dev-q"><label for="dvQ' + k + '">Quantidade devolvida (' + esc(g.un) + ')</label><input type="number" id="dvQ' + k + '" min="0" step="any" inputmode="decimal" value="' + g.qd + '"></div>' : '') +
+      (g.dest && g.dest !== 'nao' ? (g.ops.length > 1 ? '<div class="campo dev-o"><label for="dvC' + k + '">O que devolveu</label><select id="dvC' + k + '" data-sem-busca="1">' + g.ops.map(c => '<option value="' + esc(c) + '"' + (c === g.dev ? ' selected' : '') + '>' + esc(c + ' · ' + C.mapa[c].desc) + (g.pend.cods[c] > 0 ? ' (com a pessoa)' : '') + '</option>').join('') + '</select></div>' : '') + '<div class="campo dev-q"><label for="dvQ' + k + '">Quantidade devolvida (' + esc(g.un) + ')</label><input type="number" id="dvQ' + k + '" min="0" step="any" inputmode="decimal" value="' + g.qd + '"></div>' : '') +
       '<p class="nota">' + (g.dest === 'higienizar' ? 'Volta como ' + esc(g.volta) + ', em HIGIENIZACAO.' : g.dest === 'descartar' ? 'Fica registrado como devolvido para descarte. Não volta ao saldo.' : g.dest === 'nao' && g.pend.q > 0 && x.motivo !== 'Perda' ? 'Continua pendente no nome da pessoa.' : '') + '</p></div>').join('');
-    $$('[data-dv]', box).forEach(b => b.onclick = e => { e.stopPropagation(); const g = gs[+b.dataset.dv]; est[g.volta] = Object.assign({}, est[g.volta], { dest: b.dataset.dd }); desenharDev(box, est, x); });
-    gs.forEach((g, k) => { const i = $('#dvQ' + k, box); if (i) i.oninput = () => { est[g.volta] = Object.assign({}, est[g.volta], { q: i.value === '' ? 0 : num(i.value) }); }; });
+    $$('[data-dv]', box).forEach(b => b.onclick = e => { e.stopPropagation(); const g = gs[+b.dataset.dv]; est[g.tipo] = Object.assign({}, est[g.tipo], { dest: b.dataset.dd }); desenharDev(box, est, x); });
+    gs.forEach((g, k) => { const c = $('#dvC' + k, box); if (c) c.onchange = () => { est[g.tipo] = Object.assign({}, est[g.tipo], { cod: c.value }); desenharDev(box, est, x); };
+      const i = $('#dvQ' + k, box); if (i) i.oninput = () => { est[g.tipo] = Object.assign({}, est[g.tipo], { q: i.value === '' ? 0 : num(i.value) }); }; });
   }
   /** devoluções para enviar com a entrega; null = falta resposta (avisa) */
   function lerDev(est, x) {
@@ -2582,12 +2589,12 @@
       if (!g.dest) { toast('Devolução do anterior: diga se a pessoa devolveu.', 'erro'); return null; }
       if (g.dest === 'nao') continue;
       if (!(g.qd > 0)) { toast('Informe a quantidade devolvida, ou marque "Não devolveu".', 'erro'); return null; }
-      out.push({ codigo: g.cod, quantidade: g.qd, destino: g.dest });
+      out.push({ codigo: g.dev, quantidade: g.qd, destino: g.dest });
     }
     return out;
   }
   const textoDocDev = r => (r.devolucoes || []).map(d => ' Devolução ' + d.documento + (d.destino === 'descartar' ? ' para descarte.' : ' para higienização.')).join('');
-  const textoDev = devs => devs.length ? ' Devolvi nesta data: ' + devs.map(d => { const m = C.mapa[d.codigo]; return qtd(d.quantidade) + ' ' + m.un + ' de EPI usado, em troca de ' + m.cod + (d.destino === 'descartar' ? ' (para descarte)' : ' (para higienização)'); }).join('; ') + '.' : '';
+  const textoDev = devs => devs.length ? ' Devolvi nesta data: ' + devs.map(d => { const m = C.mapa[d.codigo]; return qtd(d.quantidade) + ' ' + m.un + ' de ' + m.desc + ', usado' + (d.destino === 'descartar' ? ' (para descarte)' : ' (para higienização)'); }).join('; ') + '.' : '';
 
   async function gravarLanc(botao, tela, alvo, depois) {
     guardaLanc();

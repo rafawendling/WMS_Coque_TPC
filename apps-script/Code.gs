@@ -1414,14 +1414,17 @@ function avisosLancamento_(g, c, ctx, err) {
 // ---- EPI higienizável: o usado volta com o código próprio de higienizado ("Volta como"), nunca no código do novo
 /** código com que o usado volta (ele mesmo, se não houver outro); '' = não é higienizável */
 function voltaComo_(mat) { return mat && sim_(mat['Higienizável']) ? (String(mat['Volta como'] || '').trim().toUpperCase() || String(mat['Código'])) : ''; }
-/** EPI que a pessoa tem em mãos: { q, cods: { código: q } }. Novo e higienizado contam juntos; o que foi perdido (motivo Perda) sai da conta. */
+/** tipo do EPI higienizável = família do código de higienizado: marcas e tamanhos diferentes se trocam entre si (ex.: vaqueta Valcan por higienizada Frassini) */
+function tipoHig_(ctx, cod) { const v = voltaComo_(ctx.mats[cod]); return v && ctx.mats[v] ? String(ctx.mats[v]['Família']) : v; }
+/** EPI que a pessoa tem em mãos: { q, cods: { código: q } }. Tudo do mesmo tipo (novo e higienizado) conta junto; o que foi perdido (motivo Perda) sai da conta. */
 function pendenteEPI_(ctx, pessoa, cod) {
   const chave = function (x) { return String(x == null ? '' : x).trim().toLowerCase().replace(/\s+/g, ' '); };
-  const p = chave(pessoa), v = voltaComo_(ctx.mats[cod]), r = { q: 0, cods: {} }, comDev = {};
-  const tira = function (c, q) { // primeiro do próprio código, depois dos outros do grupo
-    [c].concat(Object.keys(r.cods)).forEach(function (k) { const x = Math.min(r.cods[k] || 0, q); if (x > 0) { r.cods[k] = arred_(r.cods[k] - x); q = arred_(q - x); } });
+  const p = chave(pessoa), v = tipoHig_(ctx, cod), r = { q: 0, cods: {} }, comDev = {};
+  const tira = function (c, q) { // primeiro do próprio código, depois do que volta com o mesmo código, por fim do resto do tipo
+    const vc = voltaComo_(ctx.mats[c]), ks = Object.keys(r.cods), mesmo = function (k) { return voltaComo_(ctx.mats[k]) === vc; };
+    [c].concat(ks.filter(mesmo), ks.filter(function (k) { return !mesmo(k); })).forEach(function (k) { const x = Math.min(r.cods[k] || 0, q); if (x > 0) { r.cods[k] = arred_(r.cods[k] - x); q = arred_(q - x); } });
   };
-  const ms = ctx.movs.filter(function (m) { return m['Status'] !== 'Estornado' && chave(m['Entregue a / Devolvido por']) === p && (m['Código'] === cod || (v && voltaComo_(ctx.mats[m['Código']]) === v)); });
+  const ms = ctx.movs.filter(function (m) { return m['Status'] !== 'Estornado' && chave(m['Entregue a / Devolvido por']) === p && (m['Código'] === cod || (v && tipoHig_(ctx, m['Código']) === v)); });
   ms.forEach(function (m) { if (m['Doc. origem']) comDev[m['Doc. origem']] = true; });
   const ordem = function (m) { return dataStr_(m['Data']) + '|' + String(m['ID']); };
   ms.sort(function (a, b) { return ordem(a) < ordem(b) ? -1 : 1; }).forEach(function (m) {
@@ -1441,12 +1444,12 @@ function devolucoesDaEntrega_(d, ctx) {
     const cod = String(x.codigo || '').trim().toUpperCase(), mat = ctx.mats[cod], v = voltaComo_(mat), desc = x.destino === 'descartar', q = num_(x.quantidade);
     if (!v) erro_('Devolução do anterior: ' + (cod || 'material') + ' não é higienizável.');
     if (['higienizar', 'descartar'].indexOf(x.destino) < 0) erro_('Devolução do anterior: escolha higienizar ou descartar.');
-    if (!(d.itens || []).some(function (it) { return voltaComo_(ctx.mats[it.codigo]) === v; })) erro_('Devolução do anterior: ' + cod + ' não corresponde ao material entregue.');
+    if (!(d.itens || []).some(function (it) { return tipoHig_(ctx, it.codigo) === tipoHig_(ctx, cod); })) erro_('Devolução do anterior: ' + cod + ' não corresponde ao material entregue.');
     if (!(q > 0)) erro_('Informe a quantidade devolvida de ' + mat['Descrição'] + '.');
     const m = desc ? 'D02' : 'E04', cods = pendenteEPI_(ctx, d.pessoa, cod).cods;
     const tem = Object.keys(cods).sort(function (a, b) { return cods[b] - cods[a]; })[0];
     const g = por[m] = por[m] || { mov: m, data: d.data, pessoa: d.pessoa, docOrigem: d.documento, _daEntrega: true, observacao: 'Devolvido na entrega ' + d.documento, itens: [] };
-    g.itens.push({ codigo: desc ? (cods[tem] > 0 ? tem : cod) : v, quantidade: q });
+    g.itens.push({ codigo: desc ? (!(cods[cod] > 0) && cods[tem] > 0 ? tem : cod) : v, quantidade: q });
   });
   return Object.keys(por).map(function (k) { return por[k]; });
 }

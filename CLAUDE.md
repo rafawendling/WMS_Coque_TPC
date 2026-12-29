@@ -150,7 +150,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - **EPI higienizável** (`Materiais`: `Higienizável`, `Volta como`; vazio = ele mesmo; `voltaComo_` / `m.volta`): o usado volta sempre com o código de higienizado, nunca no do novo (a E04 troca o código em `validarGrupos_`).
   `salvarMaterial_` confere unidade, CA e encadeamento e marca o código de destino (`marcarHigienizado_`; o último custo dele é o custo da higienização).
   Na S02, `movimentar` aceita `devolucoes: [{ codigo, quantidade, destino: higienizar|descartar }]`: grava E04/D02 junto com a entrega, com `Doc. origem` = nº EP; o estorno da EP desfaz as duas. Na entrega deixada para depois, vai no `confirmarTarefas`.
-  Pendente da pessoa: `pendenteEPI_` / `pendenteEPI` (novo e higienizado juntos; motivo Perda baixa a unidade perdida). Quadro na tela: `desenharDev`/`lerDev`. Teste: `teste13.mjs`.
+  Pendente da pessoa: `pendenteEPI_` / `pendenteEPI` (tudo do mesmo tipo junto, `tipoHig_`/`tipoHig` = família do código de higienizado; na tela dá para escolher o que voltou; motivo Perda baixa a unidade perdida). Quadro na tela: `desenharDev`/`lerDev`. Teste: `teste13.mjs`.
   Próxima etapa (aprovada, não feita): painel A higienizar / Na lavanderia / Prontos e devolução sem abater o consumo.
 - **Pessoas:** `opPessoa` põe `data-detalhe` (matrícula · função, usado na busca) e `data-cod` (matrícula, usada pela câmera e pelo Enter); `data-busca` liga a busca em lista curta.
 - **Voltar do navegador:** `sincronizarNav` empilha cada tela no histórico; o `popstate` fecha antes câmera, foto, janela, menu ou ficha. Janela `data-travado` não fecha.
