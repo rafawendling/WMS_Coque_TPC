@@ -67,7 +67,8 @@ const ABA = {
   LOG: 'LogEdicoes'
 };
 const DESTINO_EPI = 'Uso individual (EPI)';
-const LOCAL_HIGIENIZACAO = 'HIGIENIZACAO';
+const LOCAL_HIGIENIZACAO = 'HIGIENIZACAO', LOCAL_LAVANDERIA = 'LAVANDERIA';
+const MOT_HIG = 'Higienização'; // motivo gravado na E04 de EPI higienizável: marca a devolução que não abate o consumo (regra nova, só nos lançamentos novos)
 // Tipo da família (coluna Tipo em Famílias): decide a tela, o patrimônio e o empréstimo.
 // Famílias sem tipo preenchido seguem a regra antiga, pelo nome.
 const TIPOS_FAMILIA = ['Consumo', 'EPI', 'Acessório de EPI', 'EPC', 'Ferramenta', 'Equipamento de apoio'];
@@ -338,7 +339,7 @@ const MODULOS = [
   ['contagem', 'Lançar', 'Inventário (contagem cega)', [], ['contar'], 'G'],
   ['epi', 'Segurança', 'Entrega de EPI', ['consultar'], ['epi'], 'LG'],
   ['epc', 'Segurança', 'Empréstimo de EPC', ['consultar'], ['emprestarEPC'], 'LG', 'epi'],
-  ['higienizacao', 'Segurança', 'Devolução de EPI p/ higienização (E04)', ['consultar'], ['higienizar'], 'LG', 'epi'],
+  ['higienizacao', 'Segurança', 'Higienização de EPI (devolução, envio e volta da lavagem)', ['consultar'], ['higienizar'], 'LG', 'epi'],
   ['quimicos', 'Segurança', 'Químicos e FDS', ['consultar'], ['quimicos'], 'LG', 'epi'],
   ['cad_materiais', 'Gestão', 'Cadastro · Materiais e CAs', ['consultar'], ['materiais'], 'LG'],
   ['cad_locais', 'Gestão', 'Cadastro · Endereços e áreas', ['consultar'], ['locais'], 'LG'],
@@ -525,6 +526,7 @@ const CONFIG_PADRAO = [
   ['Alerta de validade (dias)', 30, 'Lotes que vencem dentro deste prazo aparecem no alerta'],
   ['CA de EPI: avisar vencimento com antecedência (dias)', 30, 'CAs ativos que vencem dentro deste prazo aparecem nos alertas do Painel'],
   ['Troca de EPI: avisar com antecedência (dias)', 15, 'Troca prevista (última entrega + durabilidade do tipo) dentro deste prazo aparece nos alertas do Painel'],
+  ['Higienização: avisar peça parada há (dias)', 7, 'EPI a higienizar ou na lavanderia há mais dias que isto aparece no sino'],
   ['Prazo de reposição padrão (dias)', 15, 'Usado quando o material não tem prazo próprio'],
   ['Endereço do site', '', 'Link do site no GitHub Pages (aparece no e-mail)'],
   ['Requisição exige aprovação', 'Não', 'Sim = a requisição de material (S01) vira solicitação, precisa ser aprovada e depois atendida pelo almoxarifado'],
@@ -863,6 +865,11 @@ function custoUnit_(mat, e, cas) {
   const ca = String((mat && mat['CA padrão']) || '').trim();
   return ca && cas && cas[ca] ? num_(cas[ca]['Preço de referência']) : 0;
 }
+/** EPI usado ainda não lavado (em HIGIENIZACAO ou LAVANDERIA, já no código de higienizado) vale R$ 0: o valor entra na volta da lavagem */
+function semValor_(mat, loc) { return (loc === LOCAL_HIGIENIZACAO || loc === LOCAL_LAVANDERIA) && !!mat && voltaComo_(mat) === String(mat['Código']); }
+function custoEm_(mat, e, cas, loc) { return semValor_(mat, loc) ? 0 : custoUnit_(mat, e, cas); }
+/** devolução de EPI higienizável pela regra nova: não abate o consumo */
+function semAbate_(m) { return codMov_(m) === 'E04' && m['Motivo'] === MOT_HIG; }
 function mapaCAs_() {
   const cas = {};
   ler_(ABA.CAS).forEach(function (c) { cas[String(c['CA']).trim()] = c; });
@@ -962,7 +969,7 @@ function ordemLotes_(a, b) {
   return String(a.val).localeCompare(String(b.val)) || String(a.ent).localeCompare(String(b.ent)) || String(a.lote).localeCompare(String(b.lote));
 }
 // ---- sugestão de saída (WMS etapa 5): FIFO / FEFO / LIFO pelo controle de saída do material, em todos os endereços
-const LOCAIS_FORA_SAIDA = { 'SEM_ESTRATEGIA': 1, 'TRANSITORIO': 1, 'RECEBIMENTO': 1, 'PRONTOS': 1, 'HIGIENIZACAO': 1, 'SUCATA': 1, '(sem local)': 1 };
+const LOCAIS_FORA_SAIDA = { 'SEM_ESTRATEGIA': 1, 'TRANSITORIO': 1, 'RECEBIMENTO': 1, 'PRONTOS': 1, 'HIGIENIZACAO': 1, 'LAVANDERIA': 1, 'SUCATA': 1, '(sem local)': 1 };
 function sugSaidaLigada_(cfg) { return String((cfg || config_())['Armazenagem: sugestão de saída (FIFO/FEFO/LIFO)'] || 'Não') === 'Sim'; }
 function modoForaOrdem_(cfg) { return String((cfg || config_())['Armazenagem: saída fora da ordem (FIFO/FEFO/LIFO)'] || 'Desligado'); }
 function ordemAtiva_(cfg) { return sugSaidaLigada_(cfg) && modoForaOrdem_(cfg) !== 'Desligado'; }
@@ -1196,6 +1203,8 @@ const ACOES = {
   solicitar: { perm: null, fn: solicitar_ }, // solicitar, ou saida com as tarefas ligadas (conferido na função)
   atenderRequisicao: { perm: null, fn: atenderRequisicao_ }, // entregar: saida; deixar pronta: saida ou tarefas (conferido na função)
   entregarRequisicao: { perm: 'saida', fn: entregarRequisicao_ },
+  enviarLavagem: { perm: 'higienizar', fn: enviarLavagem_ },
+  receberLavagem: { perm: 'higienizar', fn: receberLavagem_ },
   tratarFalta: { perm: 'inventario', fn: tratarFalta_ },
   pegarTarefas: { perm: 'tarefas', fn: pegarTarefas_ },
   confirmarTarefas: { perm: 'tarefas', fn: confirmarTarefas_ },
@@ -1265,7 +1274,7 @@ function doPost(e) {
       try { sincFaltas_(); } catch (errF) { console.error('Faltas: ' + errF); }
       try { const nP = reservarPendencias_(eu); if (nP.length) r.pendencias = nP; } catch (errP) { console.error('Reserva das pendências: ' + errP); }
     }
-    if (['movimentar', 'importarLancamentos', 'estornar', 'atenderSolicitacao', 'confirmarTarefas', 'atenderRequisicao', 'entregarRequisicao', 'cancelarSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
+    if (['movimentar', 'importarLancamentos', 'estornar', 'enviarLavagem', 'receberLavagem', 'atenderSolicitacao', 'confirmarTarefas', 'atenderRequisicao', 'entregarRequisicao', 'cancelarSolicitacao', 'salvarFerramenta', 'situacaoFerramenta', 'decidirInventario', 'contarInventario', 'justificarInventario', 'arquivar', 'salvarMaterial', 'salvarLocal', 'renomearLocal'].indexOf(req.acao) >= 0) {
       atualizarAbaSaldo();
       try { verificarAlertas_(); } catch (errEmail) { console.error('Alerta por e-mail: ' + errEmail); }
     }
@@ -1410,6 +1419,56 @@ function avisosLancamento_(g, c, ctx, err) {
       if (!g._daEntrega && !String(g.justificativa || '').trim()) err(msg + '. Corrija a quantidade ou preencha a justificativa.'); else avisar(msg);
     });
   }
+}
+// ---- ida e volta da lavagem: HIGIENIZACAO → LAVANDERIA (remessa LV) → endereço (boas) ou descarte (reprovadas)
+function garantirLavanderia_(eu) {
+  if (!areaDe_(LOCAL_LAVANDERIA)) anexar_(ABA.AREAS, [{ 'Área': LOCAL_LAVANDERIA, 'Descrição': 'EPIs enviados para lavagem', 'Tipo': 'Higienização', 'Ativo': 'Sim', 'Estrutura': '' }]);
+  if (!linhaDe_(ABA.LOCAIS, LOCAL_LAVANDERIA)) anexar_(ABA.LOCAIS, [{ 'Código': LOCAL_LAVANDERIA, 'Descrição': 'EPIs enviados para lavagem', 'Área': LOCAL_LAVANDERIA, 'Ativo': 'Sim', 'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '', 'Tipo': 'Higienização' }]);
+}
+/** grava os grupos da lavagem juntos (ou nenhum); quem higieniza não precisa das permissões de transferir e descartar */
+function gravarLavagem_(grupos, d, eu, ctx) {
+  const euL = Object.assign({}, eu, { permissoes: eu.permissoes.concat(['transferir', 'descartar']) });
+  grupos.forEach(function (g) { g._lavagem = true; g.data = fmtData_(new Date()); });
+  const erros = validarGrupos_(grupos, euL, ctx);
+  if (erros.length) erro_(erros[0]);
+  const az = armzChecar_(grupos, ctx);
+  if (az.erros.length) erro_(az.erros.join(' | '));
+  const avisos = az.avisos.concat(avisosLote_(ctx, d.confirmarArmz));
+  if (avisos.length && !d.confirmarArmz) return { ok: false, avisosArmz: avisos, erro: 'Avisos de armazenagem: confirme para lançar.' };
+  const ids = gravarGrupos_(grupos, eu, ctx);
+  return { ok: true, documento: ids.documentos[0], documentos: ids.documentos, semMedida: az.semMedida };
+}
+/** dados: { observacao, itens: [{ codigo, quantidade }] } */
+function enviarLavagem_(d, eu) {
+  const itens = (d.itens || []).filter(function (i) { return num_(i.quantidade) !== 0; });
+  if (!itens.length) erro_('Informe a quantidade a enviar.');
+  const mats = mapaMateriais_();
+  itens.forEach(function (i) { const m = mats[i.codigo]; if (!m || voltaComo_(m) !== i.codigo) erro_((i.codigo || 'Material') + ' não está no código de higienizado: marque o item no cadastro ou acerte o saldo antes de enviar.'); });
+  garantirLavanderia_(eu);
+  const ctx = contexto_(); ctx.docs = proximosDocs_(ctx.movs);
+  return gravarLavagem_([{ mov: 'T01', documento: ctx.docs.novo('LV'), justificativa: 'Envio para lavagem', observacao: String(d.observacao || '').trim().slice(0, 300),
+    itens: itens.map(function (i) { return { codigo: i.codigo, quantidade: num_(i.quantidade), local: LOCAL_HIGIENIZACAO, localDestino: LOCAL_LAVANDERIA }; }) }], d, eu, ctx);
+}
+/** dados: { observacao, itens: [{ codigo, boas, reprovadas, local }] }. O que não voltou continua em LAVANDERIA. */
+function receberLavagem_(d, eu) {
+  const boas = [], rep = [];
+  (d.itens || []).forEach(function (i) {
+    const b = num_(i.boas), r = num_(i.reprovadas), dest = String(i.local || '').trim().toUpperCase();
+    if (b < 0 || r < 0) erro_('Quantidade inválida para ' + i.codigo + '.');
+    if (b > 0) {
+      if (!dest) erro_('Informe onde guardar ' + i.codigo + '.');
+      if (LOCAIS_FORA_SAIDA[dest]) erro_('Guarde ' + i.codigo + ' num endereço de estoque, não em ' + dest + '.');
+      boas.push({ codigo: i.codigo, quantidade: b, local: LOCAL_LAVANDERIA, localDestino: dest });
+    }
+    if (r > 0) rep.push({ codigo: i.codigo, quantidade: r, local: LOCAL_LAVANDERIA });
+  });
+  if (!boas.length && !rep.length) erro_('Informe quantas peças voltaram.');
+  const obs = String(d.observacao || '').trim().slice(0, 300), grupos = [];
+  if (boas.length) grupos.push({ mov: 'T01', justificativa: 'Volta da lavagem', observacao: obs, itens: boas });
+  if (rep.length) grupos.push({ mov: 'D01', justificativa: 'Reprovado na volta da lavagem', observacao: obs, itens: rep });
+  const r = gravarLavagem_(grupos, d, eu, contexto_());
+  if (r.ok) { r.docBoas = boas.length ? r.documentos[0] : ''; r.docReprovadas = rep.length ? r.documentos[r.documentos.length - 1] : ''; }
+  return r;
 }
 // ---- EPI higienizável: o usado volta com o código próprio de higienizado ("Volta como"), nunca no código do novo
 /** código com que o usado volta (ele mesmo, se não houver outro); '' = não é higienizável */
@@ -1688,6 +1747,9 @@ function validarGrupos_(grupos, eu, ctx) {
       // PRONTOS: só o atendimento, a entrega e o cancelamento da própria requisição mexem ali
       if (!g._prontos && (local === LOCAL_PRONTOS || String(it.localDestino || '').trim().toUpperCase() === LOCAL_PRONTOS))
         err('PRONTOS guarda o material separado das requisições: use Entregar ou Cancelar na tela Requisição.');
+      // LAVANDERIA: só o envio e a volta da lavagem mexem ali
+      if (!g._lavagem && !g.inventario && (local === LOCAL_LAVANDERIA || String(it.localDestino || '').trim().toUpperCase() === LOCAL_LAVANDERIA))
+        err('LAVANDERIA guarda o EPI que está lavando: use Enviar para lavagem ou Receber da lavagem em Segurança → Higienização.');
       if (c === 'T02') it.localDestino = local; // identificação de lote: fica no mesmo endereço
       // bloqueio do endereço (WMS → Endereços); o inventário corrige o saldo mesmo com bloqueio
       if (!g.inventario && c !== 'T02') {
@@ -1841,7 +1903,7 @@ function gravarGrupos_(grupos, eu, ctx) {
       // saídas valorizadas pelo último custo do material (sem ele: custo médio; sem compras: preço de referência do CA)
       let cm = ctx.cm[it.codigo] || 0;
       if (!cm && it.ca && ctx.cas[it.ca]) cm = num_(ctx.cas[it.ca]['Preço de referência']);
-      const vu = g.tipo === 'Entrada' ? num_(it.valorUnitario) : cm;
+      const vu = g.tipo === 'Entrada' ? num_(it.valorUnitario) : semValor_(mat, String(it.localDestino || it.local || '').trim().toUpperCase()) ? 0 : cm; // usado ainda não lavado vale zero
       const reg = {
         'ID': 'M' + String(n++).padStart(6, '0'), 'Registrado em': agora, 'Data': data, 'Tipo': g.tipo,
         'Código': it.codigo, 'Material': mat['Descrição'], 'Família': mat['Família'], 'Quantidade': q, 'Unidade': mat['Unidade'],
@@ -1851,7 +1913,7 @@ function gravarGrupos_(grupos, eu, ctx) {
         'Lote': it.lote || '', 'Validade': parseData_(it.validade) || '', 'Justificativa': it.justificativa || g.justificativa || '',
         'Observação': g.observacao || '', 'Status': 'Ativo', 'Inventário': g.inventario || '',
         'Local': it.local, 'Local destino': it.localDestino || '',
-        'CA': it.ca || '', 'Motivo': g.motivo || '', 'Aceite': aceite,
+        'CA': it.ca || '', 'Motivo': c === 'E04' && voltaComo_(mat) ? MOT_HIG : g.motivo || '', 'Aceite': aceite,
         'Cód. mov.': c, 'Movimento': MOV[c][0], 'Documento': documento, 'Doc. origem': g.docOrigem || '',
         'Devolução prevista': c === 'F01' ? parseData_(g.prevista) : '', 'Patrimônio': it.patrimonio || '',
         'Centro de custo': g.cc || '', 'Frente': c === 'F01' || c === 'S01' ? (g.frente || '') : '', 'FDS': g.tipo === 'Entrada' ? (it.fds || '') : '',
@@ -1963,7 +2025,7 @@ function validarChecklists_(g, c, ctx, err) {
 function movimentar_(d, eu, token, interno, opc) {
   delete d._daEntrega;
   if (!interno) delete d.documento; // o número é sempre do servidor
-  if (!interno) { delete d._prontos; if (d.tipo === 'Saída' || d.mov === 'S01') delete d.frente; }
+  if (!interno) { delete d._prontos; delete d._lavagem; if (d.tipo === 'Saída' || d.mov === 'S01') delete d.frente; }
   if (!interno) delete d.inventario; // só o próprio inventário lança ajuste (A01/A02)
   const ctx = contexto_({ ignorar: (opc || {}).ignorar });
   const c = resolverMov_(d, ctx);
@@ -2095,7 +2157,7 @@ function importarLancamentos_(d, eu) {
   const grupos = d.grupos || [];
   if (!grupos.length) erro_('Nenhum lançamento para importar.');
   if (grupos.length > 300) erro_('Importe no máximo 300 fichas por vez.');
-  grupos.forEach(function (g) { delete g.inventario; delete g._prontos; if (g.mov !== 'F01') delete g.frente; });
+  grupos.forEach(function (g) { delete g.inventario; delete g._prontos; delete g._lavagem; if (g.mov !== 'F01') delete g.frente; });
   const ctx = contexto_();
   const ja = {};
   ctx.movs.forEach(function (m) {
@@ -2632,7 +2694,7 @@ function cancelarTarefas_(d, eu) {
 // pend = aprovado − entregue − cancelado − falta − reservado − pronto.
 // ---------------------------------------------------------------------------
 /** ações que podem deixar saldo livre: depois delas, as faltas são conferidas (contagem) e as pendências reservadas */
-const PEND_ACOES = ['movimentar', 'importarLancamentos', 'estornar', 'confirmarTarefas', 'cancelarTarefas', 'decidirSolicitacao', 'cancelarSolicitacao', 'atenderRequisicao',
+const PEND_ACOES = ['receberLavagem', 'movimentar', 'importarLancamentos', 'estornar', 'confirmarTarefas', 'cancelarTarefas', 'decidirSolicitacao', 'cancelarSolicitacao', 'atenderRequisicao',
   'entregarRequisicao', 'tratarFalta', 'salvarLocal', 'salvarMaterial', 'salvarFerramenta', 'abrirInventario', 'cancelarInventario', 'decidirInventario', 'contarInventario', 'justificarInventario', 'salvarConfigArmazenagem'];
 const MOT_FALTA = 'Não achei no endereço', MOT_MENOS = 'Não precisa de tudo';
 function cfgReq_(nome) {
@@ -3558,7 +3620,7 @@ function atualizarAbaSaldo() {
   const linhas = ind.map(function (x) {
     return [x.cod, x.desc, x.fam, x.un, x.local, x.saldo, x.min, x.max, x.ponto,
       x.cobertura == null ? '' : Math.floor(x.cobertura), x.sugestao,
-      Math.round(x.custo * 100) / 100, Math.round(Math.max(x.saldo, 0) * x.custo * 100) / 100, x.sit, parseData_(x.ultima) || '',
+      Math.round(x.custo * 100) / 100, Math.round(Math.max(x.saldo - x.semValor, 0) * x.custo * 100) / 100, x.sit, parseData_(x.ultima) || '',
       Object.keys(x.locais).filter(function (k) { return Math.abs(x.locais[k]) > 1e-9; }).sort().map(function (k) { return k + ': ' + x.locais[k]; }).join(' · '),
       Math.round(x.cm * 100) / 100];
   });
@@ -3608,7 +3670,7 @@ function indicadores_() {
     const cod = m['Código'], q = num_(m['Quantidade']), d = String(m['Data']);
     if (d >= iniJanela) {
       if (m['Tipo'] === 'Saída' || m['Tipo'] === 'Entrega histórica') cons[cod] = (cons[cod] || 0) + q;
-      if (m['Tipo'] === 'Devolução') cons[cod] = (cons[cod] || 0) - q;
+      if (m['Tipo'] === 'Devolução' && !semAbate_(m)) cons[cod] = (cons[cod] || 0) - q;
     }
     if (m['Tipo'] === 'Saída' && (!ultSaida[cod] || d >= ultSaida[cod].data)) {
       ultSaida[cod] = { data: d, pessoa: m['Entregue a / Devolvido por'], destino: m['Destino'] };
@@ -3633,7 +3695,7 @@ function indicadores_() {
     return { cod: cod, desc: m['Descrição'], fam: m['Família'], un: m['Unidade'], local: (fixos[cod] || [])[0] || '',
       saldo: e.saldo, cm: e.cm, custo: custoUnit_(m, e, casI), ultima: e.ultima, min: min, max: max, prazo: prazo, ponto: ponto,
       consDia: consDia, cobertura: consDia > 0 ? e.saldo / consDia : null, sit: sit, sugestao: sugestao, ultSaida: ultSaida[cod] || null,
-      semMovimento: !e.ultima, locais: e.locais };
+      semMovimento: !e.ultima, locais: e.locais, semValor: Object.keys(e.locais).reduce(function (a, l) { return a + (semValor_(m, l) ? Math.max(e.locais[l], 0) : 0); }, 0) };
   });
 }
 
@@ -4085,7 +4147,7 @@ function usoFixo_(cod) {
   ler_(ABA.ESTRAT).forEach(function (x) { const c = String(x['Código']).trim().toUpperCase(); if (String(x['Endereço fixo'] || '').trim().toUpperCase() === cod && l.indexOf(c) < 0) l.push(c); });
   return l;
 }
-const LOCAIS_SISTEMA = [LOCAL_PADRAO, LOCAL_HIGIENIZACAO, 'SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'PRONTOS'];
+const LOCAIS_SISTEMA = [LOCAL_PADRAO, LOCAL_HIGIENIZACAO, 'SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'PRONTOS', LOCAL_LAVANDERIA];
 
 /**
  * Exclui endereços de vez (o código continua só no histórico das movimentações e dos fechamentos).
@@ -4402,7 +4464,7 @@ function linhaEstrategia_(l, pre) {
   if (!dep) erro_(pre + 'informe o tipo de depósito.');
   const x = depositoDe_(dep);
   if (!x) erro_(pre + 'tipo de depósito não cadastrado: ' + dep + '.');
-  if (dep === LOCAL_SEM_ESTRATEGIA || dep === LOCAL_TRANSITORIO || dep === LOCAL_RECEBIMENTO || dep === LOCAL_PRONTOS) erro_(pre + dep + ' não pode ser usado na estratégia.');
+  if (dep === LOCAL_SEM_ESTRATEGIA || dep === LOCAL_TRANSITORIO || dep === LOCAL_RECEBIMENTO || dep === LOCAL_PRONTOS || dep === LOCAL_LAVANDERIA) erro_(pre + dep + ' não pode ser usado na estratégia.');
   const ar = String(l.areaArm || '').trim().toUpperCase();
   if (ar) {
     const a = areaArmDe_(ar);
@@ -4660,14 +4722,14 @@ function abrirInventario_(d, eu) {
     if (tipo !== 'Geral' ? matSel.indexOf(cod) < 0 : (familia !== 'Todas' && m['Família'] !== familia)) return;
     const e = est[cod] || { locais: {}, cm: 0 };
     const add = function (loc) {
-      if (!loc || loc === LOCAL_PRONTOS || vistos[cod + '|' + loc] || (locSel.length && locSel.indexOf(loc) < 0)) return;
+      if (!loc || loc === LOCAL_PRONTOS || (loc === LOCAL_LAVANDERIA && locSel.indexOf(loc) < 0) || vistos[cod + '|' + loc] || (locSel.length && locSel.indexOf(loc) < 0)) return;
       if (!sim_(m['Ativo']) && Math.abs(e.locais[loc] || 0) < 1e-9) return;
       vistos[cod + '|' + loc] = true;
       const bl = bloqueioInv_(abertos, cod, m['Família'], loc, null);
       if (bl) erro_(cod + ' em ' + loc + ' já está no inventário ' + bl + '.');
       const ls = porLote && sim_(m['Controla validade']) ? ((L[cod] || {})[loc] || []).filter(function (l) { return Math.abs(l.q) > 1e-9; }).sort(ordemLotes_) : [];
-      if (ls.length) ls.forEach(function (l) { itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(l.q), custo: custoUnit_(m, e, cas), lote: l.lote, val: l.val, ent: l.ent }); });
-      else itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(e.locais[loc] || 0), custo: custoUnit_(m, e, cas) });
+      if (ls.length) ls.forEach(function (l) { itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(l.q), custo: custoEm_(m, e, cas, loc), lote: l.lote, val: l.val, ent: l.ent }); });
+      else itens.push({ cod: cod, desc: m['Descrição'], loc: loc, sis: arred_(e.locais[loc] || 0), custo: custoEm_(m, e, cas, loc) });
     };
     // só os locais com saldo
     const comSaldo = Object.keys(e.locais).filter(function (l) { return Math.abs(e.locais[l]) > 1e-9 && l !== SEM_LOCAL; });
@@ -4789,7 +4851,7 @@ function contarInventario_(d, eu) {
         const k = x.codigo + '|' + loc;
         if (it.linhas.some(function (o) { return o.k === k; })) { dig[k] = x; return; }
         if (!bloqueioInv_(ab, x.codigo, m['Família'], loc, null)) erro_(x.codigo + ' em ' + loc + ' está fora do escopo deste inventário.');
-        novos.push({ 'Inventário': inv['ID'], 'Código': x.codigo, 'Material': m['Descrição'], 'Saldo no sistema': arred_(e.locais[loc] || 0), 'Local': loc, 'Custo unitário': Math.round(custoUnit_(m, e, cas) * 100) / 100 });
+        novos.push({ 'Inventário': inv['ID'], 'Código': x.codigo, 'Material': m['Descrição'], 'Saldo no sistema': arred_(e.locais[loc] || 0), 'Local': loc, 'Custo unitário': Math.round(custoEm_(m, e, cas, loc) * 100) / 100 });
         dig[k] = x;
       });
       garantirColunas_(ABA.INV_ITENS);
@@ -4927,9 +4989,8 @@ function fecharPeriodo_(d, eu) {
   const L = loteLigado_(cfg) ? lotes_(ate) : null; // saldo por lote: a foto guarda uma linha por lote
   Object.keys(est).sort().forEach(function (cod) {
     const m = mats[cod] || {}, e = est[cod];
-    const custo = custoUnit_(m, e, cas);
     Object.keys(e.locais).sort().forEach(function (loc) {
-      const q = e.locais[loc];
+      const q = e.locais[loc], custo = custoEm_(m, e, cas, loc);
       if (Math.abs(q) < 1e-9) return;
       const v = Math.round(q * custo * 100) / 100;
       valorEst += Math.max(v, 0);
@@ -4954,7 +5015,7 @@ function fecharPeriodo_(d, eu) {
     if (c === 'A02') { ajustes -= vt; return; }
     let tipo = null, sinal = 1;
     if (m['Tipo'] === 'Saída') tipo = 'Consumo';
-    else if (c === 'E03' || c === 'E04') { tipo = 'Consumo'; sinal = -1; }
+    else if ((c === 'E03' || c === 'E04') && !semAbate_(m)) { tipo = 'Consumo'; sinal = -1; }
     else if (m['Tipo'] === 'Entrega histórica') tipo = 'Entrega histórica';
     else if (m['Tipo'] === 'Descarte') tipo = 'Descarte';
     else if (c === 'F03') tipo = 'Baixa de ferramenta';

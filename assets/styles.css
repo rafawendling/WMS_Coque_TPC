@@ -879,3 +879,15 @@ html.teste .us-ini { background: #7cff4f; color: #0b3d00; }
 .fila-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; } .fila-cab h2.secao { margin: 0; flex: 1; }
 .tar-dest { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .tar-dest input { flex: 1; max-width: 240px; min-height: 44px; font: inherit; font-weight: 700; border: 1px solid #b9c6da; border-radius: 0; padding: 0 10px; box-sizing: border-box; }
 @media (max-width: 600px) { .tar-painel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .tar-abre { padding: 12px; } .tar-tipo > .btn { margin: 0 8px 10px; padding: 0 6px; } }
+
+/* ---------- Segurança › Higienização: painel com três situações ---------- */
+.hig-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 12px; align-items: stretch; }
+.hig-col { display: flex; flex-direction: column; background: var(--white); border: 1px solid #b9c6da; border-top: 4px solid var(--blue-2728); padding: 14px; }
+.hig-col h3 { margin: 0; } .hig-col > .nota { margin: 4px 0 8px; } .hig-col .hig-alerta { color: var(--red); font-weight: 700; }
+.hig-col ul { list-style: none; margin: 0; padding: 0; flex: 1; }
+.hig-col li, .hig-rem > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid #d7dfee; }
+.hig-col li b, .hig-rem b { white-space: nowrap; } .hig-col li small, .hig-rem small { display: block; font-size: 12.5px; color: var(--gray-500); }
+.hig-col > .btn { margin-top: 14px; min-height: 46px; } .hig-col .vazio { flex: 1; }
+.hig-tit { margin: 24px 0 6px; } .hig-rem { background: var(--white); border: 1px solid #b9c6da; padding: 0 14px; } .hig-rem > div:first-child { border-top: 0; }
+.hig-campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 6px; } .hig-campos .campo { min-width: 0; } .req-item .hig-campos .campo input[type=number] { max-width: none; width: 100%; }
+@media screen and (max-width: 760px) { .hig-cols { grid-template-columns: minmax(0, 1fr); } .hig-campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hig-campos .campo:nth-child(3) { grid-column: 1 / -1; } }

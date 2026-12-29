@@ -85,4 +85,23 @@ const t = (await dados()).tarefas.find(i => i['Requisição'] === r.documento);
 const nHig = await saldo(HIG, 'HIGIENIZACAO');
 r = await p('confirmarTarefas', { itens: [{ numero: t['Nº'], quantidade: 1 }], assinatura: ASS, declaracao: 'x', devolucoes: higi }); ok('confirma com devolução', r);
 ok('usado entrou na higienização', v(await saldo(HIG, 'HIGIENIZACAO') === nHig + 1));
+// lavagem: envio, volta parcial, reprovada, custo e proteção do local
+{ const S = async (c, l) => { let q = 0; for (const m of await movs()) if (m['Código'] === c) { const s = { 'Entrada': 1, 'Devolução': 1, 'Saída': -1, 'Descarte': -1 }[m['Tipo']] || 0; if (m['Local'] === l) q += (m['Tipo'] === 'Transferência' ? -1 : s) * +m['Quantidade']; if (m['Tipo'] === 'Transferência' && m['Local destino'] === l) q += +m['Quantidade']; } return q; };
+  const e04 = (await movs()).filter(m => m['Cód. mov.'] === 'E04' && m['Código'] === HIG); ok('devolução nova vale zero e não abate', v(e04.length && e04.every(m => +m['Valor total'] === 0 && m['Motivo'] === 'Higienização'), e04[0]));
+  const n = await S(HIG, 'HIGIENIZACAO'), a0 = await S(HIG, A);
+  ok('não envia mais do que tem', await p('enviarLavagem', { itens: [{ codigo: HIG, quantidade: n + 1 }] }), false, 'Saldo insuficiente');
+  ok('só o código de higienizado', await p('enviarLavagem', { itens: [{ codigo: NOVA, quantidade: 1 }] }), false, 'não está no código de higienizado');
+  r = await p('enviarLavagem', { itens: [{ codigo: HIG, quantidade: n }], observacao: 'Lavanderia X' }); ok('envia', v(r.ok && r.documento === 'LV-000001', r)); const LV = r.documento;
+  ok('saldo na lavanderia, sem valor', v(n >= 4 && await S(HIG, 'LAVANDERIA') === n && await S(HIG, 'HIGIENIZACAO') === 0 && +(await movs()).find(m => m['Documento'] === LV)['Valor total'] === 0, n));
+  ok('transferência comum não tira da lavanderia', await mov('T01', { codigo: HIG, quantidade: 1, local: 'LAVANDERIA', localDestino: A }, { _lavagem: true }), false, 'LAVANDERIA guarda');
+  ok('entrega não sai da lavanderia', await mov('S02', { codigo: HIG, quantidade: 1, local: 'LAVANDERIA' }, { pessoa: 'Bia', motivo: 'Dano', assinatura: ASS }), false, 'LAVANDERIA guarda');
+  ok('volta exige endereço de estoque', await p('receberLavagem', { itens: [{ codigo: HIG, boas: 1, local: 'HIGIENIZACAO' }] }), false, 'endereço de estoque');
+  const nm = (await movs()).length; ok('recebe a mais: nada gravado', await p('receberLavagem', { itens: [{ codigo: HIG, boas: n, reprovadas: 1, local: A }] }), false, 'Saldo insuficiente'); ok('sem meia gravação', v((await movs()).length === nm));
+  r = await p('receberLavagem', { itens: [{ codigo: HIG, boas: n - 2, reprovadas: 1, local: A }] }); ok('recebe parcial', r); const M = await movs(), t1 = M.find(m => m['Documento'] === r.docBoas), d1 = M.find(m => m['Documento'] === r.docReprovadas);
+  ok('boas pelo custo da lavagem, reprovada sem valor', v(+t1['Valor unitário'] === 6.8 && d1['Cód. mov.'] === 'D01' && +d1['Valor total'] === 0, [t1, d1]));
+  ok('saldos', v(await S(HIG, A) === a0 + n - 2 && await S(HIG, 'LAVANDERIA') === 1));
+  ok('remessa já recebida não se estorna', await p('estornar', { documento: LV, justificativa: 'x' }), false, 'negativo');
+  ok('perfil de higienização', await p('salvarPerfil', { perfil: 'HIG', modulos: { higienizacao: 2 }, especiais: [] })); await p('salvarUsuario', { usuario: 'rita', nome: 'Rita', perfil: 'HIG', senha: 'segredo3', trocarSenha: false });
+  const TR = (await post('login', { usuario: 'rita', senha: 'segredo3' })).token; ok('recebe sem ter transferência', await post('receberLavagem', { itens: [{ codigo: HIG, boas: 1, local: A }] }, TR));
+  const TJ = (await post('login', { usuario: 'joao', senha: 'segredo2' })).token; ok('quem só entrega EPI não envia', await post('enviarLavagem', { itens: [{ codigo: HIG, quantidade: 1 }] }, TJ), false); }
 console.log(falhas ? falhas + ' falha(s)' : 'tudo certo'); process.exit(falhas ? 1 : 0);

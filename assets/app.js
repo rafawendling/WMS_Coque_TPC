@@ -470,7 +470,7 @@
       it.prazo = it.prazoProprio != null ? it.prazoProprio : prazoPad;
       it.ponto = (it.min || it.consDia) ? Math.max(it.min, Math.round(it.min + it.consDia * it.prazo)) : 0;
       it.cobertura = it.consDia > 0 ? it.saldo / it.consDia : null;
-      it.valor = Math.max(it.saldo, 0) * it.cm;
+      it.valor = Math.max(it.saldo - (it.volta === it.cod ? LOC_USADO.reduce((a, l) => a + Math.max(it.locs[l] || 0, 0), 0) : 0), 0) * it.cm;
       const ref = it.ultSaida || it.primeira;
       it.diasSemSaida = ref ? dias(ref, hoje) : null;
       it.parado = it.ativo && it.saldo > 0 && it.diasSemSaida != null && it.diasSemSaida > diasParado;
@@ -642,7 +642,10 @@
   }
 
   // consumo = o que foi entregue para uso (saídas e entregas históricas) menos o que voltou ao estoque (devolução)
-  function consumoMov(m) { return m.tipo === 'Saída' || m.tipo === 'Entrega histórica' ? 1 : m.tipo === 'Devolução' ? -1 : 0; }
+  function consumoMov(m) { return m.tipo === 'Saída' || m.tipo === 'Entrega histórica' ? 1 : m.tipo === 'Devolução' && !(m.mov === 'E04' && m.motivo === 'Higienização') ? -1 : 0; } // E04 de EPI higienizável (regra nova) não abate
+  /** usado ainda não lavado (HIGIENIZACAO ou LAVANDERIA, no código de higienizado) vale zero; igual a semValor_ no Code.gs */
+  const LOC_USADO = ['HIGIENIZACAO', 'LAVANDERIA'];
+  const valorEm = (m, loc, q) => LOC_USADO.includes(loc) && m.volta === m.cod ? 0 : q * m.cm;
 
   // ------------------------------------------------------------------ tabelas genéricas
   function tabela(id, cols, linhas, opc) {
@@ -1110,7 +1113,7 @@
   /** saldo por material × endereço (peso = fração do material, para contar itens sem custo) */
   function biEstFatos(mats) {
     const f = biEstado().f, L = [];
-    mats.forEach(m => { const ls2 = Object.keys(m.locs).filter(l => m.locs[l] > 1e-9 && (!f.dep || depDe(l) === f.dep) && (!f.loc || l === f.loc)); ls2.forEach(l => L.push({ m, loc: l, q: m.locs[l], valor: m.locs[l] * m.cm, peso: 1 / ls2.length })); });
+    mats.forEach(m => { const ls2 = Object.keys(m.locs).filter(l => m.locs[l] > 1e-9 && (!f.dep || depDe(l) === f.dep) && (!f.loc || l === f.loc)); ls2.forEach(l => L.push({ m, loc: l, q: m.locs[l], valor: valorEm(m, l, m.locs[l]), peso: 1 / ls2.length })); });
     return L;
   }
   function biEstoque(X) {
@@ -1675,6 +1678,9 @@
     if (pode('tarefas')) [['arm', 'armazenar', ' entradas para armazenar', ' entrada para armazenar', 'Armazenar'], ['epi', 'epiPedidos', ' entregas de EPI na fila', ' entrega de EPI na fila', 'Entregar']].forEach(x => {
       const G = docsTar(x[0]); if (!G.length) return;
       L.push({ cls: 'azul', ic: 'pacote', tit: G.length + (G.length > 1 ? x[2] : x[3]), det: G.slice(0, 3).map(ts => ts[0].rq + (x[0] === 'epi' ? ' · ' + ts[0].pessoa : '')).join(' — ') + (G.length > 3 ? '…' : ''), ir: x[1], acao: x[4] }); });
+    if (pode('higienizar')) { const lim = diasHig(), H = filaLavagem('HIGIENIZACAO', lim), V = filaLavagem('LAVANDERIA', lim);
+      [[H, ' para enviar à lavagem', 'Enviar'], [V, ' na lavanderia', 'Receber']].forEach(x => { if (x[0].atraso) L.push({ cls: 'amarelo', ic: 'pacote', tit: 'EPI usado parado' + x[1] + ' há mais de ' + qtd(lim) + ' dias',
+        det: x[0].itens.filter(i => i.dias > lim).slice(0, 3).map(i => i.m.cod + ' · ' + qtd(i.q) + ' ' + i.m.un + ' · ' + i.dias + ' dias').join(' — '), ir: 'higienizacao/painel', acao: x[2] }); }); }
     const inv = (st, ok) => ok ? C.invAbertos.filter(i => st.includes(i.status)) : [];
     const cp = pode('inventario') ? contPedidas() : [];
     if (cp.length) L.push({ cls: 'amarelo', ic: 'inv', tit: cp.length + (cp.length > 1 ? ' contagens pedidas pela separação' : ' contagem pedida pela separação'), det: cp.slice(0, 2).map(f => f.desc + ' em ' + f.loc).join(' — ') + (cp.length > 2 ? '…' : ''), ir: 'inventario', acao: 'Abrir' });
@@ -1704,7 +1710,7 @@
     const L = avisos(), b = $('#btnSino'), pop = $('#sinoPop');
     if (!b) return;
     b.onclick = e => { e.stopPropagation(); pop.classList.toggle('oculto'); };
-    $$('[data-aviso]', pop).forEach(x => x.onclick = () => { const a = L[+x.dataset.aviso]; pop.classList.add('oculto'); if (ABA_EMP[a.ir]) UI.ferrs[a.ir].vista = 'abertos'; irPara(a.ir); });
+    $$('[data-aviso]', pop).forEach(x => x.onclick = () => { const a = L[+x.dataset.aviso]; pop.classList.add('oculto'); if (ABA_EMP[a.ir]) UI.ferrs[a.ir].vista = 'abertos'; irRota(a.ir); });
   }
   document.addEventListener('click', e => { const p = $('#sinoPop'); if (p && !p.classList.contains('oculto') && !e.target.closest('.sino-wrap')) p.classList.add('oculto'); });
   function kpi(rot, val, det, cls, ir) {
@@ -1722,7 +1728,7 @@
       lista = Object.keys(locsD(it)).filter(k => locsD(it)[k] > 1e-9).sort().map(k => C.mapaLoc[k] || { cod: k, desc: '' });
     }
     // PRONTOS só recebe e entrega material pela requisição (em filtro, com "todos", continua aparecendo)
-    if (opc.todos == null) lista = lista.filter(l => l.cod !== 'PRONTOS');
+    if (opc.todos == null) lista = lista.filter(l => l.cod !== 'PRONTOS' && l.cod !== 'LAVANDERIA');
     const vazio = opc.todos != null ? '<option value="">' + esc(opc.todos) + '</option>' : '<option value="">Selecione…</option>';
     return '<select id="' + id + '">' + vazio + lista.map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === valor ? ' selected' : '') + '>' +
       esc(l.cod + (l.desc ? ' · ' + l.desc : '') + (opc.saldoDe ? ' — ' + ((opc.saldoDe.resLocs || {})[l.cod] ? 'disp. ' : 'saldo ') + qtd(locsD(opc.saldoDe)[l.cod]) + ' ' + opc.saldoDe.un : '') + (l.ativo === false ? ' (inativo)' : '')) + '</option>').join('') + '</select>';
@@ -1764,7 +1770,7 @@
       (!b || norm(m.cod + ' ' + m.desc + ' ' + m.locsTxt).includes(b)));
     const cols = colsEstoque();
     const t = tabela('estoque', cols, linhas, { clique: abrirKardex, ordem: { c: 0, d: 1 }, cls: r => r.ativo ? '' : 'estornado' });
-    const tot = linhas.reduce((s, m) => s + (f.local ? Math.max(m.locs[f.local] || 0, 0) * m.cm : m.valor), 0);
+    const tot = linhas.reduce((s, m) => s + (f.local ? valorEm(m, f.local, Math.max(m.locs[f.local] || 0, 0)) : m.valor), 0);
     const sits = ['OK', 'Repor', 'Abaixo do mínimo', 'Zerado', 'Acima do máximo', 'Parado', 'Inativo'];
     el.innerHTML = '<h2 class="secao">Saldo do estoque</h2>' +
       '<div class="filtros">' +
@@ -2074,7 +2080,7 @@
       E01: 'Recebimento de compra com nota fiscal. Informe NF, fornecedor e o local onde o material foi guardado. O valor unitário forma o custo médio.',
       E02: 'Entrada sem nota fiscal (bonificação, doação, material vindo de outra unidade). Informe a origem na observação.',
       E03: 'Material que saiu e voltou sem uso. Volta ao saldo do local escolhido. Para EPI de convidado, escolha a entrega (EV) em "Devolvido por".',
-      E04: 'EPI devolvido pelo funcionário ou pelo convidado (escolha a entrega EV em "Devolvido por") para higienizar. Entra no local HIGIENIZACAO; depois de higienizado, transfira (T01) para o local normal.',
+      E04: 'EPI devolvido pelo funcionário ou pelo convidado (escolha a entrega EV em "Devolvido por") para higienizar. Entra no local HIGIENIZACAO; o envio e a volta da lavagem ficam em Segurança → Higienização → Painel.',
       S01: 'Entrega de material para uso (não EPI). Escolha de qual local o material saiu; não é possível tirar mais do que o saldo daquele local.',
       S02: 'Entrega de EPI ao funcionário, com CA e (se ativada na Configuração) assinatura na tela. Vale como ficha de EPI (NR-6).',
       S03: 'EPI para convidado ou visitante, sem cadastro: informe o nome e a empresa. Sai para o centro de custo de visitantes e não entra na ficha de EPI nem na durabilidade dos funcionários.',
@@ -2321,7 +2327,7 @@
   const ctlSaida = m => m && sugSaiLig() && ['FIFO', 'FEFO', 'LIFO'].includes(m.ctlSaida) ? m.ctlSaida : '';
   const MOV_SUG_SAIDA = ['S01', 'S02', 'S03'];
   const LOC_SISTEMA = ['SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'PRONTOS'];
-  const LOC_FORA_SAIDA = ['SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'PRONTOS', 'HIGIENIZACAO', 'SUCATA', '(sem local)'];
+  const LOC_FORA_SAIDA = ['SEM_ESTRATEGIA', 'TRANSITORIO', 'RECEBIMENTO', 'PRONTOS', 'HIGIENIZACAO', 'LAVANDERIA', 'SUCATA', '(sem local)'];
   const NOME_CTL = { FIFO: 'entrada mais antiga', FEFO: 'vence primeiro', LIFO: 'última entrada' };
   function cmpSaida(ctl, a, b) {
     const va = String(a.val || ''), vb = String(b.val || ''), ea = String(a.ent || ''), eb = String(b.ent || '');
@@ -2525,7 +2531,7 @@
       '<th class="sem-ordem num">' + (transf ? 'Fica na origem' : 'Saldo no local após') + '</th>' + (az ? '<th class="sem-ordem">Armazenagem no destino</th>' : '') + '<th class="sem-ordem num">Valor</th><th class="sem-ordem"></th></tr></thead><tbody>' +
       L.itens.map((i, k) => {
         const m = C.mapa[i.codigo];
-        const vu = ent ? i.valorUnitario : m.cm;
+        const vu = ent ? i.valorUnitario : L.mov === 'E04' && m.volta ? 0 : valorEm(m, i.localDestino || i.local, 1);
         total += vu * i.quantidade;
         const ko = pega(i.codigo, i.local);
         if (transf) { sim[ko] -= i.quantidade; const kd = pega(i.codigo, i.localDestino); sim[kd] += i.quantidade; }
@@ -2643,6 +2649,94 @@
     const a = r.ok && r.assinaturas[id];
     if (!a) { toast('Assinatura não encontrada.', 'erro'); return; }
     abrirModal('Aceite ' + id, '<p style="font-size:13px">' + esc(a.declaracao) + '</p><div class="assin-box"><img src="' + a.imagem + '" style="width:100%" alt="assinatura"></div><p class="nota">Assinado por ' + esc(a.pessoa) + ' em ' + esc(fmtD(a.data) + ' ' + String(a.data || '').slice(11, 16)) + ' · registrado por ' + esc(a.registradoPor) + '</p>');
+  }
+
+  // ------------------------------------------------------------------ HIGIENIZAÇÃO (Segurança): onde está cada EPI usado
+  // A higienizar (HIGIENIZACAO) → Enviar (remessa LV) → Na lavanderia (LAVANDERIA) → Receber → Prontos (endereços). Servidor: enviarLavagem / receberLavagem.
+  const diasHig = () => num(C.cfg['Higienização: avisar peça parada há (dias)']) || 7;
+  /** o que está no local, do mais antigo para o mais novo (sai primeiro o que entrou antes): { itens: [{ m, q, dias, partes: [{ doc, data, q }] }], atraso } */
+  function filaLavagem(loc, lim) {
+    const ms = C.mats.filter(m => m.locs[loc] > 1e-9), cods = new Set(ms.map(m => m.cod)), ent = {}, sai = {};
+    if (ms.length) C.movs.forEach(m => { if (!m.ativo || !cods.has(m.cod) || m.mov === 'T02') return;
+      if (m.tipo === 'Transferência' ? m.locDest === loc : m.sinal > 0 && m.loc === loc) (ent[m.cod] = ent[m.cod] || []).push({ doc: m.doc, data: m.data, id: String(m.id), q: m.q });
+      if (m.loc === loc && (m.tipo === 'Transferência' || m.sinal < 0)) sai[m.cod] = (sai[m.cod] || 0) + m.q; });
+    const itens = ms.map(m => { let resta = m.locs[loc]; const partes = [];
+      // o saldo atual é das entradas mais novas; o que não aparece nelas é anterior (arquivado)
+      (ent[m.cod] || []).sort((a, b) => (b.data + b.id).localeCompare(a.data + a.id)).forEach(e => { const q = Math.min(e.q, resta); if (q > 1e-9) { partes.unshift({ doc: e.doc, data: e.data, q }); resta = Math.round((resta - q) * 1000) / 1000; } });
+      return { m, q: m.locs[loc], partes, dias: partes.length ? dias(partes[0].data, C.hoje) : 0 }; }).sort((a, b) => a.m.cod.localeCompare(b.m.cod, 'pt-BR', { numeric: true }));
+    return { itens, atraso: itens.some(i => i.dias > lim) };
+  }
+  const haDias = n => n > 0 ? 'há ' + n + (n > 1 ? ' dias' : ' dia') : 'hoje';
+  function renderHigienizacao() {
+    if (UI.higV === 'avulsa') return renderLancar('higienizacao');
+    const el = $('#aba-higienizacao'), lim = diasHig(), grava = pode('higienizar'), ciclo = i => i.m.volta === i.m.cod;
+    const A = filaLavagem('HIGIENIZACAO', lim), H = A.itens.filter(ciclo), fora = A.itens.filter(i => !ciclo(i)), V = filaLavagem('LAVANDERIA', lim).itens;
+    const P = C.mats.filter(m => m.volta === m.cod).map(m => ({ m, ls: Object.keys(m.locs).filter(l => m.locs[l] > 1e-9 && !LOC_FORA_SAIDA.includes(l)) })).filter(x => x.ls.length || x.m.ativo).map(x => Object.assign(x, { q: x.ls.reduce((a, l) => a + x.m.locs[l], 0) }));
+    const rem = {}; V.forEach(i => i.partes.forEach(p => { (rem[p.doc] = rem[p.doc] || { doc: p.doc, data: p.data, L: [] }).L.push(qtd(p.q) + ' ' + i.m.un + ' de ' + i.m.cod); }));
+    const R = Object.values(rem).sort((a, b) => (a.data + a.doc).localeCompare(b.data + b.doc));
+    const lin = (i, extra) => '<li><span><strong>' + esc(i.m.cod) + '</strong><small>' + esc(i.m.desc) + (extra ? ' · ' + extra : '') + '</small></span><b>' + qtd(i.q) + ' ' + esc(i.m.un) + '</b></li>';
+    const col = (tit, nota, L, vazio, bot, alerta) => '<div class="hig-col"><h3>' + tit + '</h3><p class="nota' + (alerta ? ' hig-alerta' : '') + '">' + nota + '</p>' + (L.length ? '<ul>' + L.join('') + '</ul>' : '<div class="vazio">' + vazio + '</div>') + (bot || '') + '</div>';
+    const mx = L => L.reduce((a, i) => Math.max(a, i.dias), 0), mH = mx(H), mV = mx(V);
+    el.innerHTML = '<div class="fila-cab"><h2 class="secao">Higienização de EPI</h2>' + (podeMov('E04') ? '<button type="button" class="btn" data-ir="higienizacao/avulsa">Devolução avulsa</button>' : '') + '</div><div class="hig-cols">' +
+      col('A higienizar', H.length ? 'mais antigo: ' + haDias(mH) : 'usados devolvidos', H.map(i => lin(i)), 'Nada para enviar.', H.length && grava ? '<button type="button" class="btn prim" id="hgEnv">Enviar para lavagem</button>' : '', mH > lim) +
+      col('Na lavanderia', R.length ? R.length + (R.length > 1 ? ' remessas abertas' : ' remessa aberta') + ', ' + haDias(mV) : 'enviados e ainda não recebidos', V.map(i => lin(i)), 'Nada na lavanderia.', V.length && grava ? '<button type="button" class="btn prim" id="hgRec">Receber da lavagem</button>' : '', mV > lim) +
+      col('Prontos para entregar', 'saldo nos endereços', P.map(i => lin(i, esc(i.ls.join(', ')))), 'Nenhum item higienizável cadastrado.') + '</div>' +
+      (R.length ? '<h3 class="hig-tit">Remessas abertas</h3><div class="hig-rem">' + R.map(r => '<div><span><strong>' + esc(r.doc) + '</strong> · ' + fmtD(r.data) + '<small>falta voltar: ' + esc(r.L.join(', ')) + '</small></span>' + (/^LV-/.test(r.doc) ? '<button type="button" class="btn" data-rem="' + esc(r.doc) + '">Imprimir</button>' : '') + '</div>').join('') + '</div>' : '') +
+      (fora.length ? '<h3 class="hig-tit">Fora do ciclo</h3><p class="nota">Estão em HIGIENIZACAO, mas o código não é o de um item higienizado. Transfira para um endereço ou descarte.</p><div class="hig-rem">' + fora.map(i => '<div><span><strong>' + esc(i.m.cod) + '</strong> · ' + esc(i.m.desc) + '<small>' + haDias(i.dias) + '</small></span><b>' + qtd(i.q) + ' ' + esc(i.m.un) + '</b></div>').join('') + '</div>' : '');
+    ligarIr(el);
+    if ($('#hgEnv')) $('#hgEnv').onclick = () => enviarLavagemUI(H);
+    if ($('#hgRec')) $('#hgRec').onclick = () => receberLavagemUI(V);
+    $$('[data-rem]', el).forEach(b => b.onclick = () => imprimirRemessa(b.dataset.rem));
+  }
+  const campoQ = (id, rot, v, max) => '<div class="campo"><label for="' + id + '">' + rot + '</label><input type="number" id="' + id + '" min="0" max="' + max + '" step="any" inputmode="decimal" value="' + v + '"></div>';
+  function enviarLavagemUI(H) {
+    abrirModal('Enviar para lavagem', H.map((i, k) => '<div class="req-item"><div><span><strong>' + esc(i.m.desc) + '</strong><br><span class="nota">' + esc(i.m.cod) + ' · ' + qtd(i.q) + ' ' + esc(i.m.un) + ' a higienizar</span></span></div><div class="hig-campos">' + campoQ('evQ' + k, 'Enviar (' + esc(i.m.un) + ')', i.q, i.q) + '</div></div>').join('') +
+      '<div class="campo" style="margin-top:12px"><label for="evObs">Lavanderia / observação</label><input type="text" id="evObs" maxlength="300"></div><div class="rodape-form"><button class="btn" type="button" id="evNao">Cancelar</button><button class="btn prim" type="button" id="evOk">Enviar</button></div>');
+    $('#evNao').onclick = fecharModal;
+    $('#evOk').onclick = async e => {
+      const itens = H.map((i, k) => ({ codigo: i.m.cod, quantidade: num($('#evQ' + k).value), i }));
+      const er = itens.find(x => !(x.quantidade >= 0) || x.quantidade > x.i.q + 1e-9); if (er) { toast(er.codigo + ': de 0 a ' + qtd(er.i.q) + '.', 'erro'); return; }
+      const vai = itens.filter(x => x.quantidade > 0).map(x => ({ codigo: x.codigo, quantidade: x.quantidade })); if (!vai.length) { toast('Informe a quantidade a enviar.', 'erro'); return; }
+      const r = await gravar('enviarLavagem', { itens: vai, observacao: $('#evObs').value.trim() }, e.target, r => 'Remessa ' + r.documento + ' enviada.'); if (!r) return;
+      abrirModal('Remessa ' + r.documento, '<p>Remessa registrada. Imprima para acompanhar as peças: a lavanderia assina no recebimento.</p><div class="rodape-form"><button class="btn" type="button" id="rmNao">Fechar</button><button class="btn prim" type="button" id="rmImp">Imprimir remessa</button></div>', 'peq');
+      $('#rmNao').onclick = fecharModal; $('#rmImp').onclick = () => { imprimirRemessa(r.documento); fecharModal(); };
+    };
+  }
+  function receberLavagemUI(V) {
+    const ends = C.locais.filter(l => l.ativo && !LOC_FORA_SAIDA.includes(l.cod));
+    const sug = m => { const p = estrLigada() ? planoEstrategia(m, 1)[0].local : m.local || sugerirEndereco(m).cod; return p && !LOC_FORA_SAIDA.includes(p) ? p : Object.keys(m.locs).find(l => m.locs[l] > 1e-9 && !LOC_FORA_SAIDA.includes(l)) || ''; };
+    abrirModal('Receber da lavagem', V.map((i, k) => { const s = sug(i.m); return '<div class="req-item"><div><span><strong>' + esc(i.m.desc) + '</strong><br><span class="nota">' + esc(i.m.cod) + '</span></span><b>' + qtd(i.q) + ' ' + esc(i.m.un) + '</b></div><div class="hig-campos">' + campoQ('rcB' + k, 'Voltaram boas', i.q, i.q) + campoQ('rcR' + k, 'Reprovadas', 0, i.q) +
+      '<div class="campo"><label for="rcL' + k + '">Guardar em</label><select id="rcL' + k + '" data-busca><option value="">Selecione…</option>' + ends.map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === s ? ' selected' : '') + '>' + esc(l.cod) + '</option>').join('') + '</select></div></div><p class="nota" id="rcN' + k + '"></p></div>'; }).join('') +
+      '<div class="campo" style="margin-top:12px"><label for="rcObs">Observação</label><input type="text" id="rcObs" maxlength="300"></div><p class="nota">As boas entram no endereço pelo custo da lavagem. As reprovadas vão para descarte.</p><div class="rodape-form"><button class="btn" type="button" id="rcNao">Cancelar</button><button class="btn prim" type="button" id="rcOk">Receber</button></div>');
+    const le = k => ({ b: num($('#rcB' + k).value), r: num($('#rcR' + k).value) });
+    V.forEach((i, k) => { const B = $('#rcB' + k), R = $('#rcR' + k); let mexeu = false;
+      const nota = () => { const x = le(k), f = Math.round((i.q - x.b - x.r) * 1000) / 1000; $('#rcN' + k).textContent = f > 0 ? qtd(f) + ' ' + i.m.un + (f > 1 ? ' continuam' : ' continua') + ' na lavanderia.' : f < 0 ? 'Passa do que está na lavanderia (' + qtd(i.q) + ').' : ''; };
+      B.oninput = () => { mexeu = true; nota(); }; R.oninput = () => { if (!mexeu) B.value = Math.max(i.q - num(R.value), 0); nota(); }; });
+    $('#rcNao').onclick = fecharModal;
+    $('#rcOk').onclick = async e => {
+      const itens = [];
+      for (let k = 0; k < V.length; k++) { const i = V[k], x = le(k), loc = $('#rcL' + k).value;
+        if (!(x.b >= 0) || !(x.r >= 0) || x.b + x.r > i.q + 1e-9) { toast(i.m.cod + ': boas mais reprovadas, de 0 a ' + qtd(i.q) + '.', 'erro'); return; }
+        if (x.b > 0 && !loc) { toast('Informe onde guardar ' + i.m.cod + '.', 'erro'); return; }
+        if (x.b + x.r > 0) itens.push({ codigo: i.m.cod, boas: x.b, reprovadas: x.r, local: loc }); }
+      if (!itens.length) { toast('Informe quantas peças voltaram.', 'erro'); return; }
+      const r = await gravar('receberLavagem', { itens, observacao: $('#rcObs').value.trim() }, e.target, r => 'Recebido.' + (r.docBoas ? ' Entrada ' + r.docBoas + '.' : '') + (r.docReprovadas ? ' Descarte ' + r.docReprovadas + '.' : ''));
+      if (r) fecharModal();
+    };
+  }
+  /** remessa para a lavanderia (documento LV): vai com as peças e volta assinada */
+  function imprimirRemessa(doc) {
+    const L = C.movs.filter(m => m.ativo && m.doc === doc); if (!L.length) { toast('Remessa não encontrada.', 'erro'); return; }
+    const w = window.open('', '_blank'); if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.', 'erro'); return; }
+    const por = {}; L.forEach(m => { const x = por[m.cod] = por[m.cod] || { m, q: 0 }; x.q += m.q; });
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Remessa ' + esc(doc) + '</title><style>@page{size:A4;margin:12mm}body{font-family:Raleway,Arial,sans-serif;font-size:10.5pt;color:#1d1d1b}h1{font-size:15pt;color:#0047bb;margin:0}' +
+      'table{width:100%;border-collapse:collapse;margin-top:10px}th{background:#0047bb;color:#fff;text-align:left;padding:5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}td{border:1px solid #ccc;padding:8px 5px}td.n{text-align:right;font-weight:700}td.q{width:24mm}.ass{display:flex;gap:14mm;margin-top:22mm}.ass div{flex:1;border-top:1px solid #333;padding-top:4px;font-size:9pt}</style></head><body>' +
+      '<h1>Remessa para lavagem · ' + esc(doc) + '</h1><p>' + esc(C.cfg['Nome da operação'] || 'TPC') + ' · enviada em ' + fmtD(L[0].data) + ' por ' + esc(L[0].resp || '') + (L[0].obs ? '<br>' + esc(L[0].obs) : '') + '</p>' +
+      '<table><thead><tr><th>Código</th><th>EPI</th><th>CA</th><th>Enviado</th><th>UN</th><th>Voltou bom</th><th>Reprovado</th></tr></thead><tbody>' +
+      Object.values(por).map(x => '<tr><td><strong>' + esc(x.m.cod) + '</strong></td><td>' + esc(x.m.desc) + '</td><td>' + esc((C.mapa[x.m.cod] || {}).caPadrao || '') + '</td><td class="n">' + qtd(x.q) + '</td><td>' + esc(x.m.un) + '</td><td class="q"></td><td class="q"></td></tr>').join('') + '</tbody></table>' +
+      '<div class="ass"><div>Entregue por (almoxarifado) · data</div><div>Recebido por (lavanderia) · data</div></div><div class="ass"><div>Devolvido por (lavanderia) · data</div><div>Conferido por (almoxarifado) · data</div></div>' +
+      '<script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>');
+    w.document.close();
   }
 
   // ------------------------------------------------------------------ REQUISIÇÃO (com ou sem aprovação)
@@ -5573,7 +5667,7 @@
       const nMat = {}, nSaldo = {}, valor = {};
       C.mats.forEach(m => {
         if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; });
-        Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } });
+        Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + valorEm(m, k, m.locs[k]); } });
       });
       t = tabela('cadLoc', [
         { t: 'Código', k: r => r.cod, h: r => '<strong>' + esc(r.cod) + '</strong>' },
@@ -5988,7 +6082,7 @@
       const E = UI.edit && UI.edit.tipo === 'locais' ? UI.edit.reg : null;
       const nMat = {}; C.mats.forEach(m => { if (m.ativo) m.fixos.forEach(f => { nMat[f] = (nMat[f] || 0) + 1; }); });
       const nSaldo = {}, valor = {};
-      C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + m.locs[k] * m.cm; } }));
+      C.mats.forEach(m => Object.keys(m.locs).forEach(k => { if (m.locs[k] > 1e-9) { nSaldo[k] = (nSaldo[k] || 0) + 1; valor[k] = (valor[k] || 0) + valorEm(m, k, m.locs[k]); } }));
       const lista = C.locais.filter(l => !V.area || l.area === V.area);
       const occ = ocupacao();
       t = tabela('cadLoc', [
@@ -6344,7 +6438,7 @@
   /** endereços que podem ser fixos numa linha do depósito (ativos e com posição; nada de local especial) */
   const optsFixo = (dep, v) => '<option value="">— nenhum (qualquer endereço da linha) —</option>' + C.locais.filter(l => l.area === dep && (l.ativo || l.cod === v) && l.partes.length)
     .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true })).map(l => '<option value="' + esc(l.cod) + '"' + (l.cod === v ? ' selected' : '') + '>' + esc(l.cod + (l.aArm || l.tipoPos ? ' · ' + [l.aArm, l.tipoPos].filter(Boolean).join(' · ') : '')) + '</option>').join('');
-  const depsEst = () => C.areas.filter(a => a.ativo && !['SEM_ESTRATEGIA', 'TRANSITORIO', 'HIGIENIZACAO', 'SUCATA'].includes(a.cod));
+  const depsEst = () => C.areas.filter(a => a.ativo && !['SEM_ESTRATEGIA', 'TRANSITORIO', 'HIGIENIZACAO', 'LAVANDERIA', 'SUCATA'].includes(a.cod));
   /** editor da estratégia (material e edição em lote): lista à esquerda, formulário à direita */
   function desenharEst() {
     const box = $('#estBox'), S = UI.estEd; if (!box || !S) return;
@@ -7662,6 +7756,7 @@
       const campos = [
         ['Nome da operação', 'text', 'Aparece no topo do site e nos e-mails'],
         ['Endereço do site', 'text', 'Link do GitHub Pages (usado no botão e no logo do e-mail)'],
+        ['Higienização: avisar peça parada há (dias)', 'number', 'EPI a higienizar ou na lavanderia há mais dias que isto aparece no sino'],
         ['Prazo de reposição padrão (dias)', 'number', 'Usado quando o material não tem prazo próprio'],
         ['Janela do consumo médio (dias)', 'number', 'Base do consumo médio, da cobertura e do ponto de reposição'],
         ['Dias sem saída para item parado', 'number', 'Acima disso, item com saldo aparece como parado'],
@@ -7897,6 +7992,7 @@
   const SUBROTA = {
     painel: [() => UI.pAss || 'geral', v => { UI.pAss = BI_ASSUNTOS.some(a => a[0] === v) ? v : 'geral'; }],
     requisicoes: [() => (UI.reqs || {}).vista || 'abertas', v => { UI.reqs = Object.assign({ busca: '', num: '' }, UI.reqs, { vista: REQ_VISTAS.some(x => x[0] === v) ? v : 'abertas' }); }],
+    higienizacao: [() => UI.higV || 'painel', v => { UI.higV = v === 'avulsa' ? v : 'painel'; }],
     cadastros: [() => UI.cad, v => { UI.cad = v; }],
     administracao: [() => UI.adm, v => { UI.adm = v; }],
     ferramentas: [() => UI.ferrs.ferramentas.vista || 'abertos', v => { UI.ferrs.ferramentas.vista = v; }],
@@ -7919,7 +8015,7 @@
       { id: 'l', rot: 'Lançar', ico: 'lancar', itens: [it('requisicao', C && tarefasLig() ? 'Pedir material' : 'Requisição'), it('descarte', 'Descarte'), it('ferramentas', 'Ferramentas', empFilhos('ferramentas', it)), it('equipamentos', 'Equip. de apoio', empFilhos('equipamentos', it))] },
       { id: 'w', rot: 'WMS', ico: 'wms', itens: [Object.assign(it('wmsTarefas', 'Tarefas'), { dentro: [['separar', 'Separar'], ['entregar', 'Entregar'], ['epiPedidos', 'EPI'], ['armazenar', 'Armazenar']].filter(x => VISIVEL[x[0]]()) }), it('entradas', 'Entradas'), it('transferencia', 'Transferência'), it('inventario', 'Inventário'), it('wmsHistorico', 'Posições históricas'), it('wmsLayout', 'Layout'), it('wmsMateriais', 'Materiais'),
         it('wmsEnderecos', 'Endereços', LOC_ROT.map(x => it('wmsEnderecos/' + x[0], x[1]))), it('wmsEstrategia', 'Estratégia')] },
-      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização'), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
+      { id: 's', rot: 'Segurança', ico: 'seguranca', itens: [it('epi', 'Entrega EPI'), it('epc', 'Empréstimo EPC', empFilhos('epc', it)), it('higienizacao', 'Higienização', [it('higienizacao/painel', 'Painel'), it('higienizacao/avulsa', 'Devolução avulsa')]), it('fichaEpi', 'Ficha de EPI'), it('quimicos', 'Químicos e FDS')] },
       { id: 'k', rot: 'Cadastros', ico: 'cadastros', itens: Object.keys(CAD_ROT).filter(k => verMod(CAD_MOD[k])).map(k => it('cadastros/' + k, CAD_ROT[k])) },
       { id: 'g', rot: 'Gestão', ico: 'gestao', itens: [it('fechamento', 'Fechamento'), it('arquivos', 'Arquivos'), it('administracao', 'Administração', ADM_ROT.filter(x => verMod(x[2])).map(x => it('administracao/' + x[0], x[1])))] }
     ].map(g => g.itens ? Object.assign(g, { itens: g.itens.filter(i => VISIVEL[i.r.split('/')[0]]()) }) : g)
@@ -8527,7 +8623,7 @@
     inicio: renderInicio, painel: renderPainel, estoque: renderEstoque, movimentacoes: renderMov,
     entradas: () => renderLancar('entradas'), requisicao: renderRequisicao, separar: renderSeparar, entregar: renderEntregar, requisicoes: renderRequisicoes, epi: () => renderLancar('epi'), descarte: () => renderLancar('descarte'),
     transferencia: () => renderLancar('transferencia'), ferramentas: renderFerramentas, equipamentos: renderFerramentas, epc: renderFerramentas,
-    higienizacao: () => renderLancar('higienizacao'), quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
+    higienizacao: renderHigienizacao, quimicos: renderQuimicos, fichaEpi: renderFichaEpi,
     inventario: renderInventario, cadastros: renderCadastros, administracao: renderAdmin, fechamento: renderFechamento, arquivos: renderArquivos,
     wmsMateriais: renderCadastros, wmsEnderecos: renderCadastros, wmsEstrategia: renderEstrategia, wmsHistorico: renderHistPos, wmsLayout: renderLayout, wmsTarefas: renderTarefas,
     armazenar: () => renderFilaTar('arm'), epiPedidos: () => renderFilaTar('epi'), tarefasFeitas: renderTarefasFeitas
