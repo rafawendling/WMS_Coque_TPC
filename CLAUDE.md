@@ -43,7 +43,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 | `cloudflare/src/fds.js` | FDS de químicos (arquivos em partes) e página pública `/fds/<código>` |
 | `cloudflare/src/arquivos.js` | Gestão → Arquivos: envio e download em partes, versões, permissão |
 | `cloudflare/migrations/0001_esquema.sql` | Esquema inicial do D1 |
-| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (atendimento da requisição e faltas), `teste11.mjs` (tamanhos de etiqueta e folha adesiva), `teste12.mjs` (arquivos), `servidor.mjs` (site + API local para conferir telas) |
+| `cloudflare/teste/` | `d1fake.mjs` (D1 em `node:sqlite`), `teste1.mjs`, `teste2.mjs`, `teste3.mjs` (armazenagem), `teste4.mjs` (saldo por lote), `teste5.mjs` (sugestão de saída), `teste6.mjs` (exclusão de endereços, endereço fixo, fim do local padrão), `teste7.mjs` (layout), `teste8.mjs` (tarefas), `teste9.mjs` (correções do teste geral), `teste10.mjs` (atendimento da requisição e faltas), `teste11.mjs` (tamanhos de etiqueta e folha adesiva), `teste12.mjs` (arquivos), `teste13.mjs` (EPI higienizável), `servidor.mjs` (site + API local para conferir telas) |
 | `cloudflare/tools/` | `gerar.mjs`; `caepi-baixar.mjs` e `caepi-atualizar.mjs` (robô do CAEPI) |
 | `.github/workflows/cloudflare.yml` | Publicação: testes e, se der certo, produção |
 | `.github/workflows/caepi.yml` | Atualiza a base de CAs todo dia às 21h17 (Brasília) nos dois bancos |
@@ -147,6 +147,11 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - **Entrega de EPI enxuta** (`epiEnxuta`, junto de `estiloDocumento`): só reordena os campos que `renderLancar` montou (mesmos ids); motivo em botões sobre o `lMotivo` escondido;
   data, responsável, centro de custo, justificativa e observação em "Mais dados". Em S02/S03, `gravarLanc` inclui sozinho o material que ainda está na linha.
 - **Centro de custo na E04:** o servidor preenche sozinho em `validarGrupos_` (uso individual ou, com `docOrigem` EV, o da entrega S03); a tela não pede. Teste: `teste9.mjs`.
+- **EPI higienizável** (`Materiais`: `Higienizável`, `Volta como`; vazio = ele mesmo; `voltaComo_` / `m.volta`): o usado volta sempre com o código de higienizado, nunca no do novo (a E04 troca o código em `validarGrupos_`).
+  `salvarMaterial_` confere unidade, CA e encadeamento e marca o código de destino (`marcarHigienizado_`; o último custo dele é o custo da higienização).
+  Na S02, `movimentar` aceita `devolucoes: [{ codigo, quantidade, destino: higienizar|descartar }]`: grava E04/D02 junto com a entrega, com `Doc. origem` = nº EP; o estorno da EP desfaz as duas. Na entrega deixada para depois, vai no `confirmarTarefas`.
+  Pendente da pessoa: `pendenteEPI_` / `pendenteEPI` (novo e higienizado juntos; motivo Perda baixa a unidade perdida). Quadro na tela: `desenharDev`/`lerDev`. Teste: `teste13.mjs`.
+  Próxima etapa (aprovada, não feita): painel A higienizar / Na lavanderia / Prontos e devolução sem abater o consumo.
 - **Pessoas:** `opPessoa` põe `data-detalhe` (matrícula · função, usado na busca) e `data-cod` (matrícula, usada pela câmera e pelo Enter); `data-busca` liga a busca em lista curta.
 - **Voltar do navegador:** `sincronizarNav` empilha cada tela no histórico; o `popstate` fecha antes câmera, foto, janela, menu ou ficha. Janela `data-travado` não fecha.
 - **Celular (até 760 px): nenhuma tela rola para o lado.** `cartoes()` (app.js, antes de `ajustarListas`) transforma em cartões a tabela com cabeçalho que tem mais de
@@ -199,7 +204,7 @@ Vale com a chave `Armazenagem: tarefas na requisição (S01)` ligada; desligada,
 
 ## Testar
 1. Sintaxe do site: `node -e "new Function(require('fs').readFileSync('assets/app.js','utf8'))"`.
-2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs && node cloudflare/teste/teste10.mjs && node cloudflare/teste/teste11.mjs && node cloudflare/teste/teste12.mjs` (Node 22+; rode com `TZ=UTC`, como no Worker).
+2. Servidor: `node cloudflare/tools/gerar.mjs && node cloudflare/teste/teste1.mjs && node cloudflare/teste/teste2.mjs && node cloudflare/teste/teste3.mjs && node cloudflare/teste/teste4.mjs && node cloudflare/teste/teste5.mjs && node cloudflare/teste/teste6.mjs && node cloudflare/teste/teste7.mjs && node cloudflare/teste/teste8.mjs && node cloudflare/teste/teste9.mjs && node cloudflare/teste/teste10.mjs && node cloudflare/teste/teste11.mjs && node cloudflare/teste/teste12.mjs && node cloudflare/teste/teste13.mjs` (Node 22+; rode com `TZ=UTC`, como no Worker).
 3. Tela: `node cloudflare/teste/servidor.mjs [porta] [arquivo.db]` sobe o site com a API de verdade sobre um D1 local
    (cria admin / `tpc123` e dados de exemplo na primeira vez) e confere-se com navegador automático (Chrome em `/usr/bin/google-chrome`).
    O modo demonstração (`assets/demo.js`) é antigo e não tem as telas novas de armazenagem.

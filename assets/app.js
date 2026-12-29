@@ -389,6 +389,7 @@
       quimico: sim(m['Produto químico']), fdsObrig: sim(m['Produto químico']) && sim(m['FDS obrigatória']), chk: String(m['Checklist digital'] || '').trim(),
       alt: num(m['Altura (m)']), larg: num(m['Largura (m)']), prof: num(m['Profundidade (m)']), vol: num(m['Volume (m³)']), peso: num(m['Peso (kg)']),
       ctlSaida: String(m['Controle de saída'] || '').trim().toUpperCase(),
+      volta: sim(m['Higienizável']) ? String(m['Volta como'] || '').trim().toUpperCase() || String(m['Código']) : '', // higienizável: código com que o usado volta
       saldo: 0, cm: 0, ultMov: '', ultSaida: '', primeira: '', consJan: 0, lotes: [], locs: {}
     }));
     const mapa = {}; mats.forEach(m => { mapa[m.cod] = m; });
@@ -2003,7 +2004,7 @@
   function convidadosAbertos() {
     const docs = {};
     C.movs.forEach(m => { if (!m.ativo || m.mov !== 'S03') return; const d = docs[m.doc] = docs[m.doc] || { doc: m.doc, pessoa: m.pessoa, empresa: (String(m.obs || '').match(/^Empresa: ([^|]+)/) || [])[1] || '', data: m.data, pend: {} }; d.pend[m.cod] = (d.pend[m.cod] || 0) + m.q; });
-    C.movs.forEach(m => { if (m.ativo && docs[m.docOrig] && (m.mov === 'E03' || m.mov === 'E04')) docs[m.docOrig].pend[m.cod] = (docs[m.docOrig].pend[m.cod] || 0) - m.q; });
+    C.movs.forEach(m => { if (m.ativo && docs[m.docOrig] && (m.mov === 'E03' || m.mov === 'E04')) { const p = docs[m.docOrig].pend, k = m.cod in p ? m.cod : Object.keys(p).find(x => (C.mapa[x] || {}).volta === m.cod) || m.cod; p[k] = (p[k] || 0) - m.q; } });
     return Object.values(docs).filter(d => Object.values(d.pend).some(q => q > 1e-9)).sort((a, b) => b.data.localeCompare(a.data));
   }
   /** "Devolvido por": funcionários + convidados com EPI pendente (valor "EV:documento") */
@@ -2540,6 +2541,54 @@
     $$('[data-rm]', box).forEach(b => b.onclick = () => { L.itens.splice(+b.dataset.rm, 1); renderItensLanc(); });
   }
 
+  // ---- Devolução do anterior na entrega de EPI higienizável (S02)
+  /** o que a pessoa tem em mãos do mesmo EPI, novo e higienizado juntos: { q, ult: última entrega { cod, q, data } } (mesma conta de pendenteEPI_ no Code.gs) */
+  function pendenteEPI(pessoa, volta) {
+    let ult = null; const cods = {}, r3 = x => Math.round(x * 1000) / 1000;
+    const tira = (c, q) => [c].concat(Object.keys(cods)).forEach(k => { const x = Math.min(cods[k] || 0, q); if (x > 0) { cods[k] = r3(cods[k] - x); q = r3(q - x); } });
+    const ms = C.movs.filter(m => m.ativo && m.pessoa === pessoa && (C.mapa[m.cod] || {}).volta === volta), comDev = new Set(ms.map(m => m.docOrig).filter(Boolean));
+    ms.sort((a, b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id))).forEach(m => {
+      if (['S01', 'S02', 'H01'].includes(m.mov)) { if (m.mov === 'S02' && m.motivo === 'Perda' && !comDev.has(m.doc)) tira(m.cod, m.q); cods[m.cod] = r3((cods[m.cod] || 0) + m.q); ult = m; }
+      else if (['E03', 'E04', 'D02'].includes(m.mov)) tira(m.cod, m.q);
+    });
+    const q = r3(Object.values(cods).reduce((a, x) => a + x, 0));
+    return { q, ult: q > 0 ? ult : null };
+  }
+  /** o que o motivo da entrega sugere */
+  const DEV_SUG = { 'Troca por desgaste': 'higienizar', 'Dano': 'descartar', 'Perda': 'nao' };
+  const DEV_ROT = { higienizar: 'Devolveu, vai higienizar', descartar: 'Devolveu, vai descartar', nao: 'Não devolveu' };
+  /** grupos higienizáveis da entrega, com a resposta de cada um. est guarda só o que a pessoa escolheu: { <volta como>: { dest, q } } */
+  function gruposDev(est, x) {
+    if (!x.pessoa || x.motivo === 'Kit de admissão') return [];
+    const g = {};
+    x.itens.forEach(i => { const m = C.mapa[i.codigo]; if (!m || !m.volta || !(i.quantidade > 0)) return; (g[m.volta] = g[m.volta] || { volta: m.volta, cod: m.cod, un: m.un, desc: m.desc, q: 0 }).q += i.quantidade; });
+    return Object.values(g).map(o => { const p = pendenteEPI(x.pessoa, o.volta), e = est[o.volta] || {};
+      return Object.assign(o, { pend: p, dest: e.dest || (p.q > 0 ? DEV_SUG[x.motivo] || '' : 'nao'), qd: e.q != null ? e.q : Math.min(p.q || o.q, o.q) }); });
+  }
+  function desenharDev(box, est, x) {
+    const gs = gruposDev(est, x); box.classList.toggle('oculto', !gs.length);
+    box.innerHTML = gs.map((g, k) => '<div class="dev-ant"><h4 class="doc-tit">Devolução do anterior' + (gs.length > 1 ? ' · ' + esc(g.desc) : '') + ' <span class="obr">*</span></h4><p class="nota">' +
+      (g.pend.ult ? 'Última entrega: ' + qtd(g.pend.ult.q) + ' ' + esc(g.un) + ' de ' + esc(g.pend.ult.cod) + ' em ' + fmtD(g.pend.ult.data) + ' · pendente com a pessoa: ' + qtd(g.pend.q) + ' ' + esc(g.un) : 'Nenhum anterior pendente com a pessoa.') + '</p>' +
+      '<div class="op-botoes" role="group" aria-label="Devolução do anterior">' + Object.keys(DEV_ROT).map(d => '<button type="button" class="btn' + (g.dest === d ? ' prim' : '') + '" aria-pressed="' + (g.dest === d) + '" data-dv="' + k + '" data-dd="' + d + '">' + DEV_ROT[d] + '</button>').join('') + '</div>' +
+      (g.dest && g.dest !== 'nao' ? '<div class="campo dev-q"><label for="dvQ' + k + '">Quantidade devolvida (' + esc(g.un) + ')</label><input type="number" id="dvQ' + k + '" min="0" step="any" inputmode="decimal" value="' + g.qd + '"></div>' : '') +
+      '<p class="nota">' + (g.dest === 'higienizar' ? 'Volta como ' + esc(g.volta) + ', em HIGIENIZACAO.' : g.dest === 'descartar' ? 'Fica registrado como devolvido para descarte. Não volta ao saldo.' : g.dest === 'nao' && g.pend.q > 0 && x.motivo !== 'Perda' ? 'Continua pendente no nome da pessoa.' : '') + '</p></div>').join('');
+    $$('[data-dv]', box).forEach(b => b.onclick = e => { e.stopPropagation(); const g = gs[+b.dataset.dv]; est[g.volta] = Object.assign({}, est[g.volta], { dest: b.dataset.dd }); desenharDev(box, est, x); });
+    gs.forEach((g, k) => { const i = $('#dvQ' + k, box); if (i) i.oninput = () => { est[g.volta] = Object.assign({}, est[g.volta], { q: i.value === '' ? 0 : num(i.value) }); }; });
+  }
+  /** devoluções para enviar com a entrega; null = falta resposta (avisa) */
+  function lerDev(est, x) {
+    const out = [];
+    for (const g of gruposDev(est, x)) {
+      if (!g.dest) { toast('Devolução do anterior: diga se a pessoa devolveu.', 'erro'); return null; }
+      if (g.dest === 'nao') continue;
+      if (!(g.qd > 0)) { toast('Informe a quantidade devolvida, ou marque "Não devolveu".', 'erro'); return null; }
+      out.push({ codigo: g.cod, quantidade: g.qd, destino: g.dest });
+    }
+    return out;
+  }
+  const textoDocDev = r => (r.devolucoes || []).map(d => ' Devolução ' + d.documento + (d.destino === 'descartar' ? ' para descarte.' : ' para higienização.')).join('');
+  const textoDev = devs => devs.length ? ' Devolvi nesta data: ' + devs.map(d => { const m = C.mapa[d.codigo]; return qtd(d.quantidade) + ' ' + m.un + ' de EPI usado, em troca de ' + m.cod + (d.destino === 'descartar' ? ' (para descarte)' : ' (para higienização)'); }).join('; ') + '.' : '';
+
   async function gravarLanc(botao, tela, alvo, depois) {
     guardaLanc();
     // entrega de EPI: o material que ainda está na linha entra na lista sozinho
@@ -2564,14 +2613,15 @@
       const conv = convidadosAbertos().find(d => 'EV:' + d.doc === dados.pessoa);
       dados.docOrigem = dados.pessoa.slice(3); dados.pessoa = conv ? conv.pessoa : '';
     }
+    if (c === 'S02' && !depois) { const dv = lerDev(L.devs || {}, { pessoa: L.pessoa, motivo: L.motivo, itens: L.itens }); if (!dv) return; dados.devolucoes = dv; }
     if (((c === 'S02' || c === 'S03') && !depois && assinaEpi()) || (c === 'F01' && sim(C.cfg['Assinatura no empréstimo de ferramentas'] == null ? 'Sim' : C.cfg['Assinatura no empréstimo de ferramentas']))) {
-      const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null);
+      const ass = await coletarAssinatura(L.pessoa, L.itens, L.data, L.motivo, c === 'F01' ? textoTermo(L.pessoa, L.itens, L.data, L.prev) : null, textoDev(dados.devolucoes || []));
       if (!ass) return;
       dados.assinatura = ass.imagem; dados.declaracao = ass.declaracao; dados.dispositivo = navigator.userAgent;
     }
     if (depois) dados.entregarDepois = true;
     const r = await gravar('movimentar', dados, botao, r => r.tipoTarefa === 'epi' ? 'Entrega ' + r.documento + ' na fila (WMS → Tarefas → EPI). A pessoa assina ao receber.' :
-      r.tipoTarefa === 'armazenagem' ? 'Entrada ' + r.documento + ' gravada no RECEBIMENTO: ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' de armazenagem (WMS → Tarefas → Armazenar).' : 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + r.ids.length + ' ' + (r.ids.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.'));
+      r.tipoTarefa === 'armazenagem' ? 'Entrada ' + r.documento + ' gravada no RECEBIMENTO: ' + r.tarefas + (r.tarefas > 1 ? ' tarefas' : ' tarefa') + ' de armazenagem (WMS → Tarefas → Armazenar).' : 'Documento ' + (r.documento || '') + ' registrado (' + c + ' · ' + MOVS[c][0] + '): ' + L.itens.length + ' ' + (L.itens.length > 1 ? 'itens' : 'item') + (dados.assinatura ? ', com assinatura do funcionário.' : '.') + textoDocDev(r));
     if (r) {
       UI.lanc = UI.lancs[tela] = { mov: c, itens: [], data: L.data, dataEm: L.dataEm }; if (UI.aba === tela) renderAba(tela);
       if (t === 'Entrada') {
@@ -3164,9 +3214,10 @@
       ts.map((t, k) => '<div class="req-item" id="tcL' + k + '"><div><span><strong>' + esc(t.desc) + '</strong><br><span class="nota">' + esc(t.cod) + (t.ca ? ' · CA ' + esc(t.ca) : '') + esc(textoLoteTar(t)) + '</span></span>' + (arm ? '' : '<b class="req-end">' + esc(t.loc) + '</b>') + '</div>' +
         '<div class="req-qtd"><button class="btn" type="button" data-men aria-label="Diminuir">−</button><input type="number" id="tcQ' + k + '" min="0" max="' + t.q + '" step="any" inputmode="decimal" value="' + t.q + '" aria-label="Quantidade de ' + esc(t.desc) + '"><button class="btn" type="button" data-mai aria-label="Aumentar">+</button><span>de ' + qtd(t.q) + ' ' + esc(t.un) + '</span></div>' +
         (arm ? '<div class="tar-dest"><label for="tcEnd' + k + '">Guardar em</label><input type="text" id="tcEnd' + k + '" data-scan="1" value="' + esc(t.para) + '" autocomplete="off"></div>' : '') +
-        '<div class="req-porque oculto" id="tcP' + k + '"></div></div>').join('') +
+        '<div class="req-porque oculto" id="tcP' + k + '"></div></div>').join('') + '<div id="tcDev" class="epi-dev oculto"></div>' +
       '<div class="rodape-form req-acoes" id="atBot">' + (pode('cancelarTarefa') ? '<button class="btn perigo" type="button" id="tcDes">' + (arm ? 'Desistir da armazenagem' : 'Cancelar entrega') + '</button>' : '') + '<button class="btn" type="button" id="tcImp">Imprimir lista</button><button class="btn prim" type="button" id="tcOk"></button></div>');
-    const botao = () => { const tem = est.some(x => !(x.q <= 0)); $('#tcOk').textContent = !tem ? (arm ? 'Encerrar sem armazenar' : 'Encerrar sem entregar') : arm ? 'Armazenado' : assina ? 'Assinar e entregar' : 'Entregar'; };
+    const devT = {}, xDev = () => ({ pessoa: ts[0].pessoa, motivo: ts[0].dados.motivo || '', itens: ts.map((t, k) => ({ codigo: t.cod, quantidade: est[k].q })) });
+    const botao = () => { if (ts[0].mov === 'S02') desenharDev($('#tcDev'), devT, xDev()); const tem = est.some(x => !(x.q <= 0)); $('#tcOk').textContent = !tem ? (arm ? 'Encerrar sem armazenar' : 'Encerrar sem entregar') : arm ? 'Armazenado' : assina ? 'Assinar e entregar' : 'Entregar'; };
     const porque = k => { const t = ts[k], x = est[k], p = $('#tcP' + k);
       if (!(r3(t.q - x.q) > 1e-9)) { x.mot = ''; p.classList.add('oculto'); p.innerHTML = ''; return; }
       p.classList.remove('oculto');
@@ -3188,8 +3239,9 @@
         if (er) { toast(t.desc + ': ' + er, 'erro'); return; }
         itens.push({ numero: t.num, quantidade: x.q, motivo: x.mot, destino: end }); }
       const dados = { itens }, vai = itens.filter(i => i.quantidade > 0);
+      if (ts[0].mov === 'S02' && vai.length) { const dv = lerDev(devT, xDev()); if (!dv) return; dados.devolucoes = dv; }
       if (assina && vai.length) {
-        const ass = await coletarAssinatura(ts[0].pessoa, vai.map(i => { const t = ts.find(x => x.num === i.numero); return { codigo: t.cod, quantidade: i.quantidade, ca: t.ca || '—' }; }), C.hoje, ts[0].dados.motivo || '');
+        const ass = await coletarAssinatura(ts[0].pessoa, vai.map(i => { const t = ts.find(x => x.num === i.numero); return { codigo: t.cod, quantidade: i.quantidade, ca: t.ca || '—' }; }), C.hoje, ts[0].dados.motivo || '', null, textoDev(dados.devolucoes || []));
         if (!ass) return;
         Object.assign(dados, { assinatura: ass.imagem, declaracao: ass.declaracao, dispositivo: navigator.userAgent });
       }
@@ -4549,9 +4601,9 @@
       itens.map(i => { const m = C.mapa[i.codigo]; return qtd(i.quantidade) + ' ' + m.un + ' ' + m.cod + ' ' + m.desc; }).join('; ') +
       '. Comprometo-me a usá-los somente no trabalho, zelar pela sua guarda e conservação e comunicar imediatamente qualquer dano, perda ou extravio.';
   }
-  function coletarAssinatura(pessoa, itens, data, motivo, textoPronto) {
+  function coletarAssinatura(pessoa, itens, data, motivo, textoPronto, extra) {
     return new Promise(res => {
-      const decl = textoPronto || textoDeclaracao(pessoa, itens, data, motivo);
+      const decl = (textoPronto || textoDeclaracao(pessoa, itens, data, motivo)) + (extra || '');
       abrirModal(textoPronto ? 'Termo de responsabilidade · empréstimo de ' + ABA_EMP[abaEmp()].item : 'Aceite da entrega de EPI', '<p style="font-size:13px;line-height:1.5">' + esc(decl) + '</p>' +
         '<p class="nota">Peça para <strong>' + esc(pessoa) + '</strong> assinar com o dedo (ou caneta) no quadro abaixo.</p>' +
         '<div class="assin-box"><canvas id="assCanvas" width="600" height="220"></canvas><span class="assin-linha">Assinatura de ' + esc(pessoa) + '</span></div>' +
@@ -5465,6 +5517,9 @@
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Periodicidade (dias)</label><input type="number" id="cPer" min="1" max="3650" step="1" value="' + (E && E.ctl ? E.per : '') + '" placeholder="Ex.: 180"></div>' +
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Checklist digital</label><select id="cChk"><option value="">' + esc('Padrão da família' + (E && (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao ? ' (' + (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao + ')' : '')) + '</option><option' + (E && E.chk === 'Não usa' ? ' selected' : '') + '>Não usa</option>' +
           C.chkModelos.filter(x => x.ativo || (E && E.chk === x.nome)).map(x => '<option' + (E && E.chk === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
+        '<div class="campo' + (E && E.epi ? '' : ' oculto') + '" data-hig><label>Higienização</label><label class="check"><input type="checkbox" id="cHig"' + (E && E.volta ? ' checked' : '') + '> Pode ser higienizado</label><span class="nota">Na entrega, o sistema pergunta pela devolução do anterior</span></div>' +
+        '<div class="campo largo oculto" data-higs><label>Volta como</label><select id="cVolta"><option value="">Ele mesmo</option>' + C.mats.filter(m => m.epi && (m.ativo || (E && E.volta === m.cod)) && !(E && m.cod === E.cod) && (!m.volta || m.volta === m.cod)).map(m => '<option value="' + esc(m.cod) + '"' + (E && E.volta === m.cod ? ' selected' : '') + '>' + esc(m.cod + ' · ' + m.desc) + '</option>').join('') + '</select><span class="nota">Código do usado higienizado, com o mesmo CA. Assim ele não se mistura com o novo</span></div>' +
+        '<div class="campo oculto" data-higc><label>Custo da higienização (R$)</label><input type="number" min="0" step="0.01" id="cHigC"><span class="nota">É o último custo do código higienizado</span></div>' +
         '<div class="campo obs"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '<div class="marcas"><label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
@@ -5743,7 +5798,11 @@
     if (sub === 'materiais' && $('#cSalvar')) {
       montarFerrCad(E); ligarArmzMaterial();
       const ctlVis = () => $$('[data-ctl]').forEach(x => x.classList.toggle('oculto', !ehFerramenta(E ? E.fam : $('#cFam').value)));
-      if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); });
+      const higVis = novo => { const epi = ehEPI(E ? E.fam : $('#cFam').value), h = epi && $('#cHig').checked, v = $('#cVolta').value;
+        $$('[data-hig]').forEach(x => x.classList.toggle('oculto', !epi)); $$('[data-higs]').forEach(x => x.classList.toggle('oculto', !h)); $$('[data-higc]').forEach(x => x.classList.toggle('oculto', !h || !v));
+        if (novo) $('#cHigC').value = v && C.mapa[v] && C.mapa[v].uc > 0 ? C.mapa[v].uc.toFixed(2) : ''; };
+      higVis(true); $('#cHig').addEventListener('change', () => higVis()); $('#cVolta').addEventListener('change', () => higVis(true));
+      if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); higVis(); });
     }
     if (sub === 'checklists') desenharPerguntasChk();
     if ($('#cEtq')) $('#cEtq').onclick = () => { const it = C.mapa[UI.edit.reg.cod] || UI.edit.reg; abrirEtiquetasMaterial(linhasEtiqueta(it), 'Etiquetas · ' + it.cod); };
@@ -5758,6 +5817,7 @@
           dados.controle = $('#cCtl').value === 'Não tem' ? '' : $('#cCtl').value; dados.periodicidade = num($('#cPer').value); dados.checklist = $('#cChk').value;
           if (dados.controle && !(dados.periodicidade >= 1)) { toast('Informe a periodicidade da ' + dados.controle.toLowerCase() + ' em dias.', 'erro'); return; }
         }
+        if (ehEPI(dados.familia)) { dados.higienizavel = $('#cHig').checked; dados.voltaComo = dados.higienizavel ? $('#cVolta').value : ''; dados.custoHig = dados.voltaComo ? $('#cHigC').value : ''; }
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         const armz = lerArmzMaterial(dados.validade);
         if (typeof armz === 'string') { toast(armz, 'erro'); return; }
@@ -8122,6 +8182,14 @@
       const des = () => { $('.op-botoes', pm).innerHTML = MOTIVOS_EPI.map(x => '<button type="button" class="btn' + (s.value === x ? ' prim' : '') + '" aria-pressed="' + (s.value === x) + '" data-mt="' + esc(x) + '">' + esc(x) + '</button>').join(''); $$('[data-mt]', pm).forEach(b => b.onclick = () => { s.value = b.dataset.mt; des(); const f = $('[data-mt="' + b.dataset.mt + '"]', pm); if (f) f.focus({ preventScroll: true }); }); };
       des();
     }
+    // devolução do anterior (EPI higienizável): acompanha pessoa, material, quantidade e motivo
+    if (L.mov === 'S02') {
+      const dv = document.createElement('div'); dv.className = 'painel epi-dev oculto'; rod.before(dv); L.devs = L.devs || {};
+      const desenha = () => { if (!document.body.contains(dv) || UI.lanc !== L) return; const m = matDoTexto($('#iMat').value), q = num($('#iQ').value) || 1;
+        desenharDev(dv, L.devs, { pessoa: $('#lPessoa').value, motivo: $('#lMotivo').value, itens: L.itens.concat(m ? [{ codigo: m.cod, quantidade: q }] : []) }); };
+      ['input', 'change', 'click'].forEach(ev => el.addEventListener(ev, e => { if (!dv.contains(e.target)) setTimeout(desenha, 0); }));
+      desenha();
+    }
     // mais dados
     const md = document.createElement('details'); md.className = 'painel mais-dados';
     md.innerHTML = '<summary><span><b>Mais dados</b> <span id="epiMais"></span></span>' + svg('seta', 16) + '</summary><div class="form-grade"></div>';
@@ -8183,6 +8251,7 @@
     const SEC = [
       ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
       ['EPI / CA', ['cCA', 'caRes']],
+      ['Higienização', ['cHig', 'cVolta', 'cHigC']],
       ['Estoque e reposição', ['cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
       ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
     ];
