@@ -1557,13 +1557,19 @@ function validarGrupos_(grupos, eu, ctx) {
     const temEPI = (g.itens || []).some(function (it) { const m = ctx.mats[it.codigo]; return m && ehEntregaEPI_(m['Família']); });
     const soEPI = (g.itens || []).length && (g.itens || []).every(function (it) { const m = ctx.mats[it.codigo]; return m && ehEntregaEPI_(m['Família']); });
     if (soEPI && c !== 'S03' && (g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.destino || '').trim()) g.destino = DESTINO_EPI;
+    // E04 abate do mesmo centro de custo da entrega: o da entrega EV (convidado) ou o de uso individual
+    if (c === 'E04' && !String(g.destino || '').trim()) {
+      const ev = String(g.docOrigem || '').trim(), sv = ev ? ctx.movs.filter(function (m) { return m['Status'] !== 'Estornado' && String(m['Documento']).trim() === ev && codMov_(m) === 'S03'; })[0] : null;
+      const ccDev = resolverCC_((sv && (sv['Centro de custo'] || sv['Destino'])) || DESTINO_EPI, ctx.ccs);
+      if (ccDev) g.destino = ccDev['Código'];
+    }
     if ((g.tipo === 'Saída' || g.tipo === 'Entrega histórica') && !String(g.pessoa || '').trim()) err('Informe para quem o material foi entregue.');
     if (g.tipo === 'Saída' && !String(g.destino || '').trim()) err('Informe o centro de custo.');
     if (String(g.destino || '').trim()) {
       const cc = resolverCC_(g.destino, ctx.ccs);
       if (!cc) err('Centro de custo não cadastrado: ' + g.destino);
       else {
-        if (!sim_(cc['Ativo']) && g.tipo !== 'Entrega histórica') err('Centro de custo inativo: ' + cc['Código'] + ' · ' + cc['Centro de custo']);
+        if (!sim_(cc['Ativo']) && g.tipo !== 'Entrega histórica' && c !== 'E04') err('Centro de custo inativo: ' + cc['Código'] + ' · ' + cc['Centro de custo']);
         g.destino = cc['Centro de custo']; g.cc = cc['Código'];
       }
     }

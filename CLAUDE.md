@@ -146,6 +146,7 @@ Recursos que não cabem nesse modelo têm módulo próprio no Worker (CAEPI, con
 - Menu: item com subitens (`data-pai`) só abre/fecha a lista (`MENU.itens`/`itensFech`); a tela abre pelo subitem. No Início, os cards também abrem os subitens (`details.cg-pai`).
 - **Entrega de EPI enxuta** (`epiEnxuta`, junto de `estiloDocumento`): só reordena os campos que `renderLancar` montou (mesmos ids); motivo em botões sobre o `lMotivo` escondido;
   data, responsável, centro de custo, justificativa e observação em "Mais dados". Em S02/S03, `gravarLanc` inclui sozinho o material que ainda está na linha.
+- **Centro de custo na E04:** o servidor preenche sozinho em `validarGrupos_` (uso individual ou, com `docOrigem` EV, o da entrega S03); a tela não pede. Teste: `teste9.mjs`.
 - **Pessoas:** `opPessoa` põe `data-detalhe` (matrícula · função, usado na busca) e `data-cod` (matrícula, usada pela câmera e pelo Enter); `data-busca` liga a busca em lista curta.
 - **Voltar do navegador:** `sincronizarNav` empilha cada tela no histórico; o `popstate` fecha antes câmera, foto, janela, menu ou ficha. Janela `data-travado` não fecha.
 - **Celular (até 760 px): nenhuma tela rola para o lado.** `cartoes()` (app.js, antes de `ajustarListas`) transforma em cartões a tabela com cabeçalho que tem mais de

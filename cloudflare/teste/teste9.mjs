@@ -77,6 +77,14 @@ ok('devolve 1 de 2', await mov('E04', { codigo: LUV, quantidade: 1 }, { pessoa: 
 ok('devolver mais que o pendente sem justificativa', await mov('E04', { codigo: LUV, quantidade: 5 }, { pessoa: 'CARLOS' }), false, 'justificativa');
 ok('com justificativa avisa', await mov('E04', { codigo: LUV, quantidade: 5 }, { pessoa: 'CARLOS', justificativa: 'entregas antigas' }), false, 'a devolver');
 ok('confirmada', await mov('E04', { codigo: LUV, quantidade: 5 }, { pessoa: 'CARLOS', justificativa: 'entregas antigas', confirmarArmz: true }));
+{ const devs = (await dados()).movimentacoes.filter(x => x['Cód. mov.'] === 'E04');
+  ok('E04 sem centro de custo vai para o uso individual', v(devs.length === 2 && devs.every(x => x['Destino'] === 'Uso individual (EPI)' && /^CC-/.test(x['Centro de custo'])), devs)); }
+{ await p('salvarCentroCusto', { nome: 'VISITANTES' });
+  const s3 = await mov('S03', { codigo: LUV, quantidade: 1, local: A }, { pessoa: 'JOSÉ VISITA', empresa: 'ACME', destino: 'VISITANTES', motivo: 'Convidado', confirmarArmz: true }); ok('entrega a convidado', s3);
+  const evDoc = (await dados()).movimentacoes.filter(x => x['Cód. mov.'] === 'S03').pop()['Documento'];
+  ok('devolução do convidado', await mov('E04', { codigo: LUV, quantidade: 1 }, { docOrigem: evDoc, pessoa: 'JOSÉ VISITA', confirmarArmz: true }));
+  const dv = (await dados()).movimentacoes.filter(x => x['Cód. mov.'] === 'E04' && x['Doc. origem'] === evDoc)[0];
+  ok('E04 de convidado volta ao centro de custo da entrega', v(dv && dv['Destino'] === 'VISITANTES', dv)); }
 
 // estorno de saldo reservado (saldo de G: A 10, B 2)
 await cfg('tarefas na requisição (S01)', 'Sim');
