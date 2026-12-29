@@ -77,6 +77,21 @@ await mov('E02', { codigo: NOVA2, quantidade: 5, valorUnitario: 30, local: A });
 ok('nova da marca B', await ent(NOVA2, 'Davi', []));
 r = await ent(HIG, 'Davi', [{ codigo: NOVA2, quantidade: 1, destino: 'higienizar' }]); ok('troca entre marcas', r);
 ok('volta no código da marca B', v((await movs()).find(i => i['Doc. origem'] === r.documento)['Código'] === HIG2));
+// cadastro cria o item higienizado junto
+await p('salvarFamilia', { familia: 'EPI CORPO', prefixo: 'EPC', tipo: 'EPI' });
+const cria = (desc, x, h) => p('salvarMaterial', Object.assign({ descricao: desc, familia: 'EPI CORPO', unidade: 'UN', higienizavel: true, custoHig: 12.5, criarHig: Object.assign({ familia: 'EPI CORPO', descricao: desc + ' - HIG', tamanhos: 'cada' }, h) }, x));
+const reg = async c => (await dados()).materiais.find(i => i['Código'] === c);
+r = await cria('MACACÃO TAM G', { variacao: 'G' }); ok('cria o higienizado por tamanho', v(r.ok && r.codigo === 'EPC-001-G' && r.higienizado === 'EPC-002-G', r));
+{ const n = await reg('EPC-001-G'), h = await reg('EPC-002-G'); ok('dados do criado', v(n['Volta como'] === 'EPC-002-G' && h['Higienizável'] === 'Sim' && !h['Volta como'] && +h['Último custo'] === 12.5 && h['Unidade'] === 'UN', h)); }
+r = await cria('MACACÃO TAM M', { modelo: 'EPC-001', variacao: 'M' }); ok('outro tamanho entra no mesmo modelo', v(r.higienizado === 'EPC-002-M', r));
+r = await cria('LUVA C TAM 9', { variacao: '9', familia: 'EPI MÃOS' }, { tamanhos: 'todos' }); ok('um código só, em outra família', v(r.ok && r.higienizado === 'EPC-003', r));
+const nMat = (await dados()).materiais.length;
+ok('descrição repetida não cria nada', await cria('CAPUZ', {}, { descricao: 'LUVA USADA' }), false, 'já existe material com essa descrição');
+ok('família que não é EPI', await cria('CAPUZ', {}, { familia: 'GERAL' }), false, 'família de EPI');
+ok('nada criado', v((await dados()).materiais.length === nMat));
+await mat('LUVA COMUM', { codigo: COMUM }); r = await mat('LUVA COMUM', { codigo: COMUM, higienizavel: true, criarHig: { familia: 'EPI MÃOS', descricao: 'LUVA COMUM HIG' } });
+ok('cria ao editar um existente', v(r.ok && r.higienizado && (await reg(COMUM))['Volta como'] === r.higienizado, r));
+ok('o higienizado não cria outro', await mat('LUVA USADA', { codigo: HIG, higienizavel: true, criarHig: { familia: 'EPI MÃOS', descricao: 'X' } }), false, 'já é o código higienizado');
 // deixar para depois: a devolução é informada na confirmação
 await p('salvarConfigArmazenagem', { parametros: { 'Armazenagem: tarefas na entrega de EPI (S02/S03)': 'Sim' } });
 ok('entrega à Bia', await ent(NOVA, 'Bia', []));

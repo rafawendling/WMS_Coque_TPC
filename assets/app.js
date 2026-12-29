@@ -5619,8 +5619,12 @@
         '<div class="campo' + (E && ehFerramenta(E.fam) ? '' : ' oculto') + '" data-ctl><label>Checklist digital</label><select id="cChk"><option value="">' + esc('Padrão da família' + (E && (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao ? ' (' + (C.familias.find(f => f.nome === E.fam) || {}).chkPadrao + ')' : '')) + '</option><option' + (E && E.chk === 'Não usa' ? ' selected' : '') + '>Não usa</option>' +
           C.chkModelos.filter(x => x.ativo || (E && E.chk === x.nome)).map(x => '<option' + (E && E.chk === x.nome ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></div>' +
         '<div class="campo' + (E && E.epi ? '' : ' oculto') + '" data-hig><label>Higienização</label><label class="check"><input type="checkbox" id="cHig"' + (E && E.volta ? ' checked' : '') + '> Pode ser higienizado</label><span class="nota">Na entrega, o sistema pergunta pela devolução do anterior</span></div>' +
-        '<div class="campo largo oculto" data-higs><label>Volta como</label><select id="cVolta"><option value="">Ele mesmo</option>' + C.mats.filter(m => m.epi && (m.ativo || (E && E.volta === m.cod)) && !(E && m.cod === E.cod) && (!m.volta || m.volta === m.cod)).map(m => '<option value="' + esc(m.cod) + '"' + (E && E.volta === m.cod ? ' selected' : '') + '>' + esc(m.cod + ' · ' + m.desc) + '</option>').join('') + '</select><span class="nota">Código do usado higienizado, com o mesmo CA. Assim ele não se mistura com o novo</span></div>' +
-        '<div class="campo oculto" data-higc><label>Custo da higienização (R$)</label><input type="number" min="0" step="0.01" id="cHigC"><span class="nota">É o último custo do código higienizado</span></div>' +
+        '<div class="campo largo oculto" data-higs><label>Item higienizado</label><select id="cHigModo" data-sem-busca="1"><option value="criar">Criar automaticamente</option><option value="usar">Usar um já cadastrado</option><option value="mesmo">Não criar: volta como ele mesmo</option></select><span class="nota" id="cHigNota"></span></div>' +
+        '<div class="campo largo oculto" data-hign><label>Descrição do higienizado</label><input type="text" id="cHigDesc" style="text-transform:uppercase"></div>' +
+        '<div class="campo oculto" data-hign><label>Família do higienizado</label><select id="cHigFam">' + C.familias.filter(f => f.ativo && ehEPI(f.nome)).map(f => '<option>' + esc(f.nome) + '</option>').join('') + '</select></div>' +
+        '<div class="campo oculto" data-higt><label>Tamanhos</label><select id="cHigTam" data-sem-busca="1"><option value="cada">Um código para cada tamanho</option><option value="todos">Um código só, tamanhos misturados</option></select></div>' +
+        '<div class="campo largo oculto" data-higu><label>Volta como</label><select id="cVolta"><option value="">Selecione…</option>' + C.mats.filter(m => m.epi && (m.ativo || (E && E.volta === m.cod)) && !(E && m.cod === E.cod) && (!m.volta || m.volta === m.cod)).map(m => '<option value="' + esc(m.cod) + '"' + (E && E.volta === m.cod ? ' selected' : '') + '>' + esc(m.cod + ' · ' + m.desc) + '</option>').join('') + '</select><span class="nota">Código do usado higienizado, com o mesmo CA</span></div>' +
+        '<div class="campo oculto" data-higc><label>Custo da higienização (R$)</label><input type="number" min="0" step="0.01" id="cHigC"><span class="nota">Vira o último custo do higienizado</span></div>' +
         '<div class="campo obs"><label>Observação</label><input type="text" id="cObs" value="' + esc(E ? E.obs : '') + '"></div>' +
         '<div class="marcas"><label class="check"><input type="checkbox" id="cVal"' + (E && E.val ? ' checked' : '') + '> Controla validade / lote</label>' +
         (E ? '<label class="check"><input type="checkbox" id="cAtivo"' + (E.ativo ? ' checked' : '') + '> Ativo</label>' : '') + '</div>' +
@@ -5899,10 +5903,7 @@
     if (sub === 'materiais' && $('#cSalvar')) {
       montarFerrCad(E); ligarArmzMaterial();
       const ctlVis = () => $$('[data-ctl]').forEach(x => x.classList.toggle('oculto', !ehFerramenta(E ? E.fam : $('#cFam').value)));
-      const higVis = novo => { const epi = ehEPI(E ? E.fam : $('#cFam').value), h = epi && $('#cHig').checked, v = $('#cVolta').value;
-        $$('[data-hig]').forEach(x => x.classList.toggle('oculto', !epi)); $$('[data-higs]').forEach(x => x.classList.toggle('oculto', !h)); $$('[data-higc]').forEach(x => x.classList.toggle('oculto', !h || !v));
-        if (novo) $('#cHigC').value = v && C.mapa[v] && C.mapa[v].uc > 0 ? C.mapa[v].uc.toFixed(2) : ''; };
-      higVis(true); $('#cHig').addEventListener('change', () => higVis()); $('#cVolta').addEventListener('change', () => higVis(true));
+      const higVis = ligarHigCad(E);
       if (!E && $('#cFam')) $('#cFam').addEventListener('change', () => { montarFerrCad(null); ctlVis(); higVis(); });
     }
     if (sub === 'checklists') desenharPerguntasChk();
@@ -5918,7 +5919,10 @@
           dados.controle = $('#cCtl').value === 'Não tem' ? '' : $('#cCtl').value; dados.periodicidade = num($('#cPer').value); dados.checklist = $('#cChk').value;
           if (dados.controle && !(dados.periodicidade >= 1)) { toast('Informe a periodicidade da ' + dados.controle.toLowerCase() + ' em dias.', 'erro'); return; }
         }
-        if (ehEPI(dados.familia)) { dados.higienizavel = $('#cHig').checked; dados.voltaComo = dados.higienizavel ? $('#cVolta').value : ''; dados.custoHig = dados.voltaComo ? $('#cHigC').value : ''; }
+        if (ehEPI(dados.familia)) { dados.higienizavel = $('#cHig').checked; const mh = dados.higienizavel ? $('#cHigModo').value : '';
+          dados.voltaComo = mh === 'usar' ? $('#cVolta').value : ''; dados.custoHig = mh === 'usar' || mh === 'criar' ? $('#cHigC').value : '';
+          if (mh === 'usar' && !dados.voltaComo) { toast('Escolha com qual código o item volta da higienização.', 'erro'); return; }
+          if (mh === 'criar') dados.criarHig = { familia: $('#cHigFam').value, descricao: $('#cHigDesc').value.trim().toUpperCase(), tamanhos: $('#cHigTam').value }; }
         if (!dados.descricao || !dados.familia || !dados.unidade) { toast('Preencha descrição, família e unidade.', 'erro'); return; }
         const armz = lerArmzMaterial(dados.validade);
         if (typeof armz === 'string') { toast(armz, 'erro'); return; }
@@ -5941,7 +5945,7 @@
             dados.confirmarCA = true;
           }
         }
-        msg = r => E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.';
+        msg = r => (E ? 'Material ' + r.codigo + ' atualizado.' : 'Material cadastrado com o código ' + r.codigo + '.') + (r.higienizado ? ' Higienizado criado: ' + r.higienizado + '.' : '');
       }
       if (sub === 'cas') {
         acao = 'salvarCA';
@@ -8346,6 +8350,32 @@
     hAbrir.remove(); pAbrir.remove();
     barraLista(el.querySelector(':scope > h2.secao') || el.firstElementChild, 'after', [['+ Abrir inventário', () => { UI.invNovo = { sinal }; renderInventario(); window.scrollTo(0, 0); }, 1]]);
   });
+  /** cadastro do EPI higienizável: cria o item higienizado junto (sugere descrição, família e código; a mesma conta de criarHigienizado_ no Code.gs) ou usa um já cadastrado */
+  function ligarHigCad(E) {
+    const modeloDe = c => String(c).split('-').slice(0, 2).join('-'), tocou = {};
+    const usado = E && C.mats.some(m => m.cod !== E.cod && m.volta === E.cod); // já é o higienizado de outro
+    const dados = () => { const fam = E ? E.fam : $('#cFam').value, mod = E ? modeloDe(E.cod) : $('#cModelo').value, vari = E ? E.cod.split('-').slice(2).join('-') : $('#cVar').value.trim().toUpperCase();
+      return { fam, mod, vari, irmao: mod ? C.mats.find(m => m.cod !== (E || {}).cod && modeloDe(m.cod) === mod && m.volta && m.volta !== m.cod) : null }; };
+    const ver = () => {
+      const D = dados(), epi = ehEPI(D.fam), h = epi && $('#cHig').checked, irV = D.irmao && D.irmao.volta, misto = irV && irV.split('-').length < 3;
+      if (!tocou.cHigModo) { $('#cHigModo').value = E && E.volta ? (E.volta === E.cod ? 'mesmo' : 'usar') : usado ? 'mesmo' : misto ? 'usar' : 'criar'; if (!(E && E.volta) && misto && !tocou.cVolta) { $('#cVolta').value = irV; custo(); } }
+      if (!tocou.cHigFam) { const o = irV ? D.irmao : C.mats.find(m => m.fam === D.fam && m.volta && m.volta !== m.cod); $('#cHigFam').value = o && C.mapa[o.volta] ? C.mapa[o.volta].fam : D.fam; }
+      const modo = $('#cHigModo').value, cria = h && modo === 'criar', cada = D.vari && $('#cHigTam').value === 'cada';
+      const d0 = $('#cDesc').value.trim().toUpperCase(), semTam = d0.replace(/\s*\(?\bTAM(ANHO)?\b\.?\s*[^\s)]+(\s+INFORMADO)?\)?/g, '').trim();
+      if (!tocou.cHigDesc) $('#cHigDesc').value = d0 ? (D.vari && !cada ? semTam : d0) + ' - USADO HIGIENIZADO' + (D.vari && !cada ? ' (TAMANHOS DIVERSOS)' : '') : '';
+      const mostra = (a, v) => $$('[data-' + a + ']').forEach(x => x.classList.toggle('oculto', !v));
+      mostra('hig', epi); mostra('higs', h); mostra('hign', cria); mostra('higt', cria && !!D.vari); mostra('higu', h && modo === 'usar'); mostra('higc', h && modo !== 'mesmo');
+      const pf = (C.familias.find(f => f.nome === $('#cHigFam').value) || {}).prefixo || '', n = l => l.reduce((a, c) => { const p = c.split('-'); return p[0] === pf ? Math.max(a, parseInt(p[1], 10) || 0) : a; }, 0);
+      const base = cada && irV && irV.split('-').length > 2 && irV.split('-')[0] === pf ? modeloDe(irV) : pf + '-' + String(n(C.mats.map(m => m.cod).concat($('#cPrev').textContent.trim())) + 1).padStart(3, '0');
+      $('#cHigNota').textContent = modo === 'criar' ? 'Ao salvar, cria o ' + base + (cada ? '-' + D.vari : '') + ' com a mesma unidade e o mesmo CA, saldo zero. O usado não se mistura com o novo' : modo === 'usar' ? '' : 'O usado volta no mesmo código do novo, com o valor de novo';
+    };
+    const custo = () => { const m = C.mapa[$('#cVolta').value]; $('#cHigC').value = m && m.uc > 0 ? m.uc.toFixed(2) : ''; };
+    ['cHigModo', 'cHigFam', 'cHigDesc', 'cVolta'].forEach(i => ['input', 'change'].forEach(ev => $('#' + i).addEventListener(ev, e => { if (e.isTrusted || i !== 'cHigDesc') tocou[i] = 1; })));
+    $('#cVolta').addEventListener('change', custo); custo();
+    ['cHig', 'cHigModo', 'cHigFam', 'cHigTam', 'cModelo'].forEach(i => { if ($('#' + i)) $('#' + i).addEventListener('change', ver); });
+    ['cDesc', 'cVar'].forEach(i => { if ($('#' + i)) $('#' + i).addEventListener('input', () => setTimeout(ver, 0)); });
+    ver(); return ver;
+  }
   /** seções com atalhos na ficha do material (move os campos que já existem, sem mudar ids nem eventos) */
   function secoesFicha(formP, cab) {
     if (!formP.querySelector('#cDesc') || !formP.querySelector('#cUn')) return;
@@ -8354,7 +8384,7 @@
     const SEC = [
       ['Dados gerais', ['cDesc', 'cFam', 'cModelo', 'cVar', 'cUn', 'cObs', 'cAtivo']],
       ['EPI / CA', ['cCA', 'caRes']],
-      ['Higienização', ['cHig', 'cVolta', 'cHigC']],
+      ['Higienização', ['cHig', 'cHigModo', 'cHigDesc', 'cHigFam', 'cHigTam', 'cVolta', 'cHigC']],
       ['Estoque e reposição', ['cUC', 'cMin', 'cMax', 'cPrazo', 'cVal']],
       ['Empréstimo e controle periódico', ['cCtl', 'cPer', 'cChk']]
     ];

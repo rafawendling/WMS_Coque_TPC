@@ -3331,7 +3331,8 @@ function salvarMaterial_(d, eu) {
     const usam = cod ? mats.filter(function (m) { return m['Código'] !== cod && voltaComo_(m) === cod; }) : [];
     valores['Higienizável'] = sou ? 'Sim' : 'Não'; valores['Volta como'] = '';
     if (usam.length && (!sou || (v && v !== cod))) erro_(cod + ' é o código com que ' + usam.map(function (m) { return m['Código']; }).join(', ') + ' volta da higienização: ele precisa continuar higienizável e voltar como ele mesmo.');
-    if (sou && v && v !== cod) {
+    if (sou && d.criarHig && usam.length) erro_(cod + ' já é o código higienizado de ' + usam.map(function (m) { return m['Código']; }).join(', ') + ': ele volta como ele mesmo.');
+    if (sou && v && v !== cod && !d.criarHig) {
       const al = mats.filter(function (m) { return m['Código'] === v; })[0];
       if (!al) erro_('Volta como: material não encontrado: ' + v + '.');
       if (!ehEPI_(al['Família']) || !sim_(al['Ativo'])) erro_('Volta como: ' + v + ' precisa ser um EPI ativo.');
@@ -3366,9 +3367,10 @@ function salvarMaterial_(d, eu) {
     const linha = vals.findIndex(function (l) { return l[0] === d.codigo; });
     if (linha < 1) erro_('Material não encontrado: ' + d.codigo);
     if (vals[linha][cab.indexOf('Família')] !== d.familia) erro_('Não é possível mudar a família de um material já cadastrado (o código depende dela).');
+    const criado = criarHigienizado_(d, d.codigo, valores, mats, eu);
     Object.keys(valores).forEach(function (c) { if (cab.indexOf(c) >= 0) sh.getRange(linha + 1, cab.indexOf(c) + 1).setValue(valores[c]); });
     marcarHigienizado_(higAlvo, d.custoHig, eu);
-    return { ok: true, codigo: d.codigo };
+    return { ok: true, codigo: d.codigo, higienizado: criado };
   }
   // Código TIPO-MODELO-VARIAÇÃO (ex.: BOT-001-42): o modelo é o produto (fabricante/referência/CA); a variação é tamanho ou cor.
   const prefixo = String(fam['Prefixo']).trim().toUpperCase();
@@ -3391,9 +3393,46 @@ function salvarMaterial_(d, eu) {
   valores['Cadastrado em'] = new Date();
   valores['Cadastrado por'] = eu ? eu.nome : '';
   garantirColunas_(ABA.MATERIAIS);
+  const criado = criarHigienizado_(d, codigo, valores, mats, eu);
   anexar_(ABA.MATERIAIS, [valores]); // pelo nome da coluna: a ordem no banco pode ser outra
   marcarHigienizado_(higAlvo, d.custoHig, eu);
-  return { ok: true, codigo: codigo };
+  return { ok: true, codigo: codigo, higienizado: criado };
+}
+
+/**
+ * Cria o código do usado higienizado junto com o cadastro do novo e preenche valores['Volta como']. Confere tudo antes de gravar.
+ * d.criarHig = { familia, descricao, tamanhos: 'todos' (um código só para o modelo) ou 'cada' (um por tamanho, no mesmo modelo higienizado) }
+ */
+function criarHigienizado_(d, codigo, valores, mats, eu) {
+  const h = d.criarHig; if (!h || valores['Higienizável'] !== 'Sim') return '';
+  const pre = 'Item higienizado: ', desc = String(h.descricao || '').trim().toUpperCase(), familia = h.familia || d.familia;
+  if (!desc) erro_(pre + 'informe a descrição.');
+  const dup = mats.filter(function (m) { return String(m['Descrição']).trim().toUpperCase() === desc; })[0];
+  if (dup) erro_(pre + 'já existe material com essa descrição (' + dup['Código'] + '). Escolha "Usar um já cadastrado" ou mude a descrição.');
+  if (desc === valores['Descrição']) erro_(pre + 'a descrição precisa ser diferente da do material novo.');
+  const fam = ler_(ABA.FAMILIAS).filter(function (f) { return f['Família'] === familia; })[0];
+  if (!fam || !ehEPI_(familia) || !sim_(fam['Ativo'])) erro_(pre + 'escolha uma família de EPI ativa.');
+  if (num_(d.custoHig) < 0) erro_(pre + 'custo inválido.');
+  const pf = String(fam['Prefixo']).trim().toUpperCase(), partes = codigo.split('-'), vari = h.tamanhos === 'cada' ? partes.slice(2).join('-') : '', modelo = modeloDe_(codigo);
+  // outro tamanho do mesmo modelo já tem higienizado por tamanho: entra no mesmo modelo dele
+  const irmao = vari ? mats.filter(function (m) { const v = voltaComo_(m); return m['Código'] !== codigo && modeloDe_(m['Código']) === modelo && v && v !== m['Código'] && v.split('-')[0] === pf && v.split('-').length > 2; })[0] : null;
+  let base = irmao ? modeloDe_(voltaComo_(irmao)) : '';
+  if (!base) {
+    let max = 0;
+    mats.concat([{ 'Código': codigo }]).forEach(function (m) { const p = String(m['Código']).split('-'); if (p[0] === pf) max = Math.max(max, parseInt(p[1], 10) || 0); });
+    base = pf + '-' + String(max + 1).padStart(3, '0');
+  }
+  const cod = base + (vari ? '-' + vari : '');
+  if (mats.some(function (m) { return m['Código'] === cod; })) erro_(pre + 'já existe o código ' + cod + '. Escolha "Usar um já cadastrado".');
+  const custo = Math.round(num_(d.custoHig) * 100) / 100, novo = {
+    'Código': cod, 'Descrição': desc, 'Família': familia, 'Unidade': valores['Unidade'], 'Local': '', 'Estoque mínimo': 0, 'Estoque máximo': 0, 'Prazo de reposição (dias)': '',
+    'Controla validade': 'Não', 'Ativo': 'Sim', 'Observação': 'Higienizado de ' + (vari || partes.length < 3 ? codigo : modelo), 'CA padrão': valores['CA padrão'], 'Higienizável': 'Sim', 'Volta como': '',
+    'Cadastrado em': new Date(), 'Cadastrado por': eu ? eu.nome : '' };
+  ['Altura (m)', 'Largura (m)', 'Profundidade (m)', 'Volume (m³)', 'Peso (kg)'].forEach(function (c) { if (valores[c] !== undefined) novo[c] = valores[c]; });
+  if (custo > 0) { novo['Último custo'] = custo; novo['Data do último custo'] = new Date(); novo['Origem do custo'] = 'Custo da higienização informado por ' + (eu ? eu.nome : ''); }
+  anexar_(ABA.MATERIAIS, [novo]);
+  valores['Volta como'] = cod;
+  return cod;
 }
 
 /** o código de higienizado também é higienizável (volta como ele mesmo); o último custo dele é o custo da higienização */
